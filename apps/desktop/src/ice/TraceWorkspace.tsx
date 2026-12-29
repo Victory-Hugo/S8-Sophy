@@ -5,10 +5,12 @@ import { change, get, retry, update, useApp } from "@/lib/store"
 import { fileName } from "@/lib/workspace"
 import { TraceDetails, TraceSummary } from "./TraceDetails"
 import { TraceDialog } from "./TraceDialog"
-import { TraceParameters } from "./TraceParameters"
+import { TraceParameters, useTraceTable } from "./TraceParameters"
 import { DensityPlot, TracePlot } from "./TracePlots"
 import { burnSummary, parameterName, snapshot } from "./traceModel"
+import { TraceSplitter, useTraceSizes } from "./TraceLayout"
 import "./trace.css"
+import "./traceTable.css"
 
 const splits = {
   params: ["Parameter list width", "params"],
@@ -194,6 +196,8 @@ function Header({
 
 export function TraceWorkspace({ dark }: { dark: boolean }) {
   const w = useApp((s) => s.w)
+  useTraceSizes()
+  const table = useTraceTable()
   const data = useApp((s) => s.result?.data)
   const busy = useApp((s) => s.pending || s.reading)
   const error = useApp((s) => s.error)
@@ -268,8 +272,8 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
         compact={() => setCompact(true)}
       />
       <div className="sp-analysis" id="analysis" data-detail={w.detail ? "open" : "closed"}>
-        <TraceParameters compact={compact} toggle={setCompact} />
-        <Grip pane="params" />
+        <TraceParameters table={table} compact={compact} toggle={setCompact} />
+        <TraceSplitter name="params" target="params" min={302} max={0.48} label="Parameter list width" />
         <section
           className="sp-board"
           aria-label="Posterior analysis"

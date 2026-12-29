@@ -1,0 +1,337 @@
+/* The list is its own scroll and paint boundary. Row selection changes ink
+   and background only, preserving glyph widths and all chart dimensions. */
+@media (min-width: 1040px) {
+  .sp-app .ice-trace .sp-analysis {
+    grid-template-columns: clamp(302px, var(--tracer-params, clamp(346px, 28vw, 442px)), 48%) 12px minmax(
+        0,
+        1fr
+      );
+  }
+}
+.sp-app .ice-trace .sp-params {
+  padding: 9px 10px 4px;
+}
+.sp-app .ice-params {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  grid-template-rows: clamp(92px, var(--tracer-files, min(29%, 208px)), 57%) 12px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  user-select: none;
+  -webkit-user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.sp-app .ice-params h2 {
+  font-size: 14px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.sp-app .ice-params .sp-row {
+  gap: 5px;
+}
+.sp-app .ice-params #tracer-files,
+.sp-app .tracer-parameters {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sp-app .ice-params .sp-field {
+  padding: 0 7px;
+  border-radius: 7px;
+  height: 27px;
+  font-size: 12px;
+}
+.sp-app .ice-params :is(.sp-neutral-btn, .ice-text-button) {
+  flex: none;
+  height: 25px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.sp-app .ice-params .sp-neutral-btn {
+  width: 24px;
+}
+.sp-app .ice-params .ice-text-button .sp-icon {
+  width: 13px;
+  height: 13px;
+}
+.sp-app .ice-params .sp-search {
+  flex: 1 1 auto;
+  margin-left: 6px;
+  min-width: 0;
+}
+.sp-app .ice-params .sp-search > .sp-icon {
+  width: 14px;
+  height: 14px;
+  left: 7px;
+  top: 7px;
+}
+.sp-app .ice-params .sp-search .sp-field {
+  padding: 0 25px;
+}
+.sp-app .ice-params input::-webkit-search-cancel-button {
+  display: none;
+}
+.sp-app .ice-params .sp-search button {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+}
+.sp-app .ice-params :is(.ice-filter, .tracer-file-editor) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sp-app .ice-params .ice-filter input {
+  max-width: 38%;
+}
+.sp-app .tracer-file-editor {
+  padding: 3px 1px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.sp-app .tracer-file-editor :is(select, input) {
+  flex: 1 1 auto;
+  min-width: 56px;
+}
+.sp-app .tracer-file-editor select {
+  flex-basis: 93px;
+}
+.sp-app .tracer-file-editor input {
+  flex-basis: 85px;
+}
+.sp-app .ice-params input[aria-invalid="true"] {
+  border-color: var(--sp-error);
+}
+.sp-app .ice-params :is(.sp-param-list, .tracer-file-scroll) {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0;
+  outline-offset: -1px;
+  border-block: 1px solid var(--sp-line);
+  position: relative;
+  contain: layout paint;
+  font-size: 12px;
+}
+.sp-app .tracer-files-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.sp-app .ice-params :is(.tracer-files-table th, .tracer-grid-header) {
+  background: var(--sp-paper);
+  color: var(--sp-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--sp-line);
+}
+.sp-app .tracer-files-table :is(th, td) {
+  padding: 0 5px;
+  height: 25px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.sp-app .tracer-files-table tr > :first-child {
+  text-align: left;
+}
+.sp-app .tracer-files-table th:nth-child(2) {
+  width: 27%;
+}
+.sp-app .tracer-files-table th:nth-child(3) {
+  width: 29%;
+}
+.sp-app .tracer-files-table tr[data-trace-file] {
+  cursor: pointer;
+}
+.sp-app .tracer-files-table tr[data-trace-file]:hover {
+  background: var(--sp-neutral);
+}
+.sp-app .tracer-files-table td button {
+  height: 25px;
+  width: 100%;
+  text-align: inherit;
+  outline-offset: -1px;
+}
+.sp-app .tracer-files-table td:first-child > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sp-app .tracer-files-table .sp-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin: 0 2px 0 0;
+}
+.sp-app .tracer-files-table tr[data-included="false"] .sp-dot {
+  opacity: 0.3;
+}
+.sp-app .tracer-files-table td button[data-override="true"] {
+  color: var(--sp-accent);
+}
+.sp-app .tracer-files-table td button[data-override]:hover {
+  text-decoration: underline;
+}
+.sp-app .tracer-files-table tr.tracer-combined td {
+  background: var(--sp-paper);
+  position: sticky;
+  bottom: 0;
+  padding-inline: 0;
+  border-top: 1px solid var(--sp-line);
+}
+.sp-app .tracer-files-table .tracer-combined td button {
+  padding-inline: 5px;
+  justify-content: space-between;
+}
+.sp-app .tracer-files-table .tracer-combined td span {
+  font-size: 11.5px;
+}
+.sp-app .ice-params .tracer-grid-body {
+  --tracer-columns: var(--tracer-statistic, minmax(0, 1fr)) var(--tracer-mean, 80px) var(--tracer-ess, 54px)
+    var(--tracer-kind, 41px);
+  width: 100%;
+  min-width: calc(
+    var(--tracer-statistic, 97px) + var(--tracer-mean, 80px) + var(--tracer-ess, 54px) +
+      var(--tracer-kind, 41px)
+  );
+}
+.sp-app .ice-params :is(.sp-param, .tracer-grid-header) {
+  display: grid;
+  grid-template-columns: var(--tracer-columns);
+  width: 100%;
+  gap: 0;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  text-align: right;
+  touch-action: none;
+}
+.sp-app .ice-params .tracer-grid-header > div {
+  display: flex;
+  position: relative;
+  min-width: 0;
+}
+.sp-app .tracer-grid-header button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 4px 6px;
+  gap: 1px;
+  outline-offset: -1px;
+}
+.sp-app .tracer-grid-header button:hover {
+  background: var(--sp-hover);
+}
+.sp-app .tracer-grid-header button[data-order] {
+  color: var(--sp-accent);
+}
+.sp-app .tracer-grid-header button svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.sp-app .tracer-grid-header > :first-child button {
+  justify-content: flex-start;
+}
+.sp-app .tracer-column-grip {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.sp-app .tracer-column-grip::before {
+  position: absolute;
+  content: "";
+  inset: 5px 2px 5px auto;
+  width: 1px;
+  background: var(--sp-line);
+}
+.sp-app .tracer-column-grip:is(:hover, :focus-visible, [data-moving])::before {
+  width: 2px;
+  background: var(--sp-accent);
+}
+.sp-app .ice-params .sp-param {
+  color: var(--sp-ink);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
+  transition: none;
+  outline-offset: -1px;
+}
+.sp-app .ice-params .sp-param > span {
+  padding-inline: 4px 6px;
+}
+.sp-app .ice-params .sp-param > :last-child {
+  text-align: center;
+  color: var(--sp-muted);
+}
+.sp-app .tracer-name {
+  display: flex;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+.sp-app .tracer-name > span + span {
+  flex: none;
+}
+.sp-app .ice-params .sp-param .sp-param-value {
+  font-size: 12px;
+}
+.sp-app .ice-params .sp-param [data-level="critical"] {
+  color: var(--sp-error);
+  font-weight: 700;
+}
+.sp-app .ice-params .sp-param [data-level="low"] {
+  color: var(--sp-warning);
+  font-weight: 700;
+}
+.sp-app .ice-params .sp-param[aria-selected="true"],
+.sp-app .ice-params .sp-param[aria-selected="true"]:hover,
+.sp-app .tracer-files-table tr[data-active="true"] > td:not([colspan]),
+.sp-app .tracer-files-table .tracer-combined[data-active="true"] button {
+  background: var(--sp-selected);
+  color: var(--sp-accent);
+  font-weight: 400;
+}
+.sp-app .ice-params .sp-param[aria-selected="true"],
+.sp-app .tracer-files-table tr[data-active="true"] > td:first-child {
+  box-shadow: inset 2px 0 var(--sp-accent);
+}
+.sp-app .ice-params .sp-param-list > .sp-hint {
+  padding: 12px 4px;
+}
+.sp-app .ice-params .sp-param-foot {
+  border: 0;
+  padding: 0;
+  font-size: 11.5px;
+  min-height: 20px;
+}
+.sp-app .ice-params .ice-index-error {
+  max-height: 3.2em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.sp-app .ice-dialog[data-small="true"] {
+  width: min(510px, calc(100vw - 40px));
+}
+@media (max-width: 815px) {
+  .sp-app .ice-params .sp-grip {
+    display: grid;
+  }
+}

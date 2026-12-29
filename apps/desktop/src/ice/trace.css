@@ -26,84 +26,6 @@
 .sp-app .ice-trace #burn-value {
   overflow-wrap: anywhere;
 }
-.sp-app .ice-params {
-  min-height: 0;
-  display: flex;
-  flex: 1;
-  gap: 14px;
-  flex-direction: column;
-}
-.sp-app .ice-params .sp-param-list {
-  grid-auto-rows: minmax(41px, 50px);
-  align-content: start;
-  grid-template-columns: minmax(0, 1fr);
-  position: relative;
-  overscroll-behavior: contain;
-}
-.sp-app .ice-params .sp-param-list[data-empty="true"] {
-  display: block;
-}
-.sp-app .ice-params .sp-search input {
-  padding-right: 27px;
-}
-.sp-app .ice-params input::-webkit-search-cancel-button {
-  display: none;
-}
-.sp-app .ice-params .sp-search button {
-  position: absolute;
-  right: 5px;
-  top: 5px;
-}
-.sp-app .ice-params #filter {
-  flex: none;
-}
-.sp-app .ice-params .sp-param-value {
-  color: var(--sp-muted);
-  font-variant-numeric: tabular-nums;
-}
-.sp-app .ice-params [aria-pressed="true"] .sp-param-value {
-  color: var(--sp-accent);
-}
-.sp-app .ice-filter {
-  display: grid;
-  gap: 5px;
-}
-.sp-app .ice-filter .sp-field {
-  font-size: 12.5px;
-  height: 32px;
-  padding: 0 8px;
-}
-.sp-app .ice-params .stepper {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-}
-.sp-app .ice-params .page-jump input {
-  padding: 1px 4px;
-  text-align: right;
-  background: var(--sp-field);
-  border: 1px solid var(--sp-line);
-  border-radius: 6px;
-}
-.sp-app .ice-params .stepper button {
-  height: 24px;
-  width: 24px;
-  display: grid;
-  place-items: center;
-  border-radius: 7px;
-}
-.sp-app .ice-params .stepper button:hover {
-  background: var(--sp-hover);
-}
-.sp-app .ice-params .ice-index-error {
-  max-height: 4.2em;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-.sp-app .ice-trace .sp-param-foot {
-  min-height: 35px;
-}
 .sp-app .ice-dialog {
   position: fixed;
   margin: auto;
@@ -351,11 +273,6 @@
 }
 .sp-app .ice-trace .sp-table td {
   font-variant-numeric: tabular-nums;
-}
-@media (max-height: 814px) {
-  .sp-app .ice-params {
-    gap: 9px;
-  }
 }
 @media (max-width: 1040px) {
   .sp-app .ice-trace .sp-metrics dd {
