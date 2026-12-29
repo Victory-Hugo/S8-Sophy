@@ -1,5 +1,5 @@
-// Extra browser regression for the built frontend. Only the Tauri message
-// transport is adapted. Every analysis goes to `sophy worker --stdio`.
+// Extra browser regression for the built frontend. Adapt native Tauri IPC,
+// drag events and an empty host recent list. All analyses run in the Rust worker.
 import { chromium } from "playwright-core"
 import assert from "node:assert/strict"
 import { spawn, execFileSync } from "node:child_process"
@@ -33,6 +33,9 @@ const check = {
   tests: [],
   calls: {},
   screenshots: [],
+  layouts: [],
+  workspaceRequests: [],
+  monitorSnapshots: [],
 }
 const args = process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}
 console.log("Browser test folder", relative(project, folder))
@@ -49,6 +52,14 @@ function send(request) {
     const { value } = await lines.next()
     assert.ok(value, "worker stopped")
     const result = JSON.parse(value)
+    if (result.ok && request.op === "start" && request.task.action === "trace")
+      for (const name of ["workspace", "workspace-index"])
+        if (request.task.options?.[name] === "true")
+          check.workspaceRequests.push({
+            name,
+            channel: request.channel ?? 0,
+            columns: request.task.columns.length,
+          })
     if (["columns_start", "columns_cancel"].includes(request.op))
       check.columnRequests.push({
         op: request.op,
@@ -61,6 +72,7 @@ function send(request) {
         op: request.op,
         action: request.task?.action,
         mode: request.mode,
+        channel: request.channel ?? 0,
         id: result.result?.id ?? request.id,
         sha256: hash(JSON.stringify(request)),
         accepted: result.ok,
@@ -99,8 +111,9 @@ function withholdNextPage(op = "page") {
   return { intercepted, release }
 }
 await page.exposeFunction("realWorker", async (request) => {
+  if (request.op === "recent_list") return []
   const reply = await send(request)
-  if (gate && request.op === gate.op) {
+  if (gate && request.op === gate.op && !request.channel) {
     const intercept = gate
     gate = undefined
     await intercept()
@@ -121,6 +134,10 @@ await page.addInitScript(() => {
       if (cmd === "plugin:event|listen") {
         listeners.set(args.event, handlers[args.handler])
         return args.handler
+      }
+      if (cmd === "plugin:event|unlisten") {
+        listeners.delete(args.event)
+        return
       }
       throw Error("Unexpected native operation " + cmd)
     },
@@ -155,7 +172,42 @@ const step = (name) => {
   check.tests.push(name)
   console.log("OK", name)
 }
-const drop = (paths) => page.evaluate((p) => window.dropFiles(p), paths)
+const review = page.getByRole("dialog", { name: "Review files" })
+const confirm = async (paths) => {
+  await review.waitFor()
+  await review.locator("article").last().waitFor()
+  assert.equal(await review.locator("article").count(), paths.length)
+  assert.deepEqual(
+    await review.locator("article strong").evaluateAll((items) => items.map((item) => item.title)),
+    paths,
+  )
+  assert.equal(await review.getByRole("alert").count(), 0)
+  await click("Import files")
+  await review.waitFor({ state: "hidden" })
+}
+const drop = async (paths) => {
+  await page.evaluate((p) => window.dropFiles(p), paths)
+  await confirm(paths)
+}
+const requestDialog = () => page.keyboard.press("Control+j")
+const layout = async (name, selector, width, height) => {
+  await page.setViewportSize({ width, height })
+  const root = page.locator(selector)
+  await root.waitFor()
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  const sizes = await root.evaluate((el) => ({
+    viewport: document.documentElement.clientWidth,
+    document: document.documentElement.scrollWidth,
+    client: el.clientWidth,
+    content: el.scrollWidth,
+  }))
+  check.layouts.push({ name, width, height, ...sizes })
+  await shot(name)
+  assert.ok(
+    sizes.client > 0 && sizes.content <= sizes.client + 1 && sizes.document <= sizes.viewport + 1,
+    name + " overflows: " + JSON.stringify(sizes),
+  )
+}
 const switchView = async (name, value) => page.getByLabel(name, { exact: true }).selectOption(value)
 const jump = async (pageNumber, label = "Result page") => {
   const input = page.getByLabel(label, { exact: true })
@@ -176,7 +228,7 @@ const visibleRecords = async (name) =>
 const freshProject = async () => {
   await page.keyboard.press("Control+n")
   await click("Create project")
-  await page.getByText("Posterior workspace", { exact: true }).waitFor()
+  await page.getByRole("heading", { name: "Recent projects" }).waitFor()
 }
 const wideLog = (width) => {
   const columns = Array.from({ length: width }, (_, i) => "param." + String(i).padStart(3, "0"))
@@ -220,17 +272,34 @@ const emulatedLog = (n) => {
 const controls = async (a, includeOutputs = true) => {
   const names = async (root) =>
     root.locator("[data-option]").evaluateAll((items) => items.map((i) => i.dataset.option))
+  const hidden = !(await page.getByTestId("inspector").isVisible())
+  if (hidden) await click("Toggle properties")
   const found = new Set(await names(page))
   await click("All options")
   const dialog = page.getByRole("dialog")
   await dialog.waitFor()
   for (const key of await names(dialog)) found.add(key)
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  if (hidden) await click("Close properties")
   if (includeOutputs) {
     await page.getByRole("banner").getByRole("button", { name: "Export", exact: true }).click()
     await dialog.waitFor()
     for (const key of await names(dialog)) found.add(key)
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  }
+  // Verify the two workspace-managed options through accepted requests
+  // on the analysis and index channels. Users trigger both by selecting a column.
+  if (a === "trace") {
+    for (const [name, channel] of [
+      ["workspace", 0],
+      ["workspace-index", 1],
+    ]) {
+      assert.ok(
+        check.workspaceRequests.some((r) => r.name === name && r.channel === channel && r.columns > 0),
+        name,
+      )
+      found.add(name)
+    }
   }
   check.controls[a] = [...found].sort()
 }
@@ -242,8 +311,21 @@ try {
   await writeFile(join(project, second), emulatedLog(910))
   await page.goto("https://sophy.test")
   await page.getByText("Ready", { exact: true }).waitFor()
-  await shot("dashboard")
-  await click("CLI request")
+  await layout("dashboard-narrow", ".sp-home", 640, 560)
+  const picker = page.getByRole("button", { name: "Project menu" })
+  await picker.press("Enter")
+  await page.getByLabel("Project commands").waitFor()
+  await page.keyboard.press("Escape")
+  assert.equal(await picker.evaluate((el) => document.activeElement === el), true)
+  await click("Search projects")
+  await page.getByLabel("Filter recent projects").fill("unknown")
+  await click("Search projects")
+  await layout("dashboard", ".sp-home", 1360, 860)
+  await click("View live monitor")
+  await page.locator("#live").waitFor()
+  await nav("Dashboard")
+  step("responsive Home, project menu keyboard dismissal, search and empty Live")
+  await requestDialog()
   for (const [compat, median, hpd95] of [
     ["beastx", 2, [1, 100]],
     ["beast2", 3, [1, 3]],
@@ -275,15 +357,35 @@ try {
   await click("Enter paths")
   await page.getByLabel("File paths").fill(path("missing.log"))
   await click("Import")
-  await page.getByRole("alert").waitFor()
+  await review.getByRole("alert").waitFor()
+  assert.equal(await page.getByLabel("File type 1").inputValue(), "skip")
+  assert.equal(await review.getByRole("button", { name: "Import files" }).isDisabled(), true)
+  await shot("missing")
+  // A manual type override keeps the underlying engine error reachable.
+  await switchView("File type 1", "logs")
+  await click("Import files")
+  await page.getByRole("alert").first().waitFor()
+  await click("Toggle properties")
   await click("Remove missing.log")
   await nav("Dashboard")
   await click("Enter paths")
   await page.getByLabel("File paths").fill(paths.join("\n"))
   await click("Import")
-  await field("count", 900)
-  await field("count", 819)
-  await page.getByTestId("plot").locator("canvas").first().waitFor()
+  await review.getByText("5 shared parameters", { exact: false }).waitFor()
+  await click("Move file 2 earlier")
+  assert.equal(await review.locator("article strong").first().getAttribute("title"), second)
+  await click("Move file 1 earlier")
+  await confirm(paths)
+  const exactField = (key, value) =>
+    page
+      .locator('#rows [data-field="' + key + '"][data-value="' + value + '"]')
+      .first()
+      .waitFor()
+  await click("Detail")
+  await exactField("retained", 900)
+  await exactField("retained", 819)
+  await page.locator("#chart-traces .ice-trace-row svg").first().waitFor()
+  await page.locator("[data-column=numMuts] [data-ess]").first().waitFor()
   await shot("traces")
   const compare = async (burn) => {
     const cmd = [
@@ -300,15 +402,26 @@ try {
     ]
     const output = execFileSync(exe, cmd, { cwd: project, encoding: "utf8" })
     const expected = JSON.parse(output)
-    const fields = await page
-      .locator("tbody tr")
-      .evaluateAll((list) =>
-        list.map((row) =>
-          Object.fromEntries(
-            [...row.querySelectorAll("td[data-field]")].map((cell) => [cell.dataset.field, cell.title]),
+    const readDetail = () =>
+      page
+        .locator("#rows tr")
+        .evaluateAll((list) =>
+          list.map((row) =>
+            Object.fromEntries(
+              [...row.querySelectorAll("td[data-field]")].map((cell) => [
+                cell.dataset.field,
+                cell.dataset.value ?? cell.textContent,
+              ]),
+            ),
           ),
-        ),
-      )
+        )
+    const fields = await readDetail()
+    await click("Sampling")
+    await exactField("count", expected[0].count)
+    const sampling = await readDetail()
+    await page.locator("#more").getByRole("button", { name: "Estimates", exact: true }).click()
+    assert.equal(sampling.length, expected.length)
+    for (const [i, record] of sampling.entries()) Object.assign(fields[i], record)
     assert.equal(fields.length, expected.length)
     check.comparisons.push({ cmd, sha256: hash(output), fields })
     for (const [i, row] of expected.entries()) {
@@ -319,32 +432,44 @@ try {
     }
   }
   await compare(10)
-  await controls("trace")
+  await click("Toggle properties")
   await page.locator(".source").last().getByRole("button", { name: "Override chain burn-in" }).click()
   await page.getByLabel("Burn-in unit").first().selectOption("samples")
   await page.getByTestId("chain-burn-in").fill("5")
-  await field("count", 905)
+  await exactField("retained", 905)
   await page.getByLabel("Burn-in unit").first().selectOption("")
-  await field("count", 819)
+  await exactField("retained", 819)
   await page.locator(".source").last().getByRole("button", { name: "Override chain burn-in" }).click()
-  await page.getByTestId("plot").hover()
-  await page.mouse.wheel(0, -300)
-  await click("Reset chart zoom")
+  await click("Close properties")
+  await page.locator("[data-zoom-target=traces]").click()
+  await page.locator("dialog[open]").waitFor()
+  await page.keyboard.press("Escape")
+  await click("Toggle properties")
   step("missing-input recovery, per-chain burn-in and zoom controls")
   for (const v of ["24", "53", "0", "12"]) await page.getByTestId("burn-in").fill(v)
   await page.getByTestId("burn-in").fill("20")
-  await field("count", 800)
+  await exactField("retained", 800)
+  await click("Close properties")
   await compare(20)
   step("two chains and exact CLI statistics at different burn-ins")
+  await click("Toggle properties")
   await page.getByLabel("Use equal chain prefixes").check()
-  await wait(() => Number(document.querySelector("[data-field=rhat]")?.title) > 0)
+  await click("Close properties")
+  await wait(() => Number(document.querySelector("#rhatValue")?.dataset.value) > 0)
+  await nav("Distributions")
+  await switchView("Distribution", "trace")
+  await field("column", "numMuts")
+  await page.getByTestId("plot").first().hover()
+  await page.mouse.wheel(0, -300)
+  await click("Reset chart zoom")
   await page.locator(".param-name", { hasText: "rootHeight" }).click()
   await field("column", "rootHeight")
   await page.getByRole("checkbox", { name: "Include rate" }).click()
   await field("column", "rate")
   await page.getByLabel("Separate axes").check()
   await wait(() => document.querySelectorAll('[data-testid="plot"] canvas').length >= 2)
-  await click("Dark theme")
+  await switchView("Appearance", "dark")
+  await controls("trace")
   await shot("multi")
   await click("Publication preview")
   await wait(() => (document.querySelector(".figure img")?.naturalWidth || 0) > 0)
@@ -356,7 +481,7 @@ try {
   await page.getByRole("dialog").getByText("--common-prefix").waitFor()
   await shot("options")
   await click("Apply options")
-  await click("CLI request")
+  await requestDialog()
   const task = JSON.parse(await page.getByLabel("CLI request").filter({ visible: true }).last().inputValue())
   assert.equal(task.options["common-prefix"], "true")
   await click("Done")
@@ -431,7 +556,7 @@ try {
   await field("model", "time-density")
   await field("unit", "probability/time")
   await shot("temporal")
-  await click("CLI request")
+  await requestDialog()
   const temporal = JSON.parse(await page.getByTestId("request-json").inputValue())
   assert.equal(temporal.options.model, "temporal")
   assert.equal(temporal.options.overlay, "constant,exponential,time-density")
@@ -483,13 +608,49 @@ try {
   await controls("treetrace")
   step("combine preview, translated clade support and tree distances")
   await nav("Monitor")
-  await field("complete", 1000)
-  await click("Pause")
+  const complete = (n) => page.locator('#live [data-complete="' + n + '"]').waitFor()
+  await complete(1000)
+  await page
+    .locator("[data-metric=rhat] .sp-status")
+    .filter({ hasText: /unequal chain lengths/i })
+    .waitFor()
+  await shot("unequal")
+  await page.keyboard.press("Control+,")
+  await page.getByRole("dialog").locator("[data-option=common-prefix] [role=switch]").click()
+  await click("Apply options")
+  const trend = (metric) => page.locator("[data-metric=" + metric + "] .live-plot svg")
+  const metricValue = (metric) =>
+    page.locator("[data-metric=" + metric + "] .live-value [data-value]").getAttribute("data-value")
+  await trend("ess_bulk").waitFor()
+  await trend("rhat").waitFor()
+  await switchView("Progress chain", "2")
+  await complete(910)
+  await switchView("Progress chain", "1")
+  await complete(1000)
+  await switchView("Displayed parameter", "rootHeight")
+  await switchView("ESS metric", "ess_tail")
+  const curve = trend("ess_tail")
+  await curve.press("Home")
+  const start = await curve.getAttribute("aria-label")
+  await curve.press("ArrowRight")
+  assert.notEqual(await curve.getAttribute("aria-label"), start)
+  await curve.press("End")
+  assert.notEqual(await curve.getAttribute("aria-label"), start)
+  await curve.press("Escape")
+  await switchView("ESS metric", "ess_bulk")
+  step("unequal monitor chains, prefix diagnostics, chain switching and keyboard trend inspection")
+  await layout("monitor", "#live", 1360, 860)
+  await click("Pause updates")
   await appendFile(join(project, input), "1000000\t67580\t-300\t3.0\t504\t0.03\n")
-  await field("complete", 1000)
+  await layout("monitor-narrow", "#live", 640, 560)
+  await complete(1000)
+  await page.setViewportSize({ width: 1360, height: 860 })
   await shot("paused")
-  await click("Resume")
-  await field("complete", 1001)
+  await click("Resume updates")
+  await complete(1001)
+  const bulk = await metricValue("ess_bulk"),
+    rhat = await metricValue("rhat")
+  assert.ok(Number(bulk) > 0 && Number(rhat) > 0)
   await page.getByRole("banner").getByRole("button", { name: "Export", exact: true }).click()
   const target = path("snapshot.json")
   await appendFile(join(project, input), "1001000\t67585\t-301\t3.1\t508\t0.04\n")
@@ -498,16 +659,105 @@ try {
   await click("Write files")
   await page.getByRole("dialog").getByText("Export complete").waitFor()
   await click("Done")
-  const snapshot = JSON.parse(await readFile(join(project, target), "utf8"))
+  const frameText = await readFile(join(project, target), "utf8")
+  const snapshot = JSON.parse(frameText)
   assert.equal(snapshot.chains[0].complete, 1001)
+  const shown = snapshot.parameters.find((p) => p.column === "rootHeight")
+  assert.equal(bulk, String(shown.diagnostics.ess_bulk))
+  assert.equal(rhat, String(shown.diagnostics.rhat))
+  check.monitorSnapshots.push({
+    channel: 0,
+    generation: snapshot.generation,
+    complete: snapshot.chains[0].complete,
+    bulk,
+    rhat,
+    sha256: hash(frameText),
+  })
   step("monitor pause, resume and verified static export")
-  await field("complete", 1002)
-  const lastWatch = check.requests.findLast((request) => request.mode === "watch" && request.accepted)
-  await page.getByRole("status").getByRole("button", { name: "Cancel", exact: true }).click()
-  await page.getByText("Cancelled", { exact: true }).waitFor()
+  await complete(1002)
+  const lastWatch = check.requests.findLast(
+    (request) => !request.channel && request.mode === "watch" && request.accepted,
+  )
+  await click("Stop Monitor chains")
+  await click("Keep watching")
+  await complete(1002)
+  await click("Stop Monitor chains")
+  await click("Stop monitoring")
+  await page.getByText("Monitor stopped", { exact: true }).waitFor()
   await last
-  assert.ok(check.requests.some((r) => r.op === "cancel" && r.id === lastWatch.id && r.accepted))
-  await click("Reload inputs")
+  assert.ok(
+    check.requests.some((r) => !r.channel && r.op === "cancel" && r.id === lastWatch.id && r.accepted),
+  )
+  await click("Reconnect")
+  await complete(1002)
+  const pinnedPath = path("incoming.log")
+  await click("Add task")
+  await page.getByLabel("Task name").fill("Current files")
+  await click("Start monitoring")
+  await complete(1002)
+  const job = (channel) => page.locator('#tasks tr[data-channel="' + channel + '"]')
+  await job(2).getByRole("button", { name: "Pause Current files" }).click()
+  await switchView("Filter tasks", "paused")
+  assert.deepEqual(
+    await page.locator("#tasks tr").evaluateAll((list) => list.map((row) => row.dataset.channel)),
+    ["2"],
+  )
+  await switchView("Filter tasks", "any")
+  await click("Add task")
+  await page.getByLabel("Task name").fill("Incoming")
+  await switchView("Task source", "files")
+  const watchPaths = page.getByLabel("Task paths")
+  await watchPaths.fill([input, input].join("\n"))
+  await click("Start monitoring")
+  await page.getByRole("alert").filter({ hasText: "Use each file only once." }).waitFor()
+  await watchPaths.fill(pinnedPath)
+  await page.getByLabel("Task parameter").fill("rate")
+  await click("Start monitoring")
+  assert.equal(await page.getByRole("button", { name: "Add task" }).isDisabled(), true)
+  // A new file may legitimately appear after the watcher starts. Once
+  // sampled, replacing the prefix invalidates that watch and its exports.
+  await page
+    .locator('#tasks tr[data-channel="3"][data-state="Waiting for data"][data-generation="1"]')
+    .waitFor()
+  await writeFile(join(project, pinnedPath), emulatedLog(180))
+  await complete(180)
+  await writeFile(join(project, pinnedPath), emulatedLog(120))
+  await job(3).getByRole("button", { name: "Reconnect Incoming" }).waitFor()
+  assert.equal(await page.getByRole("button", { name: "Export", exact: true }).isDisabled(), true)
+  await shot("failed-task")
+  await click("Reconnect Incoming")
+  await complete(120)
+  assert.equal(await job(2).getAttribute("data-state"), "Paused view")
+  const ids = await Promise.all([0, 2, 3].map((i) => job(i).getAttribute("data-id")))
+  const exportWatch = path("incoming.json")
+  await click("Export")
+  await page.getByLabel("Primary output", { exact: true }).fill(exportWatch)
+  await appendFile(join(project, pinnedPath), "120000\t67580\t-300\t3.0\t504\t0.03\n")
+  await click("Export snapshot")
+  await complete(121)
+  const watchText = await readFile(join(project, exportWatch), "utf8")
+  const watchSnapshot = JSON.parse(watchText)
+  assert.equal(watchSnapshot.chains[0].complete, 120)
+  check.monitorSnapshots.push({
+    channel: 3,
+    generation: watchSnapshot.generation,
+    complete: watchSnapshot.chains[0].complete,
+    sha256: hash(watchText),
+  })
+  assert.notEqual(await job(3).getAttribute("data-id"), ids[2])
+  for (const [i, channel] of [0, 2].entries())
+    assert.equal(await job(channel).getAttribute("data-id"), ids[i])
+  await shot("pinned-monitor")
+  for (const name of ["Incoming", "Current files"]) {
+    await click("Stop " + name)
+    await click("Stop monitoring")
+  }
+  await complete(1002)
+  assert.equal(await page.locator("#tasks tr").count(), 1)
+  step("pinned monitor isolation, file errors, resume from new input and independent snapshot export")
+  await click("Details")
+  await field("complete", 1002)
+  await page.keyboard.press("Control+r")
   await field("complete", 1002)
   await switchView("Monitor mode", "snapshot")
   await field("complete", 1002)
@@ -528,11 +778,32 @@ try {
       "missing controls: " + group.join("/"),
     )
   }
-  step("all shared Rust option families reachable in action forms or export controls")
+  step("all shared Rust options covered by action forms, workspace requests or export controls")
   await nav("Settings")
-  await shot("settings")
+  const workers = page.getByLabel("Worker threads")
+  await workers.fill("0")
+  await page.getByRole("alert").waitFor()
+  assert.equal(await page.getByRole("button", { name: "Apply limits" }).isDisabled(), true)
+  await layout("settings-narrow", ".ice-preferences", 640, 560)
+  await workers.scrollIntoViewIfNeeded()
+  await shot("settings-invalid")
+  await workers.fill("1")
+  await page.getByRole("button", { name: "Apply limits" }).press("Enter")
+  await page.getByText("Resource settings applied").waitFor()
+  await layout("settings", ".ice-preferences", 1360, 860)
+  step("compute limits validation and keyboard submission in compact settings")
   await nav("Traces")
-  await field("column", "rate")
+  await requestDialog()
+  assert.equal(JSON.parse(await page.getByTestId("request-json").inputValue()).threads, 1)
+  await click("Done")
+  await page.locator("#chart-traces .ice-trace-row svg").first().waitFor()
+  await page.locator("button[data-column=rate]").click()
+  await wait(
+    () =>
+      document.querySelector("button[data-column=rate]")?.getAttribute("aria-pressed") === "true" &&
+      document.querySelector("#traceHeading")?.dataset.column === "rate" &&
+      !!document.querySelector("#mean"),
+  )
   await page.setViewportSize({ width: 800, height: 550 })
   await click("Toggle properties")
   await shot("narrow")
@@ -542,6 +813,9 @@ try {
   const wide = path("wide.log")
   await writeFile(join(project, wide), wideLog(260))
   await drop([wide])
+  await page.locator("button[data-column='param.000']").waitFor()
+  await nav("Distributions")
+  await switchView("Distribution", "trace")
   await field("column", "param.000")
   const parameters = page.getByLabel("Parameter list")
   const option = (name) => parameters.getByRole("button", { name, exact: true })
