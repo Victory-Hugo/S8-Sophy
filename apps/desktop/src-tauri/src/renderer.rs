@@ -40,8 +40,24 @@ fn use_software(get: impl Fn(&str) -> Option<OsString>, drm: &Path) -> bool {
         ) || software_only(drm))
 }
 
+fn restore_process_name() {
+    // Linux sets comm to the final component of the *exec path* ("exe")
+    // even with the original argv[0]. Keep the application identifiable in
+    // process monitors without reopening a possibly replaced file by name.
+    const COMM: &str = "/proc/self/comm";
+    if env::var_os(DISABLE).is_some_and(|v| v == "1")
+        && fs::read(COMM).is_ok_and(|s| s == b"exe\n")
+        && let Ok(path) = env::current_exe()
+        && let Some(name) = path.file_name()
+    {
+        // The kernel applies TASK_COMM_LEN. A restricted procfs is fine.
+        let _ = fs::write(COMM, name.as_encoded_bytes());
+    }
+}
+
 pub fn configure() {
     if !use_software(|key| env::var_os(key), Path::new("/sys/class/drm")) {
+        restore_process_name();
         return;
     }
     // Changing acceleration on an already loading WebKitGTK view can lose

@@ -36,6 +36,8 @@ class Family:
     """Sample simultaneous RSS for descendants of one driver's isolated app."""
     def __init__(self,app):
         self.app=app
+        self.desktop=None
+        self.desktop_samples=0
         self.items={}
         self.high={}
         self.finished=threading.Event()
@@ -58,6 +60,14 @@ class Family:
                     current.update(others)
                 sizes=Counter()
                 for pid,(_,name,size,peak,started) in current.items():
+                    # A CLI child or another process with a similar comm must
+                    # not qualify as the observed desktop. Check the inode
+                    # while the process is live, then pin pid and start time.
+                    if name==self.app.exe.name[:15] and size>0:
+                        if self.desktop is None and (Path('/proc')/str(pid)/'exe').samefile(self.app.exe):
+                            self.desktop=(pid,started)
+                        if self.desktop==(pid,started):
+                            self.desktop_samples+=1
                     self.items[pid]=started
                     sizes[name]+=size
                     self.high[name]=max(self.high.get(name,0),peak)
@@ -81,9 +91,11 @@ class Family:
         # Linux comm can be truncated to 15 bytes. Allow a frozen, renamed
         # desktop executable while still requiring it among driver descendants.
         assert self.app.exe.name[:15] in self.high
+        assert self.desktop is not None and self.desktop_samples>1
         assert any('WebKit' in k for k in self.high)
         return dict(method='simultaneous /proc status VmRSS for driver descendants, including WebKit; shared pages may be counted multiple times',
             interval_s=INTERVAL,samples=len(self.rows),initial_kib=self.rows[0][1],
+            desktop_comm=self.app.exe.name[:15],verified_desktop_samples=self.desktop_samples,
             peak_kib=max(x[1] for x in self.rows),per_process_hwm_kib=self.high,remaining=len(running))
 
 

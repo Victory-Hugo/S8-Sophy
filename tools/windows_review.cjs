@@ -79,12 +79,38 @@ module.exports = async function test({page,dir,review,btn,nav,tab,screenshot,met
   await format.click()
   await page.waitForFunction(()=>document.querySelector('[aria-label="Primary format"]').matches(':open'))
   await screenshot("export-picker")
+  const picker=checks.export_picker=await format.evaluate(e=>{
+    const field=e.getBoundingClientRect()
+    const first=e.options[0].getBoundingClientRect()
+    const dialog=e.closest('[role="dialog"]').getBoundingClientRect()
+    return {left:first.left-field.left,top:first.top-field.bottom,
+      center_x:(dialog.left+dialog.right-innerWidth)/2,
+      center_y:(dialog.top+dialog.bottom-innerHeight)/2}
+  })
+  assert.ok(Math.abs(picker.center_x)<=1 && Math.abs(picker.center_y)<=1)
+  assert.ok(Math.abs(picker.left)<=6 && Math.abs(picker.top)<=6,
+    'the first export option must touch the format field within border and padding')
   await page.keyboard.press("Escape")
   await page.waitForFunction(()=>!document.querySelector('[aria-label="Primary format"]').matches(':open'))
   assert.ok(await dialog.isVisible())
   await page.keyboard.press("Escape")
   await dialog.waitFor({state:"hidden"})
   checks.escape=true
+  // Chromium paints the picker in the top layer. Click the actual choice
+  // with the mouse so that a detached or occluded menu cannot pass.
+  await btn("Export")
+  assert.equal(await format.inputValue(),'json')
+  await format.click()
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Primary format"]').matches(':open'))
+  await delay(350)
+  const item=await format.locator('option[value=tsv]').boundingBox()
+  assert.ok(item && item.width>0 && item.height>0)
+  await page.mouse.click(item.x+item.width/2,item.y+item.height/2)
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Primary format"]').matches(':open'))
+  picker.selected=await format.inputValue()
+  assert.equal(picker.selected,'tsv')
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({state:"hidden"})
   // Observe real CSS transition and animation events, including pseudo-elements.
   await page.evaluate(()=>{
     window.__entry=[]

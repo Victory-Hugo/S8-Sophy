@@ -564,6 +564,20 @@ try {
   ) {
     await formatPicker.click()
     await page.locator('select[aria-label="Primary format"]:open').waitFor({ state: "attached" })
+    await page.waitForFunction(() => {
+      const format = document.querySelector('select[aria-label="Primary format"]:open')
+      if (!format) return false
+      const field = format.getBoundingClientRect()
+      const item = format.options[0].getBoundingClientRect()
+      const panel = format.closest('[role="dialog"]').getBoundingClientRect()
+      return (
+        item.height > 0 &&
+        Math.abs(item.left - field.left) <= 6 &&
+        Math.abs(item.top - field.bottom) <= 6 &&
+        Math.abs(panel.left + panel.right - innerWidth) <= 2 &&
+        Math.abs(panel.top + panel.bottom - innerHeight) <= 2
+      )
+    })
     await page.keyboard.press("Escape")
     await page.locator('select[aria-label="Primary format"]:open').waitFor({ state: "detached" })
     await page.getByRole("dialog").waitFor()

@@ -503,6 +503,11 @@ def gui_checks(env):
                     and row['terminal_restored'] and row['tui_exit']==0 and row['gui_all_fields_equal']
                     and row['trace_points'] and row['ui_fields'],'real desktop fields')
     scale=native['scale']
+    memory=scale['memory']
+    require(memory['desktop_comm']=='sophy-desktop' and
+            1<memory['verified_desktop_samples']<=memory['samples'] and
+            memory['per_process_hwm_kib']['sophy-desktop']>0 and memory['remaining']==0,
+            'native desktop identity, memory sampling and shutdown')
     require(scale['input_bytes']>=500000000 and scale['phase']=='complete' and scale['all_fields_equal'] and
             len(scale['ess_index'])==32 and len(scale['burnin'])>=4 and scale['pages']['count']>1 and
             scale['inspection']['limited'] and scale['workspace']['retained']==900000 and
@@ -664,6 +669,11 @@ def delivery(head,settings,env):
         windows['terminal']=windows_terminal(win['cli_sha256'])
         real=E/'windows-real'
         ui=passed(real/'summary.json')
+        picker=ui['checks']['export_picker']
+        require(picker['selected']=='tsv' and ui['checks']['escape'] and
+                max(abs(picker[k]) for k in ('left','top'))<=6 and
+                max(abs(picker[k]) for k in ('center_x','center_y'))<=1,
+                'export picker placement, pointer selection and Escape')
         require(ui['desktop_sha256']==win['desktop_sha256'] and ui['cli_sha256']==win['cli_sha256']
                 and ui['checks']['matches_cli'] and ui['checks']['retained']==8827
                 and len(ui['screens'])>=9 and set(ui['commands'])==COMMANDS and
