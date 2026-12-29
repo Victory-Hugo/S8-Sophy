@@ -2,8 +2,8 @@
 """Audit the seven frozen upstream entry groups. No program is run on user data.
 
 The matrix names the expected cases. An oracle case and a terminal case must
-independently claim the same discovery IDs. Neither "PASS" nor a path is proof:
-we verify original streams, independent comparisons, requests and all exports.
+independently claim the same discovery IDs. The verifier checks original streams,
+independent comparisons, requests and all exports.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -297,6 +297,8 @@ class Audit:
                 result[channel] = {"argv": meta["argv"], "exit": meta["exit"],
                                    **{k: self.file(base / f"{channel}.{k}", meta[k]) for k in ("err", "out")}}
         if "request_sha256" not in r:
+            if "cli" in r and r["kind"] == "help":
+                require(b"Usage:" in (base / "cli.out").read_bytes(), f"CLI help missing {case}")
             require("core" not in r and "outputs" not in r and len(frames) >= 2, f"missing request {case}")
             if r["kind"] in ("reject", "empty"):
                 require(frames[-1]["matched"] == "Error ·" and ("cli" not in r or r["cli"]["exit"] == 2),
@@ -543,6 +545,8 @@ class Audit:
     def process(self, group, name):
         rec = self.command_index(group)[name]
         out = {"case": name, "argv": rec["argv"]}
+        if rec["argv"][1] in ("trace", "analyse", "demography"):
+            require(rec["argv"][0] in self.build, f"different executable for {name}")
         if "exit" in rec:
             out["exit"] = rec["exit"]
         else:
@@ -583,6 +587,117 @@ class Audit:
         return groups, replay
 
     @cache
+    def operands(self, tag):
+        """Re-read unrounded operands. No value is inferred from a display string."""
+        root = self.root / "trace-ref"
+        gui = tag in {"gui-default", "gui-explicit", "argv", "embedded", "embedded-exit", "rename"}
+        candidate = root / (tag + (".out" if tag.startswith("gui-") else "-rust.out"))
+        results = read(candidate)
+        actual = index(results, "column")
+        fields = ("mean mcse sd median hpd95.0 hpd95.1 act ess geometric_mean variance hpd50.0 "
+                  "hpd50.1 min max q1 q3 cpd95.0 cpd95.1").split()
+        operands = {}
+
+        def pair(column, key, left, right):
+            if left is not None and not math.isfinite(left):
+                require(right is None, "non-finite release result was not recorded as unavailable")
+            elif key in {"count", "removed", "step", "max_state", "replicates"}:
+                require(left == right, f"exact trace membership {tag}")
+            else:
+                limit = (1e-6*abs(left) if left else 1e-10) if key in DIAGNOSTICS else 1e-10 * max(1, abs(left))
+                require(right is not None and abs(left-right) <= limit, f"trace oracle error {tag}.{key}")
+            operands[column, key] = (left, right)
+
+        def stats(column, count, values):
+            item = actual[column]
+            pair(column, "count", int(count), item["count"])
+            require(len(values) == (9 if tag.startswith("beast2-") else len(fields)), "incomplete release fields")
+            for k, value in zip(fields, values):
+                name, _, pos = k.partition(".")
+                measured = item.get(name)
+                if pos and measured is not None:
+                    measured = measured[int(pos)]
+                pair(column, k, float(value), measured)
+
+        if gui:
+            source = root / ("ui/" + tag[4:] + ".tsv" if tag.startswith("gui-") else tag + ".tsv")
+            released = list(table(source))
+            require([r["column"] for r in released] == list(actual), "changed GUI parameter identity")
+            for r in released:
+                if r["type"] == "real":
+                    stats(r["column"], r["count"], [r[k.replace(".0", "_low").replace(".1", "_high")] for k in fields])
+        else:
+            source = root / (tag + ".out")
+            seen = []
+            lines = source.read_text().splitlines()
+            jar = {"tracer": "tracer.jar", "beastx": "beast.jar", "beast2": "BEAST.app.jar"}[tag.split("-")[0]]
+            require("CLASS\t" + jar in lines, "wrong trace oracle class")
+            for line in lines:
+                f = line.split("\t")
+                if f[0] == "INPUT":
+                    for i, (key, target) in enumerate((("removed", "removed"), ("step", "input_step"),
+                                                       ("max_state", "raw_last_state")), start=2):
+                        pair("", key, int(f[i]), results[0][target])
+                elif f[0] == "RESULT" and f[1] == "AICM":
+                    for k, v in zip(("replicates", "aicm", "bootstrap_se"), f[2:], strict=True):
+                        pair("", k, float(v), actual["x"]["marginal"][k])
+                elif f[0] == "RESULT":
+                    seen.append(f[1])
+                    stats(f[1], f[2], f[3:])
+            require(seen == list(actual), "changed parameter identity in unrounded oracle")
+        audit = self.traces()[0][tag]
+        for _, r in audit:
+            key = (r["case"].partition(".")[2], r["field"])
+            if key not in operands and gui and key[1] in ("column", "effective burn", "columns", "source", "label"):
+                continue
+            left, right = operands.pop(key)
+            if math.isnan(left):
+                require(r["reference"] == "nan" and not r["sophy"], "missing-value record differs")
+            else:
+                require(float(r["reference"]) == left and (float(r["sophy"]) if r["sophy"] else None) == right,
+                        f"trace raw operands and difference record differ {tag}")
+        require(not operands, f"unreported original fields {tag}")
+        return {"reference": self.file(source), "candidate": self.file(candidate), "columns": len(actual)}
+
+    @cache
+    def panel_operands(self, tag):
+        paths = {"kde": "single-1.tsv", "histogram": "Histogram-1.tsv", "violin": "Violin-1.tsv",
+                 "bar": "category-1.tsv", "trace": "single-3.tsv", "bubble": "discrete-2.tsv",
+                 "scatter": "paired-2.tsv"}
+        kind = tag.removeprefix("panel-")
+        root = self.root / "trace-ref"
+        data = root / (tag + ".tsv")
+        values = list(table(data))
+        require(values and all(v["panel"] == kind for v in values), f"wrong panel type {kind}")
+        sources = []
+
+        def series(filename, points):
+            source = root / "ui" / filename
+            sources.append(self.file(source))
+            with source.open(encoding="utf-8") as f:
+                reader = csv.reader(f, delimiter="\t")
+                require(len(next(reader)) == 2, "invalid Tracer data table")
+                for pair, actual in zip(reader, points, strict=True):
+                    for r, a in zip(pair, actual, strict=True):
+                        require(abs(float(r)-float(a)) <= 1e-10 * max(1, abs(float(r))), "panel coordinates differ")
+
+        pairs = [(r["x"], r["y"]) for r in values]
+        if kind == "scatter":
+            series(paths[kind], read(root / (tag + ".out"))[0]["preview"][0]["points"])
+            for control in ("Sample-only", "Draw-as-points", "Use-translucency"):
+                series("scatter-" + control + "-2.tsv", pairs)
+            series("scatter-Sample-only-2.tsv", read(root / (tag + "-full.out"))[0]["preview"][0]["points"])
+        else:
+            series(paths[kind], pairs)
+        if kind in ("bar", "bubble"):
+            source = list(table(root / "ui.log"))
+            counts = Counter((r["category"], r["integer"] if kind == "bubble" else "") for r in source)
+            observed = {(v["y_label"], v["x_label"]) if kind == "bubble" else (v["x_label"], ""): int(v["count"])
+                        for v in values}
+            require(observed == counts, f"category names or frequencies differ {kind}")
+        return {"reference": sources, "candidate": self.file(data), "rows": len(pairs)}
+
+    @cache
     def trace_difference(self, tag):
         rows = self.traces()[0][tag]
         require(rows, f"missing differential {tag}")
@@ -609,8 +724,13 @@ class Audit:
                 # Long native lines and labels stay in the raw, hashed table.
                 worst = dict(record=n, field=field, reference=reference[:96], observed=observed[:96],
                              absolute_error=error, threshold=allowed)
-        return dict(case=tag, first_record=rows[0][0], last_record=rows[-1][0],
-                    checks=len(rows), classes=dict(kinds), largest=worst)
+        summary = dict(case=tag, first_record=rows[0][0], last_record=rows[-1][0],
+                       checks=len(rows), classes=dict(kinds), largest=worst)
+        if tag.startswith("panel-"):
+            summary["operands"] = self.panel_operands(tag)
+        if re.fullmatch("(?:beastx|beast2|tracer)-[0-9]+|gui-default|gui-explicit|argv|embedded|embedded-exit|rename", tag):
+            summary["operands"] = self.operands(tag)
+        return summary
 
     @cache
     def history(self):
@@ -977,7 +1097,9 @@ class Audit:
                 # The CLI oracle redacts the project prefix in X native short reports.
                 # Do not change any parameter, precision or other path component.
                 raw = (base / "cli" / name).read_bytes()
-                redacted = raw.replace(str(self.source).encode(), b".")
+                prefix = str(self.source).encode() + b"/"
+                rows = raw.splitlines(keepends=True)
+                redacted = b"".join(b"./" + line[len(prefix):] if line.startswith(prefix) else line for line in rows)
                 require(raw != redacted and raw.startswith(b"file\t"), "unexpected path redaction")
                 matches = [k for k, v in expected.items() if v == sha(redacted)]
                 rule = "CLI stdout project prefix redaction only"
@@ -1037,7 +1159,7 @@ def conditions(entry):
         types = {"NEXUS 后验树" if any(n.endswith(".trees") for n in c.inputs) else "参数日志"
                  for c in positive if c.expect not in ("help", "cancel")}
         entry["prerequisites"] = "、".join(sorted(types)) or "原版命令或空白窗口"
-        entry["boundary"] = " / ".join(sorted({c.expect for c in cases})) + "；" + entry["default"]
+        entry["boundary"] = " / ".join(sorted({c.expect for c in cases})) + " / " + entry["default"]
     elif entry["tool"] == "trace":
         cli = entry["cli"]
         if "--help" in cli or cli.startswith("sophy tui"):
@@ -1100,6 +1222,8 @@ def compile_reports(source, root, reports, binaries=()):
     inactive = write_table(reports / "unreachable.tsv", UNREACHABLE, unavailable_rows)
     audit = None
     setup_error = None
+    verifier = {"script": "tools/entry_evidence.py", "sha256": sha(Path(__file__).read_bytes()),
+                "python": ".".join(map(str, sys.version_info[:3]))}
     try:
         audit = Audit(source, root, entries, binaries)
     except (OSError, ValueError, KeyError, TypeError, IndexError, csv.Error) as err:
@@ -1114,7 +1238,7 @@ def compile_reports(source, root, reports, binaries=()):
     example_failures = {}
     for key, row in entries.items():
         conditions(row)
-        record = {"id": key, "commit": commit, "entry": row, "discovery_sha256": discovery, "criteria": LIMITS,
+        record = {"id": key, "commit": commit, "entry": row, "verifier": verifier, "discovery_sha256": discovery, "criteria": LIMITS,
                   "environment": audit.env if audit else {}, "status": "FAIL",
                   "availability": [r for r in unavailable_rows if r["id"] == key],
                   "scope": "release interfaces, full precision or independent oracle, CLI, Rust core and PTY"}
@@ -1126,8 +1250,12 @@ def compile_reports(source, root, reports, binaries=()):
             record["status"] = "PASS"
         except (OSError, ValueError, KeyError, TypeError, IndexError, csv.Error, ArithmeticError) as err:
             failure = safe_failure(err, source)
-            if BAD_PATH.search(json.dumps(record, default=str)):
-                record = {"id": key, "commit": commit, "status": "FAIL", "reason": "private path in evidence"}
+            try:
+                safe = not BAD_PATH.search(encode(record))
+            except (ValueError, TypeError):
+                safe = False
+            if not safe:
+                record = {"id": key, "commit": commit, "status": "FAIL", "reason": "non-portable evidence"}
             record["failure"] = failure
             failures[failure] += 1
             example_failures.setdefault(failure, key)
@@ -1136,8 +1264,9 @@ def compile_reports(source, root, reports, binaries=()):
         require(digest not in evidence_hashes, f"duplicate entry content {key}")
         evidence_hashes.add(digest)
         per_exception.update(record.get("exceptions", []))
-        for case, host in record.get("hosts", {}).items():
-            keys_by_status[host["classification"]].add(case)
+        if record["status"] == "PASS":
+            for case, host in record["hosts"].items():
+                keys_by_status[host["classification"]].add(case)
         version = {"tracer": "tracer", "beast2": "beast2-app", "beastx": "beastx"}[row["reference"].split("-")[0]]
         scope_counts[record["status"]] += 1
         index_rows.append({**row, "tests": ",".join(row["tests"]), "status": record["status"], "commit": commit,
@@ -1147,7 +1276,7 @@ def compile_reports(source, root, reports, binaries=()):
                            "pty_cases": ",".join(record.get("hosts", {})) or "-",
                            "exceptions": ",".join(record.get("exceptions", [])) or "-", "failure": record.get("failure", "-")})
     matrix = write_table(reports / "entries.tsv", ENTRIES, index_rows)
-    summary = {"commit": commit, "status": "FAIL" if failures else "PASS", "total": len(index_rows),
+    summary = {"commit": commit, "verifier": verifier, "status": "FAIL" if failures else "PASS", "total": len(index_rows),
                "passed": scope_counts["PASS"], "failed": scope_counts["FAIL"], "groups": totals(index_rows, "reference"),
                "categories": totals(index_rows, "category"), "unique_replay_cases": {k: len(v) for k, v in keys_by_status.items()},
                "scope": "discovered release entries only. Excludes the 97 seed IDs, GUI and engineering gates",
@@ -1159,6 +1288,67 @@ def compile_reports(source, root, reports, binaries=()):
     return summary
 
 
+def negative_controls(source, root, reports, binaries):
+    """Feed a changed stream to one reader at a time. No file in the run is changed."""
+    from io import BytesIO, StringIO
+    from unittest.mock import patch
+
+    def change_number(pattern):
+        def edit(raw):
+            modified = re.sub(pattern, lambda m: m[1] + b"999999.125", raw, count=1)
+            require(raw != modified, "negative control could not locate its test field")
+            return modified
+        return edit
+
+    def change_thin(raw):
+        obj = json.loads(raw)
+        obj["thin"] += 1
+        return encode(obj).encode()
+
+    tests = [
+        ("UP-X-AN-DEFAULT", "trace-ref/beastx-5.out",
+         change_number(rb"(?m)^(RESULT\t[^\t]+\t\d+\t)[^\t]+"), "trace oracle error"),
+        ("UP-TRACER-MARGINAL-KDE", "trace-ref/panel-kde.tsv",
+         change_number(rb"(?m)^((?:kde\t[^\n\t]*\t(?:[^\n\t]*\t){4}))[^\t]+"), "panel coordinates differ"),
+        ("UP-X-AN-INPUT", "pty/UP-X-AN-INPUT/tui.json", change_thin, "non-equivalent request"),
+        ("UP-X-AN-INPUT", "pty/UP-X-AN-INPUT/frame-00.txt", None, "wrong SHA256"),
+        ("UP-TRACER-PDF", "pty/UP-TRACER-PDF/core/pdf.pdf", None, "core export mismatch"),
+        ("UP-TRACER-MODEL-01", "history/tracer-constant.out", None, "wrong SHA256"),
+        ("UP-X-COMB-CLI-INPUT", "io/X-pair/mapping.tsv", None, "wrong SHA256"),
+        ("UP-X-TREE-DEFAULT", "tree-ref/X-DEFAULT/sophy.tree", None, "wrong SHA256"),
+    ]
+    entries = catalogue(source)
+    original = Path.open
+    controls = []
+    for key, relative, edit, expected in tests:
+        for method in vars(Audit).values():
+            if hasattr(method, "cache_clear"):
+                method.cache_clear()
+        path = root / relative
+        raw = path.read_bytes()
+        modified = edit(raw) if edit is not None else raw + b"!"
+        require(sha(raw) != sha(modified), "negative control must change the stream")
+
+        def redirect(p, mode="r", *args, **kwargs):
+            if p != path:
+                return original(p, mode, *args, **kwargs)
+            require(mode in ("rb", "r"), "attempt to write a raw artifact")
+            return BytesIO(modified) if mode == "rb" else StringIO(modified.decode("utf-8"))
+
+        with patch.object(Path, "open", redirect):
+            try:
+                Audit(source, root, entries, binaries).run_entry(entries[key], {})
+            except Invalid as exc:
+                require(expected in str(exc), f"wrong rejection for fault in {relative}")
+            else:
+                raise Invalid(f"fault not detected in {relative}")
+        require(path.read_bytes() == raw, "original artifact modified during negative test")
+        controls.append({"id": key, "artifact": relative, "expected_rejection": expected, "status": "detected",
+                         "sha256": sha(raw), "mutated_sha256": sha(modified), "original_unchanged": True})
+    write(reports / "entry-negative.json", encode({"status": "PASS", "cases": controls}))
+    print(f"{len(controls)}/{len(tests)} corrupted streams rejected with original files unchanged")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path.cwd(), help="project containing inputs and frozen references")
@@ -1166,14 +1356,28 @@ def main():
     parser.add_argument("--reports", type=Path, default=Path("reports"), help="output directory relative to current working directory")
     parser.add_argument("--binary", type=Path, action="append", default=[],
                         help="preserved copy of a relocated executable, verified by its recorded SHA256")
+    parser.add_argument("--negative-controls", action="store_true",
+                        help="also inject eight faults into independent in-memory copies after a successful audit")
     args = parser.parse_args()
     source = args.source.resolve()
     results = compile_reports(source, source / args.root, args.reports.resolve(), args.binary)
     print(f"{results['passed']}/{results['total']} upstream entries, {results['failed']} failed")
     for error, detail in list(results["failures"].items())[:12]:
         print(f"{detail['entries']} failures, first {detail['first_id']} | {error}")
+    if args.negative_controls and not results["failed"]:
+        try:
+            negative_controls(source, source / args.root, args.reports.resolve(), args.binary)
+        except (OSError, ValueError, TypeError, IndexError, KeyError, csv.Error) as exc:
+            results.update(status="FAIL", negative_controls=safe_failure(exc, source))
+            write(args.reports.resolve() / "entry-summary.json", encode(results))
+            return 1
+        results["negative_controls"] = {"status": "PASS", "sha256": sha((args.reports / "entry-negative.json").read_bytes())}
+        write(args.reports.resolve() / "entry-summary.json", encode(results))
     return int(bool(results["failed"]))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, TypeError, KeyError, csv.Error) as error:
+        sys.exit("INCOMPLETE | " + safe_failure(error, Path.cwd()))
