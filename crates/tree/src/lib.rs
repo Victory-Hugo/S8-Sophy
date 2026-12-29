@@ -1,13 +1,17 @@
 //! Posterior topology diagnostics and rooted tree summaries.
 mod clades;
+mod collect;
+mod distribution;
+mod export;
 pub mod frechet;
 mod options;
 mod selection;
 mod topology;
+mod traits;
 mod treetrace;
 
 use anyhow::{Result, ensure};
-use clades::{Catalog, Lca, NONE};
+use clades::Catalog;
 pub use options::SPECS;
 use options::{Settings, Topology};
 use selection::Plan;
@@ -38,32 +42,40 @@ pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
     );
     let keep_splits = matches!(opt.topology, Topology::Hipstr | Topology::Mrhipstr);
     let mut cat = Catalog::new(keep_splits, opt.sampled_ancestors, r.memory_limit);
-    let target = topology::choose(&mut plan, &mut cat, &opt)?;
-    let mut ca = vec![0.; cat.entries.len()];
-    plan.visit("Calculate MRCA heights", |_, tree| {
-        let layout = cat.map(&tree, false)?;
-        ensure!(
-            ca.len() == cat.entries.len(),
-            "tree input changed during MRCA assignment"
-        );
-        let mapped = Lca::new(&layout).all_clades(&cat);
-        for (i, &node) in mapped.iter().enumerate() {
-            ca[i] += layout.heights[node];
-        }
-        Ok(())
-    })?;
-    let mut locations = vec![NONE; cat.entries.len()];
-    for (i, &id) in target.layout.ids.iter().enumerate() {
-        locations[id as usize] = i as u32;
+    let mut target = topology::choose(&mut plan, &mut cat, &opt)?;
+    let comparison = if let Some(path) = r.opt("reference") {
+        let layout = cat.map(&selection::single(path, c)?, false)?;
+        let mut reference = layout
+            .ids
+            .into_iter()
+            .filter(|&k| !cat[k].leaf())
+            .collect::<Vec<_>>();
+        let mut chosen = target
+            .layout
+            .ids
+            .iter()
+            .copied()
+            .filter(|&k| !cat[k].leaf())
+            .collect::<Vec<_>>();
+        reference.sort_unstable();
+        chosen.sort_unstable();
+        let (missing, _) = frechet::rf_sides(&chosen, &reference);
+        Some(export::Comparison {
+            common: chosen.len() - missing,
+            target: chosen.len(),
+            reference: reference.len(),
+        })
+    } else {
+        None
+    };
+    let annotations = collect::collect(&mut plan, &mut cat, &mut target, &opt)?;
+    export::Export {
+        plan: &plan,
+        cat: &cat,
+        target: &target,
+        annotations: &annotations,
+        opt: &opt,
+        comparison,
     }
-    let mut out = vec![];
-    for id in cat.internal() {
-        let item = &cat[id];
-        let present = locations[id as usize] != NONE;
-        out.push(serde_json::json!({"clade":cat.labels(id),"count":item.count,
-            "support":item.supports(plan.count),"mean":item.mean(),"ca":ca[id as usize]/plan.count as f64,
-            "on_mcc":present&&opt.topology==Topology::Mcc,"on_target":present}));
-    }
-    serde_json::to_writer_pretty(w, &out)?;
-    Ok(())
+    .write(w)
 }
