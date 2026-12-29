@@ -2,7 +2,6 @@
 """Use actual Windows OpenSSH and WebView2 to access an ephemeral Linux worker."""
 import argparse
 import asyncio
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,24 +11,25 @@ import tempfile
 
 from ssh_check import loopback
 from measure import date, save, sha
+from platform_output import COMMANDS, check_output, guard_comparison
 
 
 def local_comparison(o):
     raw=json.loads((o.out/'summary.json').read_bytes())
     assert raw['status']=='PASS' and raw['exit']==0 and not raw.get('forced_close')
     assert raw['remote']['local_workspace_restored']
-    assert len(raw['commands'])==7
+    assert set(raw['commands'])==COMMANDS
+    (o.out/'linux').mkdir()
     commands={}
     for action,win in raw['commands'].items():
         candidate=o.out/(action+'.json')
         assert win['sha256']==sha(candidate)
         cli=sp.run([o.worker,action,'--config',win['config']],check=True,capture_output=True,timeout=20)
-        expected=json.loads(cli.stdout)
-        actual=json.loads(candidate.read_bytes())
-        if action=='monitor':
-            for item in (expected,actual):assert item.pop('observed_seconds')>=0
-        assert expected==actual, action+' platform mismatch'
-        commands[action]=dict(win,linux_sha256=hashlib.sha256(cli.stdout).hexdigest(),status='PASS')
+        with (o.out/'linux'/(action+'.json')).open('xb') as stream:
+            stream.write(cli.stdout)
+        observation=check_output(action,candidate.read_bytes(),cli.stdout)
+        assert win['sha256']==observation['sha256']
+        commands[action]=dict(win,**observation,status='PASS')
     return commands
 
 
@@ -65,7 +65,8 @@ async def check(o):
     receipt=dict(started=start,finished=date(),linux_worker_sha256=sha(o.worker),
         status='PASS',mode='Windows WebView2 UI / Windows OpenSSH / Linux worker on loopback',
         protocol=proof,input_sha256=before,output_sha256=export,source_unchanged=True,
-        server_only=True,commands=local_comparison(o),windows_sha256=sha(o.out/'summary.json'))
+        server_only=True,negative_controls=guard_comparison(),commands=local_comparison(o),
+        windows_sha256=sha(o.out/'summary.json'))
     save(o.out/'verification.json',receipt)
     print('SSH through real Windows GUI, remote output and all seven platform comparisons PASS')
 

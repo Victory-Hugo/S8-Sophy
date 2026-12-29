@@ -4,6 +4,7 @@
 No inferred passes from command counts. Check binaries, original receipts and exported
 files before writing a per-requirement record. Run check_release.py independently next.
 """
+import argparse
 import csv
 import json
 import math
@@ -17,6 +18,7 @@ from acceptance import CLI,DESK,CORE,E,LOGS,ORACLE,REPORT,check_candidate,read,r
 from check_release import snapshot
 from measure import save,sha
 from entry_evidence import LIMITS
+from platform_output import COMMANDS, check_output, guard_comparison
 
 S=Path('specs')
 COLUMNS='id status commit evidence sha256'.split()
@@ -358,6 +360,26 @@ def gui_checks(env):
             'input_bytes input_sha256 startup_s selected_ready_s burnin workspace all_ready_s memory cancel_ack_ms pages'.split()})
 
 
+def verify_native_files(folder,win,verify):
+    require(set(verify['commands'])==set(win['commands'])==COMMANDS and
+            verify['negative_controls']==guard_comparison()==10,'Windows command coverage')
+    for key,record in verify['commands'].items():
+        source=win['commands'][key]
+        require(record['status']=='PASS' and record['config']==source['config']
+                and record['sha256']==source['sha256'],'Windows CLI receipt '+key)
+        native=folder/(key+'.json')
+        linux=folder/'linux'/(key+'.json')
+        ref(native,record['sha256'])
+        ref(linux,record['linux_sha256'])
+        comparison=check_output(key,native.read_bytes(),linux.read_bytes())
+        require(record==dict(source,**comparison,status='PASS'),'Windows raw command evidence '+key)
+        a,b=read(native),read(linux)
+        if key=='monitor':
+            require(a.pop('observed_seconds')==record['windows_observed_seconds'] and
+                    b.pop('observed_seconds')==record['linux_observed_seconds'],'monitor observation times')
+        require(a==b,'Windows CLI interoperability '+key)
+
+
 def delivery(head,settings,env):
     doc=passed(E/'delivery.json')
     require(doc['commit']==head,'package commit')
@@ -378,9 +400,7 @@ def delivery(head,settings,env):
                 and verify['source_unchanged'] and win['remote']['local_workspace_restored'] and
                 win['remote']['disconnected'] and int(win['remote']['first_state'])==9007199254741993,
                 'Windows WebView2 validation')
-        require(set(verify['commands'])==set(win['commands']) and len(win['commands'])==7
-                and all(row['status']=='PASS' and row['sha256']==row['linux_sha256']
-                    for row in verify['commands'].values()),'Windows CLI interoperability')
+        verify_native_files(path,win,verify)
         for k,h in win['screens'].items():ref(path/(k+'.png'),h)
         for k,exe in [('desktop','sophy-desktop.exe'),('cli','sophy.exe')]:
             require(win[k+'_sha256']==doc['artifacts'][exe]['sha256'],'Windows package '+k)
@@ -864,7 +884,9 @@ def report_text(d,head,command):
     if delivery['windows']:
         win=delivery['windows']
         lines.append(f"Windows GNU x64 交叉构建后实际在 Windows {win['release']}、WebView2 {win['engine']} 执行，"
-                     '核对七类命令及从 Windows 桌面经 OpenSSH 到 Linux 的回环测试。')
+                     '核对七类命令及从 Windows 桌面经 OpenSSH 到 Linux 的回环测试。'
+                     '六类结果逐字节相同。监控只单独记录每次运行的 observed_seconds，核实两值有限且非负，'
+                     '其余字节完全一致。两端原件与 SHA256 见 `evidence/windows/verification.json` 和对应数据文件。')
     else:lines.append('本候选未执行 Windows 原生验证。')
     if delivery['apple_cross_checks']:lines.append('执行 Intel 与 Apple Silicon 两个 macOS 目标的无图形 cargo check，未在 macOS 实机运行。')
     else:lines.append('本候选未执行 macOS 交叉检查或原生验证。')
@@ -880,16 +902,20 @@ def report_text(d,head,command):
 
 def main():
     import shutil
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--precheck',action='store_true',
+        help='read and cross-check all non-timing products before long tests, without issuing a verdict')
+    precheck=parser.parse_args().precheck
     head=snapshot()
     check_candidate(head)
     manifest=read(E/'candidate.json')
     settings=manifest['settings']
-    require(manifest['clean'] and manifest['serial'] and settings['commit']==head and not settings['preflight'],
-            'need a complete clean candidate')
+    require(manifest['clean'] and manifest['serial'] and settings['commit']==head,'need a clean candidate')
+    require(precheck or not settings['preflight'],'a rehearsal cannot issue a verdict')
     stages={}
     for step in stage_list(SimpleNamespace(**settings)):
         name,cap,args,opts=step
-        if name=='evidence':break
+        if name==('precheck' if precheck else 'evidence'):break
         stage=read_stage(name,head)
         require(stage['argv']==['bash','tools/guard.sh',str(cap),*args] and stage['exit']==opts.get('expected',0),
                 'unexpected command '+name)
@@ -903,13 +929,18 @@ def main():
     for key,r in index(terminal_rows/'cases.jsonl').items():
         for source in r['discovery_ids']:mapping[source].append(key)
     require(set(entries)<=set(mapping),'entries without interface coverage')
-    save(E/'parity.json',dict(status='PASS',commit=head,scopes=scopes,rows=parity_rows,discovery=mapping))
     hosts,engineering_info=engineering(head,env)
-    print('Reviewing desktop products, large-tree witnesses and all formal pairs',flush=True)
     d=dict(commit=head,platform=env,upstream=oracles,errors=numeric_limits(),real=real_inputs(head,env),
-          interface_scopes=scopes,engineering=engineering_info,terminal=terminal(),endurance=endurance(),
-          fuzz=fuzz(head),gui=gui_checks(env),delivery=delivery(head,settings,env),large=large_trees(),
-          timings=timings(head))
+          interface_scopes=scopes,engineering=engineering_info,terminal=terminal(),
+          gui=gui_checks(env),delivery=delivery(head,settings,env))
+    if precheck:
+        check_candidate(head)
+        print('Verified',len(entries),'upstream receipts,',len(parity_rows),
+              'interface cases and extracted programs. No timing verdict.')
+        return
+    save(E/'parity.json',dict(status='PASS',commit=head,scopes=scopes,rows=parity_rows,discovery=mapping))
+    print('Reviewing large-tree witnesses and all formal pairs',flush=True)
+    d.update(endurance=endurance(),fuzz=fuzz(head),large=large_trees(),timings=timings(head))
     command=repeat_instructions(stages,manifest)
     save(E/'evaluation.json',d)
     report=ref(E/'evaluation.json')

@@ -21,9 +21,10 @@ LINUX='sophy-linux-x86_64.tar.gz'
 SOURCE='sophy-source.tar.gz'
 WINDOWS='sophy-windows-x86_64.zip'
 PROOF='sophy-evidence.tar.gz'
+WIN_CHECK='reports/evidence/windows/verification.json'
 INDEX={'revision.json','reports/check-release.json','reports/evidence/delivery.json',
        'reports/benchmarks.tsv','reports/gui.tsv','reports/coverage.tsv','reports/discovery.tsv',
-       'specs/requirements.tsv','specs/gui.tsv','specs/benchmarks.tsv','REVISION'}
+       'specs/requirements.tsv','specs/gui.tsv','specs/benchmarks.tsv','REVISION',WIN_CHECK}
 OMIT={'.git','.java','.userPrefs','.sophy','__pycache__','node_modules','.local','worktrees',
       'references','target','scratch','datasets','Sophy-UI-Kit'}
 
@@ -148,6 +149,19 @@ def verify(folder):
             and release['stage']=='check-release' and contents[release['log']]==release['sha256'],'release verdict')
     require(expected['archives']==revision['archives'] and {r['name']:r['sha256'] for r in expected['archives']}
             =={name:h for name,h in checksums.items() if name!=PROOF},'archive set changed')
+    if WINDOWS in checksums:
+        native=json.loads(index[WIN_CHECK])
+        require(native['status']=='PASS' and native['negative_controls']==10 and
+                native['windows_sha256']==contents['reports/evidence/windows/summary.json'],
+                'Windows runtime comparison')
+        require(set(native['commands'])==set('analyse trace combine annotate treetrace demography monitor'.split()),
+                'Windows command set')
+        for action,r in native['commands'].items():
+            root='reports/evidence/windows/'
+            require(r['status']=='PASS' and contents[root+action+'.json']==r['sha256']
+                    and contents[root+'linux/'+action+'.json']==r['linux_sha256'],'raw command outputs '+action)
+            if action!='monitor':
+                require(r['sha256']==r['linux_sha256']==r['compared_sha256'],'command bytes '+action)
     proofs(contents,index,head)
     for entry in expected['archives']:
         name=entry['name']

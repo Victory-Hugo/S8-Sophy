@@ -53,6 +53,8 @@ python3 tools/platform_build.py --desktop --offline --out reports/native-macos.j
 
 ## Linux 完整验收环境
 
+验收程序在第一组正式测量前自动运行 `python3 tools/evidence.py --precheck`，检查本轮构建、功能和跨平台原件。该步骤只读，不签发通过记录。全部长时间测试结束后重新核验这些数据，再生成最终台账。
+
 正式复验依赖准备完毕的开发仓库。源码包保留程序、测试、工具、锁文件和原件清单。科研文件、原版分析程序与本地缓存均单独保管。验收需要以下输入和环境。
 
 - 独立 Git 根目录，待验收源码已提交，候选目录位于 `worktrees/`。每次完整运行都从该提交创建新工作树。`references/kit/Sophy-v0.0.1` 保留初始开发包原件，`KIT.sha256` 记录原始清单。可在原件目录执行 `python3 tools/check_kit.py`。另将 `SOPHY_UI_KIT` 指向桌面设计包内含 `CHECKSUMS.sha256` 的目录，默认读取 `Sophy-UI-Kit/Sophy-UI-Kit`。设计包的预览、截图和示例数据只用于对照。

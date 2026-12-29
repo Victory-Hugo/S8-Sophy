@@ -167,6 +167,7 @@ def stage_list(a):
     gui('desktop-scale','scale','--desktop',DESK,'--cli',CLI,cap=3800,env={'RAYON_NUM_THREADS':'1'})
     run('fixed-generator',1200,'rustc','--edition','2024','-O','tools/fixed_workload.rs','-o','scratch/fixed_workload')
     run('floor-generator',1050,'rustc','--edition','2024','-O','tools/io_floor.rs','-o','scratch/io_floor')
+    test('precheck',2000,'evidence','--precheck')
     run('bench',11264,'xvfb-run','-a',PY,'-u','tools/benchmark.py','--exe',CLI,'--out',E/'bench')
     test('threads',5400,'thread_scale','--out',E/'threads','--bench',E/'bench')
     test('profiles',5850,'profiles','--out',E/'profiles','--bench',E/'bench')
