@@ -289,3 +289,29 @@ fn particle_and_discovery() -> Result<()> {
     assert_eq!(decoder.count(), 6);
     Ok(())
 }
+
+#[test]
+fn meter_counts_processed_instead_of_retained() -> Result<()> {
+    let mut r = req(&[&fixture("burn10005.log"), &fixture("burn15.log")]);
+    r.burnin = Some(Burnin::Percent(10));
+    r.thin = 2;
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    let c = Context {
+        progress: Some(tx),
+        ..Context::default()
+    };
+    run(&r, &c, &mut std::io::sink())?;
+    let events: Vec<_> = rx.try_iter().map(|p| (p.stage, p.done, p.total)).collect();
+    assert!(events.contains(&("index records".into(), 8192, None)));
+    assert!(events.contains(&("combine records".into(), 8192, Some(10020))));
+    assert_eq!(
+        events.last(),
+        Some(&("combine records".into(), 10020, Some(10020)))
+    );
+    r.burnin = Some(Burnin::Samples(0));
+    run(&r, &c, &mut std::io::sink())?;
+    let events: Vec<_> = rx.try_iter().map(|p| (p.stage, p.done, p.total)).collect();
+    assert_eq!(events[0], ("combine records".into(), 8192, None));
+    assert_eq!(events.len(), 2);
+    Ok(())
+}

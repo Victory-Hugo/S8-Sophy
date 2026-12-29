@@ -167,6 +167,7 @@ pub(super) fn write(
     sel: &mut Selection<'_, '_>,
     labels: &mut Labels,
     w: &mut dyn Write,
+    meter: &mut super::Meter<'_>,
 ) -> Result<()> {
     let opt = sel.opt;
     let mut decoder = Decoder::with_limit(opt.r.memory_limit);
@@ -239,7 +240,7 @@ pub(super) fn write(
             if let Some(state) = output {
                 emit(w, rec, state, &edits, &labels.codes, &order, opt)?
             }
-            Ok(())
+            meter.record()
         })?;
         if opt.lossless {
             w.write_all(bytes)?

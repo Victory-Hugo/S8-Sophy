@@ -59,7 +59,12 @@ fn lines(
 
 /// Count candidate samples only. Structural errors are never ignored in the
 /// validating pass. A repeated header is not a sample.
-pub(super) fn count(path: &Path, ctx: &Context, limit: u64) -> Result<usize> {
+pub(super) fn count(
+    path: &Path,
+    ctx: &Context,
+    limit: u64,
+    meter: &mut super::Meter<'_>,
+) -> Result<usize> {
     let mut rows = 0;
     lines(path, ctx, limit, |s| {
         let line = s
@@ -83,7 +88,7 @@ pub(super) fn count(path: &Path, ctx: &Context, limit: u64) -> Result<usize> {
             return Ok(());
         }
         rows += 1;
-        Ok(())
+        meter.record()
     })?;
     Ok(rows)
 }
@@ -252,6 +257,7 @@ pub(super) fn write(
     sel: &mut Selection<'_, '_>,
     layout: &mut Layout,
     w: &mut dyn Write,
+    meter: &mut super::Meter<'_>,
 ) -> Result<()> {
     let opt = sel.opt;
     let chain = sel.report.chain;
@@ -319,7 +325,7 @@ pub(super) fn write(
             w.write_all(raw)?
         }
         if emitted {
-            return Ok(());
+            return meter.record();
         }
         if was_header && !decoder.names().is_empty() {
             order = layout.header(decoder.names(), opt, w)?;
