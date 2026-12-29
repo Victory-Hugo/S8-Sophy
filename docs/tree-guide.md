@@ -1,0 +1,113 @@
+# 后验树与拓扑诊断
+
+Sophy 0.0.1 提供两个独立的树分析入口。用 `annotate` 选择一棵代表树、汇总后验分支及属性。用 `treetrace` 检查每条链的拓扑时序和链间差异。二者都能直接读取多份 Newick 或 NEXUS 后验树。运行时只需要 Sophy。
+
+## 先用随包夹具核对
+
+在项目根目录运行以下命令。输出路径应当尚未存在。
+
+```sh
+sophy annotate --compat sophy --topology mcc --heights mean \
+  --burnin-samples 0 --tree-summary example-summary.json \
+  --tree-output example.tree --clade-report example-clades.tsv \
+  tests/fixtures/inputs/part1.trees tests/fixtures/inputs/part2.trees \
+  -o example-branches.json
+
+sophy treetrace --burnin-samples 0 --matrix example-rf.tsv \
+  --clade-sources example-locations.tsv \
+  tests/fixtures/inputs/part1.trees tests/fixtures/inputs/part2.trees \
+  -o example-diagnostics.json
+```
+
+两条输入链的数字叶标签使用不同的翻译表。第一条链保留 3 棵，第二条链保留 2 棵。在代表树中，A 与 B 的共同分支出现 3 次，支持度为 0.6。它出现时的平均节点高度为 2，在全体 5 棵样本中寻找 A 与 B 的最近共同祖先，平均高度为 3.2。两条链之间共有 6 个树对，对称 RF 距离为 0 和 4 的各 3 对。
+
+## 读入、筛选与时间
+
+- 输入文件按参数顺序从 1 编号，树的原始序号 `index` 从 0 开始。NEXUS 中各个树块先按自己的 `Translate` 还原叶名，再比较叶集合。叶序、编号及左右子树顺序可以变化。缺叶、重复叶、断裂树语句及重复后代集合的单子节点会导致明确错误。
+- 显式烧入可选 `--burnin-percent P`、`--burnin-samples N` 或 `--burnin-states S`。百分比按链向下取整，状态门槛保留原始状态大于等于 S 的树。`--chain-burnin 2:samples:25` 单独覆盖第 2 条链。然后用 `--thin K` 从每链第一条保留记录起每 K 条取一条。默认 K 为 1。
+- 每条链内状态严格递增。采样间隔变化会记录在 `initial_step` 与 `step_changes`。遇到状态重启，请拆分为独立输入。树 ESS 的滞后单位是保留样本数，保留不等间隔时应结合原始状态解释。
+- 每棵树按根到最近采样叶的最大路径长度确定根高。节点高度等于根高减去根到该节点的路径长度。不同时间采样的叶可以有非零高度，枝长沿用输入单位。分支注释不会自行把相对高度换成日历年份。
+
+## 选择版本与目标
+
+| 模式 | 拓扑默认 | 高度默认 | 烧入默认 | 可选拓扑 |
+|---|---|---|---|---|
+| `--compat sophy` | MCC | 条件均值 | 10% | MCC、MSCC、HIPSTR、MrHIPSTR、严格多数、用户目标 |
+| `--compat beastx` | HIPSTR | 条件均值 | 0 棵 | HIPSTR、MrHIPSTR、MCC、严格多数、用户目标 |
+| `--compat beast2` | MCC | CA | 10% | MCC、MSCC、用户目标 |
+
+`--topology mcc` 在保留的样本中最大化内部节点支持度的对数和。`--topology mscc` 最大化支持度之和。支持度的分母是所有链的保留树总数。并列按输入顺序选择第一棵。`--tree-summary` 保存获选树的原链号、序号、状态和分数。
+
+`--topology hipstr` 按观察到的父子分裂自底向上优化，`--topology mrhipstr` 另优先保留多数分支。结果可能是样本里没有整棵出现过的组合。两者要求二叉分裂。`--topology majority` 只采用支持度严格高于 0.5 的分支，平分时会保留多分叉。X 原版的多数共识只在图形界面公开。
+
+`--target target.tree` 直接使用一个单树文件，默认选中 `target` 方法。不能与其他搜索方法连用。独立目标树不计入样本，目标独有分支的支持度为 0，均值或中位数模式保留该节点原高度并标记缺失。`--reference ref.tree` 另作比较，`--tree-summary` 的 `reference` 给出目标、参考及共同内部分支数。
+
+## 定高和属性
+
+| 参数 | 含义 |
+|---|---|
+| `--heights mean` | 对恰好存在该后代集合的样本取均值 |
+| `--heights median` | 对同一条件样本取中位数，偶数取中间两值的中点 |
+| `--heights ca` | 在每棵样本中求目标节点所含叶的最近共同祖先，再平均其高度 |
+| `--heights keep` | 保留 MCC、MSCC 或用户目标的原高度 |
+
+父节点高度减去子节点高度给出新的枝长。各节点独立定高后可能出现负枝长，结果保留该值，`negative_edges` 记录目标树后序下标。FX 模式把绝对长度小于 10⁻¹⁶ 的叶枝识别为潜在直接采样祖先，按叶身份区分相同后代集合的祖先结构。该语义不能与 FX 的 CA 定高连用。如果零长叶代表普通分叉，可指定 `--no-sa`。
+
+`--limit-frequency P` 和 `--limit-count N` 为性状注释的最低支持度及观测数，默认 0 和 1。过滤不会移除树的分支。支持度、条件高度和按全部样本求得的 CA 需要分开解释。X 模式的高度摘要由独立阶段产生。FX 的 `height` 是条件均高，`CAheight_mean` 是仅在有足够变化时输出的共同祖先均高。
+
+- `--hpd-intervals 0.5,0.95,0.99` 选择高度 HPD 质量，默认 0.95。先按原精度排序，窗口大小取质量乘样本数并四舍五入，选宽度最小的窗口，同宽取第一个。`--hpd-limit N` 默认 1，X 默认 10。常量省略分布字段。
+- `--kde` 开启正态核密度曲线。Sophy 默认至少 200 个值，`--kde-limit` 改变门槛。`--kde-count` 默认划分 100 段，含两端共 101 点。X 10.6.0 实际将 `--kde-count` 当作曲线的样本数门槛，固定输出 101 点。它的 `--kde-limit` 只与未公开的 KDE 区间计算有关。设置任一参数都会启用 KDE。
+- 二维性状在两个分量均变化时支持联合轮廓。`--hpd2d 0.80` 显式设定质量，`--no-hpd2d` 只保留边际区间。Sophy 和 FX 默认 0.80。X 命令行把 80 当作分数传入，导致联合轮廓被略过。复现 X 图形界面时请显式指定 0.80。
+- `--force-discrete` 在 Sophy 中将整数词形按分类性状处理。X 默认这样处理整数。FX 的读取器把常规数字属性转为浮点值，此开关影响实际整数类型，例如根的零长度。并列众数一起输出，类别和对应概率成对保留。
+- 节点属性与入边属性分别返回 `attributes` 和 `edge_attributes`。`observations` 和 `warnings` 提示各性状实际出现次数与缺失。Sophy 按实际出现的数值汇总。X 和 FX 在部分缺失时保留原版数值数组中的零槽，判断性状是否变化则只检查实际观测值。FX 另按第一次出现时的字段类型处理。
+
+## 大树和内存
+
+对确知拓扑固定的后验使用以下形式。`--fixed-topology` 会跳过候选评分，逐棵精确核验叶名、分支和直接祖先身份，允许兄弟交换。如果指定了 `--target`，所有保留样本都要与该目标相符。任何冲突都会终止并标明原始链和树序号。CA 与条件高度在此时使用同一组精确数据。常规 MCC 或 MSCC 路径也会在完整计数已证明拓扑固定时采用该简化。
+
+```sh
+sophy annotate --fixed-topology --topology mcc --heights mean \
+  --memory-limit 1073741824 --temp-limit 17179869184 --temp-dir scratch \
+  --format native --nexus-header --tree-summary fixed-summary.json \
+  posterior.trees -o fixed.tree
+```
+
+对拓扑高度多样的样本，`--external` 在临时目录按分支分区并外排。MCC 和 MSCC 用精确成员检查后得到的计数评分，按原始树及后序顺序归并以保持平分规则。指定用户目标也可直接按目标匹配。该模式只报告目标分支，不能与 `--clade-report`、`--metrics` 或 `--fixed-topology` 同用。普通原生树输出在分支索引超过内存预算的三分之一且没有要求完整分支表或逐树度量时，可自动进入外排。`settings.external` 显示实际选择。
+
+`--low-memory` 限制每批完整节点分布的大小。批次过多时，程序在同一次属性扫描中按目标后序分区保存二进制双精度数和原始注释。各分区分别回读一次，排序后立刻编码并释放已完成的节点字段。因此改变内存预算不会引入抽样或近似分位数。
+
+预算参数可直接用字节。临时目录必须存在、可写且有足够空间。需要分区时，固定模式的高度部分至少需要 `8 × 目标节点数 × 保留树数` 字节，另加跨分区枝长、属性和少量索引。普通模式还可能需要成员计数、CA 数据和外排归并的重叠空间。超出 `--temp-limit` 或可用空间时会保留错误信息并清理本次私有临时文件。可减少并行度、换用容量更大的临时目录或调整预算后重试。
+
+`--tree-summary summary.json` 中的 `passes` 包含轻量计数、定位到单棵树的读取和全文件分析，`batches` 为节点分区数。`temp_peak_bytes` 记录临时文件预留峰值，`index_bytes` 和 `batch_estimate_bytes` 是分支索引及最大分区的内存估计。实际进程峰值应另用系统监测工具记录。
+
+## 选择导出内容
+
+| 文件 | 用途 |
+|---|---|
+| `--format native -o out.tree` | NEXUS 代表树。`--nexus-header` 增加翻译表，Sophy 和 FX 还包括 TAXA 块，FX 自动带头 |
+| `--format json` | 分支数组。根包含在内，普通表省略叶。`count`、`total`、`support`、`mean`、`ca`、`on_target`、`height` 和 `length` 分开给出 |
+| `--format tsv` | 同一分支表的文本形式，缺失数值为 `NA`，属性列是 JSON |
+| `--tree-output out.tree` | 表格之外另存代表树 |
+| `--clade-report all.tsv` | 额外输出含少数分支的支持度表 |
+| `--tree-summary summary.json` | 生效选项、逐链状态范围、采样间隔变化、索引和分区规模、参考树比较、异常及目标支持度统计 |
+| `--metrics distances.tsv` | 各保留树相对定高后的代表树的八项距离 |
+
+`target_credibility` 统计含根的内部节点。`equal_one` 给出支持度恰为 1 的计数。`strictly_above` 对 1、0.99、0.95 和 0.5 均使用严格大于，以便审计 X 原版的打印规则。
+
+`--compact-clades` 用节点编号、直接子节点编号和叶名字典代替反复展开全部后代。超过 4,096 个叶，或所有分支后代数之和超过 2,000,000 时自动启用。紧凑模式无需为每个少数分支额外寻找所有树上的 MRCA。需要查询某组叶的 CA 时，可将其放入目标树并指定 `--heights ca`。
+
+逐树距离按 Branch Score、Clade Height、Kendall–Colijn 三个参数 0、0.5 和 1、单侧 Robinson–Foulds、Rooted Branch Score、Steel–Penny 排列。Sophy 增列链、序号和状态，允许多分叉。X 保留其二叉树约束、原始树序号和两项历史排序规则。大树逐叶对度量需要平方量级工作，只有显式请求时才计算。
+
+## 多链拓扑 ESS
+
+`treetrace` 按每条链独立计算。每棵树取不含叶和根的有根分支集合。对称 RF 距离为两个集合的对称差大小，`x_one_sided_rf` 是样本集合相对参考集合的单侧差。未指定 `--reference` 时使用第一条链第一棵保留树。相同非二叉结构时也能区分这两个定义。
+
+对含 n 个样本的链，令 D 为对称 RF 距离。把所有 i 小于 j 的 D² 相加并除以 n(n−1) 得到树空间方差 V。滞后 k 的 `lag_squares` 是同一条链中相隔 k 个保留样本的距离平方和，配对数为 n−k。相关值等于 1 减去该滞后的平均距离平方除以 2V。找到第一对和不为正的相邻相关值，截断点为这对中的后一个位置。ACT 等于 1 加上从滞后 1 到截断点前相关值之和的两倍，ESS 等于 n 除以 ACT。短链、零方差和非正 ACT 另见 `reason`。退化时不能将满样本数解释为有效混合。
+
+`--block-size N` 控制距离分块宽度，默认 64。链内计算上三角，链间覆盖完整笛卡尔积。`between` 保存各链对的距离分布，`clades` 按最大链间频率差排列，未出现的分支补零。`--clade-sources` 可从分支 ID 查回全部链号、序号和状态。`--matrix` 才会额外写出完整矩阵，空间与运行时间均可能很大。
+
+## 终端界面与服务
+
+CLI 和 TUI 复用同一计算库与参数模型。可用 `--save-config run.json` 保存配置，在 `sophy tui --config run.json --save-config replay.json` 中查看结果，`r` 重算预览，`x` 执行并写出，`e` 保存可重放配置，`q` 退出。重放前请改用空闲输出路径，包括附加报告。
+
+`sophy annotate --services` 列出内置的 FX 拓扑和高度服务。`--version-file version.xml` 可按 XML 服务类型和类名选择允许的内置服务。未知服务名会触发错误。CCD0 和 CCD1 是独立的外部插件，Sophy 0.0.1 不动态加载它们。各原生日常入口、默认值及已知上游问题见 [参数与用例矩阵](tree-matrix.tsv) 和 [对照说明](tree-validation.md)。
