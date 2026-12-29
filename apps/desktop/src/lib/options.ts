@@ -43,8 +43,9 @@ export const plots: Record<string, string> = {
   bubble: "Bubble",
   group: "Grouped",
   correlation: "Correlation matrix",
+  trace: "Multiple traces",
 }
-export const chartPanels = [...Object.keys(plots), "trace", "acf", "diagnostics"]
+export const chartPanels = [...Object.keys(plots), "acf", "diagnostics"]
 export const choices: Record<string, string[]> = {
   model: models,
   panel: chartPanels,
