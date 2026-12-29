@@ -23,6 +23,7 @@ import traceback
 sys.path.insert(0, '.local/python')
 import pyte
 from pdf_check import verify as pdf_verify
+from io_extra import io_cases, io_truth
 
 OUTPUTS = ('audit', 'mapping', 'raw-trace', 'selected-trace', 'pdf', 'svg', 'panel-data',
            'tree-output', 'clade-report', 'tree-summary', 'metrics', 'matrix', 'clade-sources',
@@ -154,6 +155,7 @@ def fixture_truth(ID, root, record):
 def cases(args):
     if args.fixtures:
         yield from fixture_cases()
+        yield from io_cases(args.out / "extra-io")
     if args.trace:
         for line in (args.trace/'cases.jsonl').read_text().splitlines():
             row=json.loads(line)
@@ -318,6 +320,8 @@ def replay(args, item, root, record):
         record['scope']='CLI, independent core host, PTY x export byte-identical'
         if kind=='fixture':
             fixture_truth(ID,root,record)
+        elif kind=="io-extra":
+            io_truth(ID,root,record)
 
 
 def main():
