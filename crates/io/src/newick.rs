@@ -1,6 +1,11 @@
-//! Flat postorder arena. Children always precede parents.
+//! Streaming rooted Newick and NEXUS. Each decoded tree is an independent,
+//! flat postorder arena. Child indices are smaller than parent indices.
+mod lexer;
 use anyhow::{Context as _, Result, bail, ensure};
-use std::collections::BTreeMap;
+use lexer::{Cursor, Statements};
+use sophy_model::{Context, reader};
+use std::{collections::HashMap, io::BufRead, path::Path};
+
 #[derive(Clone, Debug, Default)]
 pub struct Node {
     pub children: Vec<usize>,
@@ -14,99 +19,506 @@ pub struct Tree {
     pub state: i128,
     pub nodes: Vec<Node>,
 }
-pub fn parse(s: &str) -> Result<Vec<Tree>> {
-    let mut names = BTreeMap::new();
-    let mut out = vec![];
-    for stmt in s.split(';').map(str::trim) {
-        let lower = stmt.to_ascii_lowercase();
-        if lower.starts_with("translate ") {
-            for p in stmt[9..].split(',') {
-                let (k, v) = p
-                    .trim()
-                    .split_once(char::is_whitespace)
-                    .context("missing name")?;
-                names.insert(k, v.trim());
-            }
-        } else if lower.starts_with("tree ") || stmt.starts_with('(') {
-            let (state, text) = if let Some((head, body)) = stmt.split_once('=') {
-                (
-                    head.trim().rsplit('_').next().unwrap().parse()?,
-                    body.trim().trim_start_matches("[&R]").trim(),
-                )
+
+#[derive(Debug, Default)]
+pub(crate) struct Taxa {
+    pub names: Vec<String>,
+    ids: HashMap<String, usize>,
+    translate: HashMap<String, usize>,
+    dense: Vec<usize>,
+    declared: Option<usize>,
+    seen: Vec<usize>,
+    frozen: bool,
+}
+impl Taxa {
+    fn add(&mut self, name: &str) -> Result<usize> {
+        ensure!(!name.is_empty(), "empty leaf label");
+        let next = self.names.len();
+        ensure!(
+            self.ids.insert(name.to_owned(), next).is_none(),
+            "duplicate taxon label"
+        );
+        self.names.push(name.to_owned());
+        self.seen.push(0);
+        Ok(next)
+    }
+    fn check(&self) -> Result<()> {
+        if let Some(n) = self.declared {
+            ensure!(n == self.names.len(), "taxon count differs from ntax")
+        }
+        Ok(())
+    }
+    fn clear_translation(&mut self) {
+        self.translate.clear();
+        self.dense.clear();
+    }
+    fn translate(&mut self, c: &mut Cursor<'_>) -> Result<()> {
+        ensure!(self.translate.is_empty(), "duplicate Translate declaration");
+        let mut used = vec![false; self.names.len()];
+        loop {
+            let key = c.next()?.into_owned();
+            let name = c.next()?;
+            let id = if self.frozen {
+                *self
+                    .ids
+                    .get(name.as_ref())
+                    .context("unknown translated taxon")?
             } else {
-                (out.len() as i128, stmt)
+                used.push(false);
+                self.add(&name)?
             };
-            let mut stack = vec![Vec::new()];
-            let mut nodes: Vec<Node> = vec![];
-            let mut tail = text;
-            while !tail.is_empty() {
-                let mut node = Node::default();
-                match tail.as_bytes()[0] {
-                    b'(' => {
-                        stack.push(vec![]);
-                        tail = &tail[1..];
-                        continue;
-                    }
-                    b',' => {
-                        tail = &tail[1..];
-                        continue;
-                    }
-                    b')' => {
-                        ensure!(stack.len() > 1, "unbalanced tree");
-                        node.children = stack.pop().unwrap();
-                        tail = &tail[1..];
-                    }
-                    _ => {
-                        let n = tail.find([':', ',', ')']).unwrap_or(tail.len());
-                        ensure!(n > 0, "empty label");
-                        let key = &tail[..n];
-                        node.label = names.get(key).copied().unwrap_or(key).into();
-                        tail = &tail[n..];
-                    }
-                }
-                if let Some(t) = tail.strip_prefix(':') {
-                    let n = t.find([',', ')']).unwrap_or(t.len());
-                    node.length = t[..n].parse()?;
-                    tail = &t[n..];
-                }
-                stack.last_mut().unwrap().push(nodes.len());
-                nodes.push(node);
+            ensure!(!used[id], "duplicate Translate label");
+            used[id] = true;
+            ensure!(
+                !key.is_empty() && self.translate.insert(key, id).is_none(),
+                "duplicate Translate code"
+            );
+            c.skip()?;
+            if c.eof() {
+                break;
             }
-            ensure!(stack.len() == 1 && stack[0].len() == 1, "incomplete tree");
-            out.push(Tree { state, nodes });
-        } else if !stmt.is_empty()
-            && !lower.starts_with("#nexus")
-            && !lower.starts_with("end")
-            && !lower.starts_with("begin")
-        {
-            bail!("unrecognized statement")
+            ensure!(c.take(b','), "expected Translate separator");
+        }
+        self.check()?;
+        self.frozen = true;
+        self.dense = vec![usize::MAX; self.translate.len() + 1];
+        for (k, &id) in &self.translate {
+            if let Ok(index) = k.parse::<usize>()
+                && index < self.dense.len()
+                && k == &index.to_string()
+            {
+                self.dense[index] = id
+            }
+        }
+        Ok(())
+    }
+    #[inline]
+    fn resolve(&mut self, token: &str, quoted: bool, gen_id: usize) -> Result<usize> {
+        let id = if !quoted && !self.translate.is_empty() {
+            let fast = if token.starts_with('0') && token.len() > 1 {
+                None
+            } else {
+                token
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.dense.get(i))
+                    .filter(|&&id| id != usize::MAX)
+                    .copied()
+            };
+            fast.or_else(|| self.translate.get(token).copied())
+                .or_else(|| self.ids.get(token).copied())
+                .context("unknown translated leaf")?
+        } else if let Some(&id) = self.ids.get(token) {
+            id
+        } else if !self.frozen {
+            self.add(token)?
+        } else if !quoted && self.translate.is_empty() && self.declared.is_some() {
+            token
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| i.checked_sub(1))
+                .filter(|&i| i < self.names.len())
+                .context("unknown leaf")?
+        } else {
+            bail!("unknown leaf")
+        };
+        ensure!(self.seen[id] != gen_id, "duplicate leaf in tree");
+        self.seen[id] = gen_id;
+        Ok(id)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Record<'a> {
+    pub index: usize,
+    pub offset: u64,
+    pub state: i128,
+    pub raw: &'a str,
+    pub head: usize,
+    pub after_id: usize,
+    pub body: usize,
+}
+
+#[derive(Default, Debug)]
+struct Document {
+    block: String,
+    count: usize,
+    taxa: Taxa,
+}
+impl Document {
+    fn classify<'a>(&mut self, offset: u64, s: &'a str) -> Result<Option<Record<'a>>> {
+        let mut c = Cursor::new(s.strip_suffix(';').context("tree missing semicolon")?);
+        c.spaces();
+        while c.peek() == Some(b'#') {
+            c.until_newline();
+            c.spaces()
+        }
+        let before = c.pos;
+        c.skip()?;
+        if c.eof() {
+            return Ok(None);
+        }
+        let head = c.pos;
+        let index = self.count;
+        let mut body = before;
+        let mut after_id = head;
+        let mut state = index as i128;
+        if c.peek() != Some(b'(') {
+            let key = c.word()?;
+            if key.eq_ignore_ascii_case("begin") {
+                ensure!(self.block.is_empty(), "nested NEXUS blocks");
+                self.block = c.next()?.to_ascii_lowercase();
+                if self.block == "trees" {
+                    self.taxa.clear_translation();
+                }
+                if self.block == "taxa" && index == 0 {
+                    self.taxa = Taxa::default()
+                }
+                return Ok(None);
+            }
+            if key.eq_ignore_ascii_case("end") || key.eq_ignore_ascii_case("endblock") {
+                ensure!(!self.block.is_empty(), "unexpected NEXUS End");
+                self.block.clear();
+                return Ok(None);
+            }
+            if !matches!(self.block.as_str(), "" | "taxa" | "trees") {
+                return Ok(None);
+            }
+            if key.eq_ignore_ascii_case("dimensions") {
+                c.skip()?;
+                while !c.eof() {
+                    let token = c.next()?;
+                    c.skip()?;
+                    if c.take(b'=') {
+                        let value = c.next()?;
+                        if token.eq_ignore_ascii_case("ntax") {
+                            self.taxa.declared = Some(value.parse()?);
+                        }
+                    }
+                    c.skip()?;
+                }
+                return Ok(None);
+            }
+            if key.eq_ignore_ascii_case("taxlabels") {
+                c.skip()?;
+                while !c.eof() {
+                    let name = c.next()?;
+                    self.taxa.add(&name)?;
+                    c.skip()?;
+                    c.take(b',');
+                    c.skip()?;
+                }
+                self.taxa.check()?;
+                self.taxa.frozen = true;
+                return Ok(None);
+            }
+            if key.eq_ignore_ascii_case("translate") {
+                self.taxa.translate(&mut c)?;
+                return Ok(None);
+            }
+            ensure!(
+                !key.eq_ignore_ascii_case("utree"),
+                "unrooted tree is unsupported"
+            );
+            if !key.eq_ignore_ascii_case("tree") {
+                if key.eq_ignore_ascii_case("title") || key.eq_ignore_ascii_case("link") {
+                    return Ok(None);
+                }
+                bail!("expected a tree or NEXUS declaration")
+            }
+            c.skip()?;
+            c.take(b'*');
+            let id = c.next()?;
+            if id
+                .get(..6)
+                .is_some_and(|p| p.eq_ignore_ascii_case("state_"))
+            {
+                state = crate::parse_state(&id[6..])?;
+            } else if let Ok(v) = crate::parse_state(&id) {
+                state = v
+            }
+            after_id = c.pos;
+            c.skip()?;
+            ensure!(c.take(b'='), "expected '=' after tree name");
+            body = c.pos;
+        }
+        ensure!(
+            self.block.is_empty() || self.block == "trees",
+            "tree outside trees block"
+        );
+        self.count += 1;
+        Ok(Some(Record {
+            index,
+            offset,
+            state,
+            raw: s,
+            head,
+            after_id,
+            body,
+        }))
+    }
+}
+
+/// A token span in the original UTF-8 statement used for non-destructive
+/// changes to numbering, leaf codes or individual edge lengths.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Token {
+    Leaf(usize),
+    Comment,
+    Length(f64),
+}
+
+pub(crate) fn decode<const BUILD: bool>(
+    rec: Record<'_>,
+    taxa: &mut Taxa,
+    mut token: impl FnMut(usize, usize, Token) -> Result<()>,
+) -> Result<Tree> {
+    let mut c = Cursor {
+        s: rec.raw,
+        pos: rec.body,
+    };
+    let mut nodes = if BUILD {
+        Vec::with_capacity(taxa.names.len().saturating_mul(2))
+    } else {
+        Vec::new()
+    };
+    let mut stack = Vec::new();
+    let mut roots = Vec::new();
+    let mut leaves = 0;
+    let mut pending = Vec::<String>::new();
+    let mut close = false;
+    loop {
+        let mut node = Node::default();
+        if !close {
+            c.spaces();
+            while c.peek() == Some(b'[') {
+                let pos = c.pos;
+                let comment = c.comment()?;
+                ensure!(
+                    !comment.eq_ignore_ascii_case("[&U]"),
+                    "unrooted tree is unsupported"
+                );
+                token(pos, c.pos, Token::Comment)?;
+                if BUILD && !comment.eq_ignore_ascii_case("[&R]") {
+                    pending.push(comment.to_owned())
+                }
+                c.spaces();
+            }
+            if c.take(b'(') {
+                stack.push((roots.len(), std::mem::take(&mut pending)));
+                continue;
+            }
+            node.node_attrs = std::mem::take(&mut pending);
+            let start = c.pos;
+            let quoted = matches!(c.peek(), Some(b'\'' | b'"'));
+            let t = c.word()?;
+            let id = taxa.resolve(&t, quoted, rec.index + 1)?;
+            if BUILD {
+                node.label = taxa.names[id].clone();
+            }
+            token(start, c.pos, Token::Leaf(id))?;
+            leaves += 1;
+        } else {
+            let (start, comments) = stack.pop().context("unexpected ')'")?;
+            node.node_attrs = comments;
+            if BUILD {
+                node.children = roots[start..].to_vec();
+            }
+            roots.truncate(start);
+            c.spaces();
+            if !matches!(c.peek(), Some(b':' | b'[' | b',' | b')' | b';')) {
+                let text = c.word()?;
+                if BUILD {
+                    node.label = text.into_owned();
+                }
+            }
+        }
+        c.spaces();
+        while c.peek() == Some(b'[') {
+            let start = c.pos;
+            let comment = c.comment()?;
+            token(start, c.pos, Token::Comment)?;
+            if BUILD {
+                node.node_attrs.push(comment.to_owned())
+            }
+            c.spaces();
+        }
+        if c.take(b':') {
+            c.spaces();
+            while c.peek() == Some(b'[') {
+                let start = c.pos;
+                let comment = c.comment()?;
+                token(start, c.pos, Token::Comment)?;
+                if BUILD {
+                    node.edge_attrs.push(comment.to_owned())
+                }
+                c.spaces();
+            }
+            let start = c.pos;
+            let value = c
+                .word()?
+                .parse::<f64>()
+                .with_context(|| format!("invalid length at byte {start}"))?;
+            ensure!(
+                value.is_finite(),
+                "non-finite branch length at byte {start}"
+            );
+            token(start, c.pos, Token::Length(value))?;
+            node.length = value;
+            c.spaces();
+            while c.peek() == Some(b'[') {
+                let start = c.pos;
+                let comment = c.comment()?;
+                token(start, c.pos, Token::Comment)?;
+                if BUILD {
+                    node.edge_attrs.push(comment.to_owned())
+                }
+                c.spaces();
+            }
+        }
+        roots.push(nodes.len());
+        if BUILD {
+            nodes.push(node);
+        }
+        if c.take(b';') {
+            break;
+        }
+        close = c.take(b')');
+        if !close {
+            ensure!(
+                !stack.is_empty() && c.take(b','),
+                "expected ',' or ')' at byte {}",
+                c.pos
+            )
         }
     }
-    ensure!(!out.is_empty(), "no trees");
-    Ok(out)
+    ensure!(
+        stack.is_empty() && roots.len() == 1 && c.eof(),
+        "unbalanced tree"
+    );
+    taxa.check()?;
+    ensure!(leaves == taxa.names.len(), "missing leaf in tree");
+    taxa.frozen = true;
+    Ok(Tree {
+        state: rec.state,
+        nodes,
+    })
 }
 
+#[derive(Debug)]
+pub struct Decoder {
+    stmts: Statements,
+    doc: Document,
+    limit: u64,
+}
+impl Default for Decoder {
+    fn default() -> Self {
+        Self {
+            stmts: Statements::default(),
+            doc: Document::default(),
+            limit: u64::MAX,
+        }
+    }
+}
+impl Decoder {
+    pub fn with_limit(bytes: u64) -> Self {
+        Self {
+            limit: bytes,
+            ..Self::default()
+        }
+    }
+    pub fn offset(&self) -> u64 {
+        self.stmts.offset
+    }
+    pub fn pending_bytes(&self) -> usize {
+        self.stmts.pending().len()
+    }
+    pub fn count(&self) -> usize {
+        self.doc.count
+    }
+    pub fn names(&self) -> &[String] {
+        &self.doc.taxa.names
+    }
+    pub(crate) fn records(
+        &mut self,
+        bytes: &[u8],
+        mut f: impl FnMut(Record<'_>, &mut Taxa) -> Result<()>,
+    ) -> Result<()> {
+        let doc = &mut self.doc;
+        self.stmts.push(bytes, self.limit, |offset, s| {
+            let num = doc.count + 1;
+            let result = (|| {
+                if let Some(rec) = doc.classify(offset, s)? {
+                    f(rec, &mut doc.taxa)?
+                }
+                Ok::<_, anyhow::Error>(())
+            })();
+            result.with_context(|| format!("tree record {num}, statement at byte {offset}"))
+        })
+    }
+    /// A callback fires only when an unquoted semicolon closes a complete tree.
+    /// A live writer need not have written End yet.
+    pub fn push(&mut self, bytes: &[u8], mut f: impl FnMut(Tree) -> Result<()>) -> Result<()> {
+        self.records(bytes, |rec, taxa| {
+            f(decode::<true>(rec, taxa, |_, _, _| Ok(()))?)
+        })
+    }
+    pub fn finish(&self) -> Result<()> {
+        self.stmts.finish()?;
+        ensure!(
+            self.doc.block.is_empty(),
+            "unclosed NEXUS block at byte {}",
+            self.offset()
+        );
+        ensure!(self.doc.count != 0, "no trees");
+        Ok(())
+    }
+}
+
+pub(crate) fn records(
+    path: &Path,
+    ctx: &Context,
+    limit: u64,
+    mut f: impl FnMut(Record<'_>, &mut Taxa) -> Result<()>,
+) -> Result<usize> {
+    let mut stream = reader(path)?;
+    let mut decoder = Decoder::with_limit(limit);
+    loop {
+        ctx.check()?;
+        let bytes = stream.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+        decoder.records(bytes, &mut f)?;
+        let n = bytes.len();
+        stream.consume(n);
+    }
+    decoder.finish()?;
+    Ok(decoder.count())
+}
 pub fn visit(
-    path: &std::path::Path,
-    ctx: &sophy_model::Context,
+    path: &Path,
+    ctx: &Context,
     mut f: impl FnMut(usize, Tree) -> Result<()>,
 ) -> Result<usize> {
-    use std::io::Read;
-    let mut text = String::new();
-    sophy_model::reader(path)?.read_to_string(&mut text)?;
-    let trees = parse(&text)?;
-    let count = trees.len();
-    for (index, tree) in trees.into_iter().enumerate() {
-        ctx.check()?;
-        f(index, tree)?;
-    }
-    Ok(count)
+    records(path, ctx, u64::MAX, |rec, taxa| {
+        f(rec.index, decode::<true>(rec, taxa, |_, _, _| Ok(()))?)
+    })
 }
-
+/// Index-only pass. The body is checked in the subsequent visit.
 pub fn scan(
-    path: &std::path::Path,
-    ctx: &sophy_model::Context,
+    path: &Path,
+    ctx: &Context,
     mut f: impl FnMut(usize, i128) -> Result<()>,
 ) -> Result<usize> {
-    visit(path, ctx, |i, t| f(i, t.state))
+    records(path, ctx, u64::MAX, |rec, _| f(rec.index, rec.state))
+}
+pub fn parse(s: &str) -> Result<Vec<Tree>> {
+    let mut trees = vec![];
+    let mut decoder = Decoder::default();
+    decoder.push(s.as_bytes(), |tree| {
+        trees.push(tree);
+        Ok(())
+    })?;
+    decoder.finish()?;
+    Ok(trees)
 }
