@@ -13,9 +13,11 @@ from pathlib import Path
 import platform
 import re
 import signal
+import stat
 import subprocess as sp
 import threading
 import time
+import traceback
 
 from prepare_bench import sha
 
@@ -107,6 +109,50 @@ def warm(paths):
                 pass
 
 
+def temporary_bytes(root, descriptors):
+    """Count each regular file once, including open, unlinked spill files.
+
+    The parent resolves its own directory once before timing. The sampler
+    neither resolves the path per descriptor nor follows directory symlinks.
+    Files can disappear while the application merges and removes partitions.
+    """
+    prefix=root.rstrip('/')+'/'
+    sizes={}
+
+    def include(st):
+        if stat.S_ISREG(st.st_mode):
+            key=(st.st_dev,st.st_ino)
+            sizes[key]=max(st.st_size,sizes.get(key,0))
+
+    for fd in descriptors:
+        try:
+            name=os.readlink(fd)
+            if name.startswith(prefix):
+                info=os.stat(fd)
+                if name==os.readlink(fd):
+                    include(info)
+        except (FileNotFoundError,ProcessLookupError):
+            continue
+    folders=[root]
+    while folders:
+        folder=folders.pop()
+        try:
+            with os.scandir(folder) as contents:
+                for entry in contents:
+                    try:
+                        info=entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        folders.append(entry.path)
+                    else:
+                        include(info)
+        except FileNotFoundError:
+            if folder==root:
+                raise
+    return sum(sizes.values())
+
+
 def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600, stdin=sp.DEVNULL):
     """Measure one child; keep command and logs even if it fails or times out."""
     if cache=='warm':
@@ -122,14 +168,15 @@ def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600
         raise FileExistsError('new attempt required for '+str(base))
     cgroup=cg()
     usage=cgroup/'memory.current'
+    temporary=str(temp.resolve(strict=True)) if temp is not None else None
     info=dict(argv=[relative(s) for s in argv],utc=date(),input_bytes=sum(p.stat().st_size for p in paths),
               cache=cache,cpu_ids=sorted(os.sched_getaffinity(0)),load_start=load(),
               mem_available_kib=read_mem('MemAvailable'),
               shared_cgroup_start_bytes=read_int(usage),shared_cgroup_historical_peak_bytes=read_int(cgroup/'memory.peak'),
               rss_method='GNU time %M on the direct target, Linux wait4, single-process with threads',
-              sample_seconds=0.025)
+              observer_python=platform.python_version(),sample_seconds=0.025)
     peaks=dict(shared_cgroup_sampled_peak_bytes=0,temporary_peak_bytes=0,fd_peak=0,task_peak=0,
-               sampled_rss_kib=0)
+               sampled_rss_kib=0,temporary_scans=0)
     rss_log=parent/(base.name+'.rss')
     finished=threading.Event()
     observer_fail=[]
@@ -164,30 +211,27 @@ def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600
                     child_path=p/'task'/p.name/'children'
                     if child_path.exists():
                         children.update(child_path.read_text().split())
-                    if temp is not None:
-                        # Include unnamed temporary files held only by an FD.
-                        sizes={}
-                        for desc in files:
-                            try:
-                                target=os.readlink(desc)
-                                if target.startswith(str(temp.resolve())+'/'):
-                                    st=desc.stat()
-                                    sizes[st.st_dev,st.st_ino]=st.st_size
-                            except OSError:
-                                pass
-                        for entry in temp.rglob('*'):
-                            try:
-                                if entry.is_file():
-                                    st=entry.stat()
-                                    sizes[st.st_dev,st.st_ino]=st.st_size
-                            except OSError:
-                                pass
-                        peaks['temporary_peak_bytes']=max(peaks['temporary_peak_bytes'],sum(sizes.values()))
-                except (OSError,ProcessLookupError):
+                except (FileNotFoundError,ProcessLookupError):
                     pass
+                else:
+                    if temporary is not None:
+                        size=temporary_bytes(temporary,files)
+                        peaks['temporary_scans']+=1
+                        peaks['temporary_peak_bytes']=max(peaks['temporary_peak_bytes'],size)
                 finished.wait(info['sample_seconds'])
         except Exception as exc:
-            observer_fail.append(repr(exc))
+            observer_fail.append(relative(repr(exc)))
+            info['observer_stack']=[[Path(f.filename).name,f.name,f.lineno]
+                                    for f in traceback.extract_tb(exc.__traceback__)]
+            # A broken observer invalidates the measurement. Retain the
+            # failure and keep the timeout active while the child finishes.
+            remaining=timeout-(time.monotonic_ns()-start)/1e9
+            if not timed_out and not finished.wait(max(0,remaining)):
+                timed_out.append(True)
+                try:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
     with output.open('xb') as out, errors.open('xb') as err:
         start=time.monotonic_ns()
         child=sp.Popen(['/usr/bin/time','-q','-f','%M','-o',rss_log,'--',*argv],stdout=out,stderr=err,

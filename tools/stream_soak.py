@@ -92,6 +92,7 @@ def block(opt,base,first,n,previous):
         check=run([opt.verifier,output,str(opt.tips),str(first),str(n)],
                   root/'witness',cache='ambient')
         assert not check['timeout'] and check['exit']==0
+        assert not check['observer_errors'] and check['rss_kib']>0
         result=json.loads((root/'witness.out').read_text())
         assert result['sha256']==feed.result['sha256']
         assert result['bytes']==feed.result['bytes']==output.stat().st_size
@@ -118,6 +119,9 @@ def verify_chain(opt,records,previous,total):
         assert data['previous']==previous and data['offset']==total
         assert data['count']==min(opt.block,opt.count-total)
         assert data['source']['sha256']==data['verified']['sha256']
+        for info in (data['sophy'],data['independent']):
+            assert not info['observer_errors'] and not info['timeout'] and info['rss_kib']>0
+        assert data['sophy']['temporary_scans']>0
         for name,expected in data['files'].items():
             assert Path(name).name==name and sha(root/name)==expected
         previous=row['sha256']

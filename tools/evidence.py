@@ -847,6 +847,13 @@ def large_trees():
         ref(r['path'],r['sha256'])
         record=passed(Path(r['path']))
         finding=record['comparison']
+        for item in ('merge','annotation','witness','oracle'):
+            measured=record[item]
+            require(measured['exit']==0 and not measured['timeout'] and
+                    not measured['observer_errors'] and positive(measured['rss_kib']),
+                    'completed scale measurement '+item)
+            if item!='witness' and r['tips']>=10000:
+                require(positive(measured['temporary_scans']),'missing spill observations '+item)
         require(record['scale']['formal_scale'] and finding['status']=='PASS' and
                 finding['nodes_verified']==r['tips']*2-1 and finding['candidate_scores_checked']==r['n']*9//10
                 and r['error']==finding['max_scaled_error']<=1e-10,'large tree node check')

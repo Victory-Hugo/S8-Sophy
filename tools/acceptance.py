@@ -126,11 +126,15 @@ def stage_list(a):
         suite.append((name,cap,list(map(str,args)),kw))
     def test(name,cap,script,*args,**kw):
         run(name,cap,PY,'tools/'+script+'.py',*args,**kw)
+    def system_test(name,cap,script,*args,**kw):
+        run(name,cap,'/usr/bin/python3','-E','-s','-B','tools/'+script+'.py',*args,**kw)
     def gui(name,script,*args,cap=2550,**kw):
         run(name,cap,'bash','tools/desktop-test.sh','tools/desktop_'+script+'.py',*args,'--out',E/name,**kw)
     ssh=dict(PYTHONPATH=str(ROOT/'.local/ssh/usr/lib/python3/dist-packages'))
     pyte=dict(PYTHONPATH=str(ROOT/'.local/python'))
     run('kit',400,PY,KIT/'tools/check_kit.py')
+    system_test('observer-system',540,'measure_check')
+    test('observer-default',540,'measure_check')
     run('platform',6100,'bash','tools/offline.sh','--desktop','--out',E/'platform.json')
     test('licenses-linux',1650,'dependency_licenses','--out',E/'licenses-linux')
     # Use the host's isolated Draft 2020-12 verifier, independent of the
@@ -200,13 +204,13 @@ def stage_list(a):
     test('fixed',4450,'fixed_cases','--out',E/'fixed')
     test('fixed-many',2450,'large_fixed','--out',E/'fixed-many')
     test('tree-ess',4300,'ess_scale','--out',E/'tree-ess')
-    test('scales',6656,'scale_cases','--out',E/'scales','--memory-mib','2048')
-    test('capacity',500,'partition_capacity','--scales',E/'scales','--out',E/'capacity.json')
-    test('interrupt',3650,'stream_soak','--out',E/'soak','--stop-after','1',expected=75)
-    test('soak',3650,'stream_soak','--out',E/'soak','--resume')
+    system_test('scales',6656,'scale_cases','--out',E/'scales','--memory-mib','2048')
+    system_test('capacity',500,'partition_capacity','--scales',E/'scales','--out',E/'capacity.json')
+    system_test('interrupt',3650,'stream_soak','--out',E/'soak','--stop-after','1',expected=75)
+    system_test('soak',3650,'stream_soak','--out',E/'soak','--resume')
     for name in ('log','tree'):
         run('fuzz-'+name,3500,'bash','tools/fuzz.sh',name)
-    test('endurance',1536,'endurance','--exe',CLI,'--seconds','7201')
+    system_test('endurance',1536,'endurance','--exe',CLI,'--seconds','7201')
     test('evidence',2000,'evidence')
     test('check-release',650,'check_release')
     test('final-archive',1900,'package_release','evidence')
