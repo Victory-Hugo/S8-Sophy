@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "action": "treetrace",
+  "inputs": [
+    "tests/fixtures/inputs/part1.trees",
+    "tests/fixtures/inputs/part2.trees"
+  ],
+  "compat": "sophy",
+  "burnin": {
+    "samples": 0
+  },
+  "format": "json",
+  "threads": 1,
+  "options": {
+    "block-size": "4"
+  }
+}

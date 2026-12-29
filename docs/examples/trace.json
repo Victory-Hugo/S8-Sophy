@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "action": "trace",
+  "inputs": [
+    "tests/fixtures/inputs/stats10.log"
+  ],
+  "compat": "sophy",
+  "burnin": {
+    "samples": 0
+  },
+  "format": "json",
+  "threads": 1,
+  "options": {
+    "panel": "trace",
+    "preview-width": "64"
+  },
+  "columns": [
+    "x"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sophy:schema:timings:v1",
+  "title": "Sophy optional CLI timings in nanoseconds v1",
+  "type": "object",
+  "properties": {
+    "success": {"type": "boolean"},
+    "timings_ns": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [{"type": "string", "minLength": 1}, {"type": "integer", "minimum": 0}],
+        "items": false,
+        "minItems": 2
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": ["success", "timings_ns"]
+}

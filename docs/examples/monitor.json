@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "action": "monitor",
+  "inputs": [
+    "tests/fixtures/inputs/stats10.log",
+    "tests/fixtures/inputs/stats20.log"
+  ],
+  "compat": "sophy",
+  "burnin": {
+    "samples": 0
+  },
+  "format": "json",
+  "threads": 1,
+  "options": {
+    "common-prefix": "true",
+    "curve-every": "5",
+    "preview-points": "16"
+  },
+  "columns": [
+    "x"
+  ]
+}
