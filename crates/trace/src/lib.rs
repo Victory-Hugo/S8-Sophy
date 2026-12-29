@@ -4,6 +4,7 @@ mod stats;
 use anyhow::{Context as _, Result, ensure};
 pub use diagnostic::{Diagnostics, diagnostics};
 use sophy_model::*;
+pub use stats::{Lag, Marginal, Summary, bootstrap_indices, marginal, summarize};
 use std::io::Write;
 pub const SPECS: &[Spec] = &[];
 pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
