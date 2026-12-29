@@ -1,0 +1,341 @@
+//! Transport-independent v1 queries for a local window or a remote worker.
+//! A session owns one latest-request worker. No command can run shell text,
+//! and no public operation returns an input file or an unbounded result set.
+use crate::{
+    AUX_OUTPUTS,
+    jobs::{Product, Worker},
+    specs, validate,
+};
+use anyhow::{Context as _, Result, bail, ensure};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sophy_model::{Action, Format, Progress, Request};
+use std::{io::BufRead, path::PathBuf, time::Instant};
+
+pub const REQUEST_BYTES: usize = 4 << 20;
+pub const RESPONSE_BYTES: usize = 8 << 20;
+pub const PROTOCOL: u32 = 1;
+const LIVE_PAGE: usize = 12;
+
+pub fn catalog() -> Value {
+    let mut actions = serde_json::Map::new();
+    for name in Action::names() {
+        let action = name.parse().expect("enumerated action");
+        let fields: Vec<_> = specs(action)
+            .iter()
+            .map(|f| json!({"name":f.name, "value":f.value, "help":f.help}))
+            .collect();
+        actions.insert(name, Value::Array(fields));
+    }
+    json!({"version":env!("CARGO_PKG_VERSION"),"protocol":PROTOCOL,
+        "defaults":Request::default(),"actions":actions,"outputs":AUX_OUTPUTS})
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    Preview,
+    Watch,
+    Export,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Query {
+    Catalog,
+    Columns {
+        task: Box<Request>,
+        #[serde(default)]
+        offset: usize,
+        limit: Option<usize>,
+        #[serde(default)]
+        search: String,
+    },
+    Start {
+        task: Box<Request>,
+        mode: Mode,
+    },
+    Poll {
+        id: u64,
+    },
+    Page {
+        id: u64,
+        index: usize,
+    },
+    Snapshot {
+        id: u64,
+        output: PathBuf,
+    },
+    Cancel {
+        id: u64,
+    },
+}
+
+/// Read only the first log header using the computation decoder, including
+/// multi-member gzip and quoted column names. Never stream a log to a client.
+fn columns(r: &Request, offset: usize, limit: usize, search: &str) -> Result<Value> {
+    ensure!(
+        (1..=1000).contains(&limit),
+        "column page limit must be 1..=1000"
+    );
+    ensure!(r.version == 1, "unknown task version");
+    let path = r.inputs.first().context("choose a log first")?;
+    ensure!(path.is_file(), "choose a regular log file");
+    let mut input = sophy_model::reader(path)?;
+    let bound = r.memory_limit.min(4 << 20);
+    let mut decoder = sophy_io::LogDecoder::with_limit(bound);
+    while decoder.names().is_empty() {
+        let block = input.fill_buf()?;
+        ensure!(!block.is_empty(), "no complete log header");
+        let n = block
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(block.len(), |n| n + 1);
+        ensure!(
+            decoder.offset() + decoder.pending_bytes() as u64 + n as u64 <= bound,
+            "log header exceeds the bounded metadata query"
+        );
+        decoder.push(&block[..n], |_, _| Ok(()))?;
+        input.consume(n);
+    }
+    let pattern = search.to_lowercase();
+    let mut names = Vec::new();
+    let mut total = 0;
+    for name in decoder.names().iter().skip(1) {
+        if pattern.is_empty() || name.to_lowercase().contains(&pattern) {
+            if total >= offset && names.len() < limit {
+                names.push(name);
+            }
+            total += 1;
+        }
+    }
+    Ok(json!({"names":names,"total":total,"offset":offset,"delphy":decoder.is_delphy()}))
+}
+
+pub struct Session {
+    worker: Worker,
+    id: u64,
+    task: Request,
+    started: Instant,
+    elapsed_ms: f64,
+    status: &'static str,
+    error: Option<String>,
+    progress: Option<Progress>,
+    product: Option<Product>,
+}
+
+impl Session {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            worker: Worker::spawn()?,
+            id: 0,
+            task: Request::default(),
+            started: Instant::now(),
+            elapsed_ms: 0.,
+            status: "idle",
+            error: None,
+            progress: None,
+            product: None,
+        })
+    }
+    fn start(&mut self, mut task: Request, mode: Mode) -> Result<Value> {
+        ensure!(
+            !task.inputs.iter().any(|p| p.as_os_str() == "-"),
+            "desktop and remote jobs require file paths"
+        );
+        let watch = matches!(mode, Mode::Watch);
+        let export = matches!(mode, Mode::Export);
+        if !export {
+            // A restored project can include export destinations. Previews must
+            // always be read-only, even on an explicit UI refresh.
+            task.output = None;
+            for key in AUX_OUTPUTS {
+                task.options.remove(*key);
+            }
+            task.format = Format::Json;
+            if task.action == Action::Combine {
+                task.options.insert("preview".into(), "true".into());
+            }
+            if task.action == Action::Demography || task.opt("panel").is_some() {
+                task.options
+                    .entry("preview-width".into())
+                    .or_insert_with(|| "1200".into());
+            }
+        } else {
+            ensure!(
+                task.output.is_some() || AUX_OUTPUTS.iter().any(|k| task.opt(k).is_some()),
+                "choose an output first"
+            );
+            ensure!(
+                task.action != Action::Monitor
+                    || !task.flag("follow")
+                    || task.opt("snapshots").is_some(),
+                "choose a finite number of snapshots to export"
+            );
+        }
+        if watch {
+            ensure!(task.action == Action::Monitor, "watch requires monitor");
+            if !task.options.contains_key("cutoffs") {
+                task.options.insert("follow".into(), "true".into());
+            }
+        } else if !export && task.action == Action::Monitor {
+            task.options.remove("follow");
+            task.options.remove("snapshots");
+        }
+        validate(&task)?;
+        self.started = Instant::now();
+        self.task = task;
+        self.id = if export {
+            self.worker.export(self.task.clone())
+        } else {
+            self.worker.start(self.task.clone(), watch)
+        };
+        self.status = "running";
+        self.error = None;
+        self.elapsed_ms = 0.;
+        self.progress = None;
+        self.product = None;
+        Ok(json!({"id":self.id}))
+    }
+    fn check(&self, id: u64) -> Result<()> {
+        ensure!(id != 0 && id == self.id, "stale job ID");
+        Ok(())
+    }
+    fn pages(&self) -> usize {
+        match self.product.as_ref() {
+            Some(Product::Result(p)) => p.page_count(),
+            Some(Product::Live(f)) => f.parameters.len().div_ceil(LIVE_PAGE).max(1),
+            _ => 0,
+        }
+    }
+    fn poll(&mut self, id: u64) -> Result<Value> {
+        self.check(id)?;
+        if let Some(event) = self.worker.progress() {
+            self.progress = Some(event);
+        }
+        if let Some(update) = self.worker.take() {
+            self.elapsed_ms = update.elapsed.as_secs_f64() * 1000.;
+            match update.result {
+                Ok(product) => {
+                    self.status = match product {
+                        Product::Written => "written",
+                        Product::Result(_) => "ready",
+                        Product::Live(_) => "watching",
+                    };
+                    self.product = Some(product);
+                }
+                Err(e) => {
+                    self.error = Some(format!("{e:#}"));
+                    self.product = None;
+                    self.status = "failed";
+                }
+            }
+        }
+        let mut generation = 0;
+        let mut bytes = 0;
+        match self.product.as_ref() {
+            Some(Product::Result(p)) => bytes = p.len_bytes(),
+            Some(Product::Live(f)) => generation = f.generation,
+            _ => {}
+        }
+        let ms = if self.status == "running" {
+            self.started.elapsed().as_secs_f64() * 1000.
+        } else {
+            self.elapsed_ms
+        };
+        Ok(
+            json!({"id":id,"status":self.status,"progress":self.progress,
+            "elapsed_ms":ms,"generation":generation,"bytes":bytes,"pages":self.pages(),"error":self.error}),
+        )
+    }
+    fn page(&mut self, id: u64, index: usize) -> Result<Value> {
+        self.check(id)?;
+        let count = self.pages();
+        ensure!(index < count, "page out of range");
+        let (offset, data, text) = match self.product.as_mut() {
+            Some(Product::Result(p)) => {
+                let (offset, raw) = p.page(index)?;
+                match serde_json::from_slice::<Value>(&raw) {
+                    Ok(v) => (offset, v, Value::Null),
+                    Err(_) => (
+                        offset,
+                        Value::Null,
+                        Value::String(String::from_utf8_lossy(&raw).into_owned()),
+                    ),
+                }
+            }
+            Some(Product::Live(f)) => {
+                let start = index * LIVE_PAGE;
+                let end = f.parameters.len().min(start + LIVE_PAGE);
+                let v = json!({"generation":f.generation,"observed_seconds":f.observed_seconds,
+                    "parameters":&f.parameters[start..end],"chains":f.chains,
+                    "cutoffs":f.cutoffs,"total_parameters":f.parameters.len()});
+                (start as u64, v, Value::Null)
+            }
+            _ => bail!("job has no result page"),
+        };
+        Ok(json!({"data":data,"text":text,"offset":offset,"pages":count}))
+    }
+    pub fn cancel(&mut self) {
+        self.worker.cancel();
+        self.status = "cancelled";
+        self.elapsed_ms = self.started.elapsed().as_secs_f64() * 1000.;
+        self.product = None;
+        self.error = None;
+        self.progress = None;
+    }
+    pub fn call(&mut self, request: Value) -> Result<Value> {
+        ensure!(
+            serde_json::to_vec(&request)?.len() <= REQUEST_BYTES,
+            "request too large"
+        );
+        let mut value = match serde_json::from_value(request).context("invalid worker request")? {
+            Query::Catalog => catalog(),
+            Query::Columns {
+                task,
+                offset,
+                limit,
+                search,
+            } => columns(&task, offset, limit.unwrap_or(100), &search)?,
+            Query::Start { task, mode } => self.start(*task, mode)?,
+            Query::Poll { id } => self.poll(id)?,
+            Query::Page { id, index } => self.page(id, index)?,
+            Query::Cancel { id } => {
+                self.check(id)?;
+                self.cancel();
+                json!({"cancelled":true})
+            }
+            Query::Snapshot { id, output } => {
+                self.check(id)?;
+                let Some(Product::Live(frame)) = &self.product else {
+                    bail!("no live snapshot")
+                };
+                let mut replay = frame.export_request(&self.task)?;
+                replay.output = Some(output);
+                self.start(replay, Mode::Export)?
+            }
+        };
+        preserve_integers(&mut value);
+        ensure!(
+            serde_json::to_vec(&value)?.len() <= RESPONSE_BYTES - 64,
+            "page exceeds transfer limit, select fewer parameters or export to a file"
+        );
+        Ok(value)
+    }
+}
+
+// WebView JSON numbers have 53 bits of integer precision. State numbers can
+// be larger, so return the original decimal digits in a string in that case.
+fn preserve_integers(value: &mut Value) {
+    match value {
+        Value::Number(n)
+            if n.as_i128().is_some_and(|v| v.unsigned_abs() >= 1 << 53)
+                || n.as_u128().is_some_and(|v| v >= 1 << 53) =>
+        {
+            *value = Value::String(n.to_string())
+        }
+        Value::Array(v) => v.iter_mut().for_each(preserve_integers),
+        Value::Object(v) => v.values_mut().for_each(preserve_integers),
+        _ => {}
+    }
+}

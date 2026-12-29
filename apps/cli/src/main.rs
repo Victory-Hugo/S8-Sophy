@@ -1,6 +1,7 @@
 mod aliases;
 mod display;
 mod progress;
+mod worker;
 use anyhow::{Context as _, Result, ensure};
 use clap::{Arg, ArgAction, Command};
 use sophy_model::*;
@@ -44,6 +45,10 @@ fn command(active: Option<Action>) -> Command {
                         .value_parser(clap::value_parser!(clap_complete::Shell)),
                 ),
         )
+        .subcommand(Command::new("worker")
+            .about("Serve a single Sophy desktop session over standard streams")
+            .arg(Arg::new("stdio").long("stdio").required(true).action(ArgAction::SetTrue)
+                .help("Read newline-delimited JSON requests, stop at EOF")))
         .subcommand_required(true);
     for name in Action::names().into_iter().chain(["tui".into()]) {
         let mut sub = Command::new(name.clone())
@@ -171,6 +176,9 @@ fn start() -> Result<()> {
     let raw = aliases::normalize(std::env::args_os().collect()).context("invalid request")?;
     let matches = command(selected_action(&raw)).get_matches_from(raw);
     let (name, m) = matches.subcommand().unwrap();
+    if name == "worker" {
+        return worker::serve(std::io::stdin().lock(), std::io::stdout().lock());
+    }
     if name == "completion" {
         clap_complete::generate(
             *m.get_one::<clap_complete::Shell>("shell").unwrap(),

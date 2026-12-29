@@ -2,6 +2,7 @@
 //! live outside this crate. Callers may supply a streaming source and output sink.
 pub mod jobs;
 pub mod monitor;
+pub mod session;
 use anyhow::{Context as _, Result, ensure};
 use sophy_model::*;
 use std::{
