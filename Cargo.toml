@@ -1,0 +1,26 @@
+[workspace]
+members = ["crates/*", "apps/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+serde = {version="1", features=["derive"]}
+serde_json = {version="1", features=["float_roundtrip"]}
+tempfile = "3"
+flate2 = "1"
+rayon = "1"
+clap = {version="4", features=["derive","string"]}
+sophy-model = {path="crates/model"}
+sophy-io = {path="crates/io"}
+sophy-trace = {path="crates/trace"}
+sophy-tree = {path="crates/tree"}
+sophy-service = {path="crates/service"}
+sophy-tui = {path="apps/tui"}
+
+[profile.release]
+debug = "line-tables-only"

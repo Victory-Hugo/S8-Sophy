@@ -1,0 +1,217 @@
+//! Stable service boundary. No terminal, process arguments or runtime dependency.
+use anyhow::{Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::SyncSender,
+    },
+};
+macro_rules! choices {
+ ($name:ident,$first:ident $(,$item:ident)*)=>{
+ #[derive(Debug,Copy,Clone,PartialEq,Eq,Serialize,Deserialize,Default)]
+ #[serde(rename_all="lowercase")]
+ pub enum $name {#[default] $first,$($item),*}
+ impl $name{
+ pub fn as_str(self)->&'static str{match self{Self::$first=>stringify!($first),$(Self::$item=>stringify!($item)),*}}
+ pub fn names()->Vec<String>{[Self::$first,$(Self::$item),*].iter().map(|v|v.to_string()).collect()}
+ }
+ impl std::str::FromStr for $name{type Err=anyhow::Error;fn from_str(x:&str)->Result<Self>{Ok(serde_json::from_value(x.into())?)}}
+ impl std::fmt::Display for $name{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{write!(f,"{}",self.as_str().to_ascii_lowercase())}}
+ }}
+choices!(
+    Action, Analyse, Trace, Combine, Annotate, Treetrace, Demography, Monitor
+);
+choices!(Compat, Sophy, Tracer, Beastx, Beast2);
+choices!(InputFormat, Auto, Delphy, Beastx, Beast2);
+choices!(Format, Json, Tsv, Native);
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Burnin {
+    Samples(usize),
+    Percent(u8),
+    States(i128),
+}
+impl Burnin {
+    pub fn removed(self, n: usize, round: bool) -> usize {
+        match self {
+            Self::Samples(k) => k.min(n),
+            Self::Percent(p) => {
+                ((n as u128 * p as u128 + if round { 50 } else { 0 }) / 100) as usize
+            }
+            Self::States(_) => 0,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Request {
+    pub version: u32,
+    pub action: Action,
+    pub inputs: Vec<PathBuf>,
+    pub compat: Compat,
+    pub input_format: InputFormat,
+    pub burnin: Option<Burnin>,
+    pub chain_burnin: BTreeMap<usize, Burnin>,
+    pub thin: usize,
+    pub columns: Vec<String>,
+    pub output: Option<PathBuf>,
+    pub format: Format,
+    pub threads: usize,
+    pub memory_limit: u64,
+    pub temp_dir: PathBuf,
+    pub temp_limit: u64,
+    pub options: BTreeMap<String, String>,
+}
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            action: Action::default(),
+            inputs: vec![],
+            compat: Compat::default(),
+            input_format: InputFormat::Auto,
+            burnin: None,
+            chain_burnin: BTreeMap::new(),
+            thin: 1,
+            columns: vec![],
+            output: None,
+            format: Format::Json,
+            threads: std::thread::available_parallelism().map_or(1, usize::from),
+            memory_limit: 4 << 30,
+            temp_dir: std::env::temp_dir(),
+            temp_limit: 16 << 30,
+            options: BTreeMap::new(),
+        }
+    }
+}
+impl Request {
+    pub fn opt(&self, k: &str) -> Option<&str> {
+        self.options.get(k).map(String::as_str)
+    }
+    pub fn flag(&self, k: &str) -> bool {
+        self.opt(k) == Some("true")
+    }
+    pub fn burn(&self, chain: usize) -> Burnin {
+        self.chain_burnin
+            .get(&chain)
+            .copied()
+            .or(self.burnin)
+            .unwrap_or(Burnin::Percent(10))
+    }
+    pub fn keep(&self, chain: usize, index: usize, n: usize, state: i128) -> bool {
+        let burn = self.burn(chain);
+        let start = burn.removed(
+            n,
+            self.compat == Compat::Beastx && self.action == Action::Combine,
+        );
+        index >= start
+            && !matches!(burn,Burnin::States(s) if state<s)
+            && (index - start).is_multiple_of(self.thin)
+    }
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.version == 1, "unsupported request version");
+        ensure!(!self.inputs.is_empty(), "supply one or more inputs");
+        ensure!(
+            self.thin > 0 && self.threads > 0 && self.threads <= 1024,
+            "thin must be positive and threads in 1..=1024"
+        );
+        ensure!(
+            self.chain_burnin
+                .keys()
+                .all(|&k| k > 0 && k <= self.inputs.len()),
+            "chain numbers start at 1"
+        );
+        for b in self.chain_burnin.values().chain(self.burnin.iter()) {
+            ensure!(
+                !matches!(b,Burnin::Percent(p) if *p>100),
+                "burnin outside 0..100"
+            );
+        }
+        ensure!(
+            self.compat != Compat::Tracer
+                || matches!(
+                    self.action,
+                    Action::Trace | Action::Analyse | Action::Demography | Action::Monitor
+                ),
+            "tracer requires trace, analyse, monitor or demography"
+        );
+        if let Some(p) = &self.output {
+            ensure!(!p.try_exists()?, "output exists, refusing overwrite");
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Copy)]
+pub struct Spec {
+    pub name: &'static str,
+    pub value: &'static str,
+    pub help: &'static str,
+}
+impl Spec {
+    pub const fn new(name: &'static str, value: &'static str, help: &'static str) -> Self {
+        Self { name, value, help }
+    }
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Progress {
+    pub stage: String,
+    pub done: u64,
+    pub total: Option<u64>,
+}
+#[derive(Clone, Default)]
+pub struct Context {
+    pub cancelled: Arc<AtomicBool>,
+    pub progress: Option<SyncSender<Progress>>,
+}
+impl Context {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed)
+    }
+    pub fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            bail!("cancelled")
+        }
+        Ok(())
+    }
+    pub fn update(&self, stage: &str, done: u64, total: Option<u64>) -> Result<()> {
+        self.check()?;
+        if let Some(tx) = &self.progress {
+            let _ = tx.try_send(Progress {
+                stage: stage.into(),
+                done,
+                total,
+            });
+        }
+        Ok(())
+    }
+}
+pub fn reader(path: &Path) -> Result<Box<dyn BufRead + Send>> {
+    let mut r = BufReader::with_capacity(131072, std::fs::File::open(path)?);
+    Ok(if r.fill_buf()?.starts_with(&[31, 139]) {
+        Box::new(BufReader::new(flate2::bufread::MultiGzDecoder::new(r)))
+    } else {
+        Box::new(r)
+    })
+}
+pub fn atomic(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    {
+        let mut w = std::io::BufWriter::with_capacity(262144, &mut f);
+        if path.extension().is_some_and(|s| s == "gz") {
+            let mut z = flate2::write::GzEncoder::new(&mut w, flate2::Compression::fast());
+            write(&mut z)?;
+            z.finish()?;
+        } else {
+            write(&mut w)?;
+        }
+        w.flush()?;
+    }
+    f.as_file().sync_all()?;
+    f.persist_noclobber(path)?;
+    Ok(())
+}
