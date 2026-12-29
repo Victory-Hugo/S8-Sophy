@@ -53,6 +53,7 @@ pub const COMMON: &[Spec] = &[
     Spec::new("temp-dir", "PATH", "Directory for temporary files."),
 ];
 pub const AUX: &[&str] = &[
+    "audit",
     "mapping",
     "raw-trace",
     "selected-trace",

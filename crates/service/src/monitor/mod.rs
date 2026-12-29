@@ -149,8 +149,8 @@ struct Trees {
     states: Vec<i128>,
 }
 impl Trees {
-    fn append(&mut self, bytes: &[u8], budget: u64) -> Result<u64> {
-        self.decoder.push(bytes, |tree| {
+    fn append(&mut self, bytes: &[u8], budget: u64, paired: bool) -> Result<u64> {
+        let accept = |tree: sophy_io::newick::Tree| {
             ensure!(
                 self.states.last().is_none_or(|&x| x < tree.state),
                 "restart: repeated or reversed tree state"
@@ -161,7 +161,12 @@ impl Trees {
             );
             self.states.push(tree.state);
             Ok(())
-        })?;
+        };
+        if paired {
+            self.decoder.push_identified(bytes, accept)?
+        } else {
+            self.decoder.push(bytes, accept)?
+        }
         Ok(self.decoder.offset())
     }
 }
@@ -182,7 +187,9 @@ impl Chain {
             changed |= f.poll(c, budget, |b| self.trace.append(b, &r.columns, budget))?;
         }
         if let Some(f) = &mut self.tree {
-            changed |= f.poll(c, budget, |b| self.trees.append(b, budget))?;
+            changed |= f.poll(c, budget, |b| {
+                self.trees.append(b, budget, self.log.is_some())
+            })?;
         }
         Ok(changed)
     }

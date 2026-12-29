@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 pub fn unit(stage: &str) -> &'static str {
     match stage {
         "bootstrap" => "iterations",
+        "External clade frequencies" => "clades",
+        "External tree scores" | "External clade index" => "trees",
         "demography bins" => "bins",
         "plot layers" => "layers",
         "pair posterior trees" => "trees",
