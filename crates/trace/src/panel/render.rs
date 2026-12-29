@@ -1,0 +1,894 @@
+//! Headless vector graphics. All dimensions are in points. Text remains
+//! selectable in PDF and is checked against the available fonts before export.
+use super::{Context, Layer, Request, atomic};
+use anyhow::{Context as _, Result, ensure};
+use std::{collections::BTreeSet, fmt::Write as _, path::Path};
+use svg2pdf::usvg;
+const FONT: &[u8] = include_bytes!("../../assets/NotoSans-Regular.ttf");
+const SET: &[&str] = &[
+    "#0072b2", "#56b4e9", "#009e73", "#f0e442", "#e69f00", "#d55e00", "#8ecae6", "#219ebc",
+    "#023047", "#ffb703", "#fb8500",
+];
+const MONO: &[&str] = &[
+    "#0b0405", "#30203e", "#3e4d93", "#366b9f", "#3488a6", "#36a4ab", "#49c1ad", "#60ceac",
+    "#84d8b0", "#c4e9cf", "#def5e5",
+];
+const DIVERGING: &[&str] = &[
+    "#5b53a4", "#456fb1", "#368cbb", "#4fa8af", "#69c3a5", "#8ad0a4", "#addda3", "#c9e99d",
+    "#e6f598", "#fefdbc", "#fef0a6", "#fdc877", "#f88f52", "#e55848", "#bc2349", "#a20643",
+];
+fn ramp(colors: &[&str], fraction: f64) -> String {
+    let x = fraction.clamp(0., 1.) * (colors.len() - 1) as f64;
+    let i = (x as usize).min(colors.len() - 2);
+    let mut rgb = String::from("#");
+    for k in [1, 3, 5] {
+        let channel =
+            |index: usize| u8::from_str_radix(&colors[index][k..k + 2], 16).unwrap() as f64;
+        let value = channel(i) + (channel(i + 1) - channel(i)) * (x - i as f64);
+        write!(rgb, "{:02x}", value.round() as u8).unwrap();
+    }
+    rgb
+}
+fn discrete(i: usize, count: usize) -> String {
+    if count <= SET.len() {
+        SET[i].into()
+    } else {
+        ramp(SET, i as f64 / (count - 1) as f64)
+    }
+}
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+        .replace(['\r', '\n', '\t'], " ")
+}
+fn fonts(r: &Request, labels: &str) -> Result<usvg::Options<'static>> {
+    let mut options = usvg::Options {
+        font_family: "Noto Sans".into(),
+        ..Default::default()
+    };
+    let db = options.fontdb_mut();
+    db.load_font_data(FONT.to_vec());
+    let primary = ttf_parser::Face::parse(FONT, 0)
+        .map_err(|_| anyhow::anyhow!("invalid bundled chart font"))?;
+    let mut missing: BTreeSet<_> = labels
+        .chars()
+        .filter(|c| !c.is_whitespace() && primary.glyph_index(*c).is_none())
+        .collect();
+    for path in r.opt("plot-font").into_iter().chain([
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]) {
+        if missing.is_empty() {
+            break;
+        }
+        if Some(path) != r.opt("plot-font") && !Path::new(path).is_file() {
+            continue;
+        }
+        let data = std::fs::read(path).context("cannot open chart font")?;
+        let face =
+            ttf_parser::Face::parse(&data, 0).map_err(|_| anyhow::anyhow!("invalid chart font"))?;
+        missing.retain(|&ch| face.glyph_index(ch).is_none());
+        db.load_font_data(data);
+    }
+    if let Some(&ch) = missing.first() {
+        anyhow::bail!(
+            "no chart glyph for U+{:04X}, supply a compatible --plot-font",
+            ch as u32
+        )
+    }
+    Ok(options)
+}
+
+fn estimate(s: &str, size: f64) -> f64 {
+    s.chars()
+        .map(|c| if c.is_ascii() { 0.73 } else { 1.1 })
+        .sum::<f64>()
+        * size
+}
+fn number(x: f64) -> String {
+    if x == 0. {
+        return "0".into();
+    }
+    if !(0.001..1e6).contains(&x.abs()) {
+        format!("{x:.4e}")
+    } else {
+        format!("{x:.5}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    }
+}
+fn title_case(name: &str) -> String {
+    match name {
+        "acf" => "Autocorrelation".into(),
+        "kde" => "Kernel density".into(),
+        "joint" => "Joint marginal".into(),
+        "demography" => "Population history".into(),
+        _ => {
+            let mut s = name.replace('-', " ");
+            s[0..1].make_ascii_uppercase();
+            s
+        }
+    }
+}
+fn text(s: &mut String, x: f64, y: f64, anchor: &str, size: f64, value: &str) {
+    write!(
+        s,
+        r#"<text x="{x:.3}" y="{y:.3}" text-anchor="{anchor}" font-size="{size}">{}</text>"#,
+        xml(value)
+    )
+    .unwrap();
+}
+#[derive(Clone, Copy)]
+struct View {
+    left: f64,
+    top: f64,
+    w: f64,
+    h: f64,
+    lo: f64,
+    hi: f64,
+    bottom: f64,
+    upper: f64,
+}
+impl View {
+    fn x(self, x: f64) -> f64 {
+        self.left + (x - self.lo) / (self.hi - self.lo) * self.w
+    }
+    fn y(self, y: f64) -> f64 {
+        self.top + (self.upper - y) / (self.upper - self.bottom) * self.h
+    }
+}
+fn range(spec: Option<&str>, mut lo: f64, mut hi: f64, margin: f64) -> Result<(f64, f64)> {
+    if let Some(value) = spec {
+        let (a, b) = value
+            .split_once("..")
+            .context("plot range must be MIN..MAX")?;
+        lo = crate::data::calendar(a)?;
+        hi = crate::data::calendar(b)?;
+    } else {
+        if !lo.is_finite() || !hi.is_finite() {
+            lo = 0.;
+            hi = 1.;
+        }
+        if lo == hi {
+            let h = (lo.abs() * 0.1).max(0.5);
+            lo -= h;
+            hi += h;
+        }
+        let delta = (hi - lo) * margin;
+        lo -= delta;
+        hi += delta;
+    }
+    ensure!(lo < hi && (hi - lo).is_finite(), "invalid plot range");
+    Ok((lo, hi))
+}
+
+fn family(layer: &Layer<'_>) -> &'static str {
+    match layer.kind {
+        "interval" | "box" | "violin" => "distribution",
+        "histogram" | "kde" => "density",
+        v => v,
+    }
+}
+fn groups<'a>(layers: &'a [Layer<'a>]) -> Vec<Vec<usize>> {
+    let mut panels = Vec::<Vec<usize>>::new();
+    for (i, l) in layers.iter().enumerate() {
+        let same = |other: &Layer<'_>| {
+            family(l) == family(other)
+                && l.unit == other.unit
+                && !matches!(l.kind, "bubble" | "correlation")
+                && l.x_labels == other.x_labels
+                && l.y_labels == other.y_labels
+        };
+        if let Some(indices) = panels.iter_mut().find(|indices| same(&layers[indices[0]])) {
+            indices.push(i);
+        } else {
+            panels.push(vec![i]);
+        }
+    }
+    panels
+}
+fn palette(r: &Request, layers: &[Layer<'_>]) -> (Vec<String>, usize) {
+    let by = r.opt("group-by").unwrap_or("trace");
+    let mut names = vec![];
+    let indexes: Vec<_> = layers
+        .iter()
+        .map(|l| {
+            let key = match by {
+                "file" => l.chain.to_string(),
+                "both" => l.label.clone(),
+                _ => l.group.clone().unwrap_or_else(|| l.parameter.clone()),
+            };
+            if let Some(j) = names.iter().position(|k| k == &key) {
+                j
+            } else {
+                names.push(key);
+                names.len() - 1
+            }
+        })
+        .collect();
+    (
+        indexes
+            .into_iter()
+            .map(|i| discrete(i, names.len()))
+            .collect(),
+        names.len(),
+    )
+}
+
+struct Pane<'a> {
+    indices: Vec<usize>,
+    layers: &'a [Layer<'a>],
+    xlabel: String,
+    ylabel: String,
+    x: Vec<String>,
+    y: Vec<String>,
+    view: View,
+    extra: f64,
+}
+impl<'a> Pane<'a> {
+    fn plan(r: &Request, layers: &'a [Layer<'a>], indices: Vec<usize>) -> Result<Self> {
+        let first = &layers[indices[0]];
+        let set = family(first);
+        let unit = first.unit.as_str();
+        let mut x = first.x_labels.clone();
+        let y = first.y_labels.clone();
+        let mut xlo = f64::INFINITY;
+        let mut xhi = f64::NEG_INFINITY;
+        let mut ylo = f64::INFINITY;
+        let mut yhi = f64::NEG_INFINITY;
+
+        for &index in &indices {
+            let l = &layers[index];
+            if set == "distribution" {
+                let b = l.bounds.unwrap();
+                ylo = ylo.min(b.min).min(b.low);
+                yhi = yhi.max(b.max).max(b.high);
+                x.push(l.group.clone().unwrap_or_else(|| l.label.clone()));
+                if l.kind != "violin" {
+                    continue;
+                }
+            }
+            for d in l.data.iter() {
+                if !d.x.is_finite() || !d.y.is_finite() {
+                    continue;
+                }
+                let (u, v) = if l.kind == "violin" {
+                    (d.y, d.x)
+                } else {
+                    (d.x, d.y)
+                };
+                let half = if l.kind == "histogram" {
+                    l.width.unwrap_or(0.) / 2.
+                } else {
+                    0.
+                };
+                xlo = xlo.min(u - half);
+                xhi = xhi.max(u + half);
+                ylo = ylo.min(d.lower.unwrap_or(v)).min(v);
+                yhi = yhi.max(d.upper.unwrap_or(v)).max(v);
+            }
+        }
+        if matches!(set, "bar" | "density" | "acf") {
+            ylo = ylo.min(0.);
+            yhi = yhi.max(0.);
+        }
+        let (lo, hi) = if !x.is_empty() {
+            (-0.5, x.len() as f64 - 0.5)
+        } else {
+            range(r.opt("x-range"), xlo, xhi, 0.02)?
+        };
+        let (bottom, upper) = if !y.is_empty() {
+            (-0.5, y.len() as f64 - 0.5)
+        } else {
+            range(r.opt("y-range"), ylo, yhi, 0.06)?
+        };
+        let labels = first
+            .parameter
+            .split_once(" × ")
+            .unwrap_or(("Value 1", "Value 2"));
+        let (xlabel, ylabel) = match set {
+            "trace" => {
+                let origin = if let super::Data::Trace { origin, .. } = first.data {
+                    origin
+                } else {
+                    0
+                };
+                (
+                    if origin == 0 {
+                        "Original state".into()
+                    } else {
+                        format!("Original state − {origin}")
+                    },
+                    "Value".into(),
+                )
+            }
+            "diagnostics" => (
+                "Original state".into(),
+                r.opt("metric").unwrap_or("rhat").into(),
+            ),
+            "acf" => ("Lag in retained draws".into(), "Correlation".into()),
+            "density" => (
+                if unit.is_empty() {
+                    "Value".into()
+                } else {
+                    unit.into()
+                },
+                if first.relative {
+                    "Relative density".into()
+                } else {
+                    "Density".into()
+                },
+            ),
+            "distribution" => (
+                "Parameter or group".into(),
+                if unit.is_empty() {
+                    "Value".into()
+                } else {
+                    unit.into()
+                },
+            ),
+            "demography" => ("Time".into(), unit.into()),
+            "correlation" => ("Pearson correlation".into(), "".into()),
+            "bar" => (first.parameter.clone(), "Probability".into()),
+            "scatter" | "bubble" => (labels.0.into(), labels.1.into()),
+            _ => ("".into(), "".into()),
+        };
+        let margin = y.iter().map(|v| estimate(v, 11.)).fold(76., f64::max) + 48.;
+        let extra = x.iter().map(|v| estimate(v, 11.)).fold(0., f64::max) * 0.82;
+        let w = (x.len() as f64 * if set == "correlation" { 60. } else { 52. }).max(682.);
+        let h = if set == "correlation" {
+            w
+        } else {
+            (y.len() as f64 * 38.).max(346.)
+        };
+        let view = View {
+            left: margin + extra * 0.35,
+            top: 0.,
+            w,
+            h,
+            lo,
+            hi,
+            bottom,
+            upper,
+        };
+
+        Ok(Self {
+            layers,
+            indices,
+            xlabel,
+            ylabel,
+            x,
+            y,
+            view,
+            extra,
+        })
+    }
+    fn axes(&self, out: &mut String) {
+        let v = self.view;
+        let right = v.left + v.w;
+        let bottom = v.top + v.h;
+        write!(
+            out,
+            r##"<rect x="{}" y="{}" width="{}" height="{}" rx="4" fill="#f7fafb"/>"##,
+            v.left, v.top, v.w, v.h
+        )
+        .unwrap();
+        if self.x.is_empty() {
+            for i in 0..=5 {
+                let x = v.lo + (v.hi - v.lo) * i as f64 / 5.;
+                let at = v.x(x);
+                write!(
+                    out,
+                    r##"<path d="M{at:.3} {}V{bottom}" stroke="#dce6ec" stroke-width=".7"/>"##,
+                    v.top
+                )
+                .unwrap();
+                text(out, at, bottom + 20., "middle", 11., &number(x));
+            }
+        } else {
+            for (i, label) in self.x.iter().enumerate() {
+                let x = v.x(i as f64);
+                let y = bottom + 16.;
+                write!(out, r#"<g transform="rotate(-50,{x:.3},{y:.3})">"#).unwrap();
+                text(out, x, y, "end", 11., label);
+                out.push_str("</g>");
+            }
+        }
+        if self.y.is_empty() {
+            for i in 0..=5 {
+                let y = v.bottom + (v.upper - v.bottom) * i as f64 / 5.;
+                let at = v.y(y);
+                write!(
+                    out,
+                    r##"<path d="M{} {at:.3}H{right}" stroke="#d3e0e7" stroke-width=".9"/>"##,
+                    v.left
+                )
+                .unwrap();
+                text(out, v.left - 12., at + 4., "end", 11., &number(y));
+            }
+        } else {
+            for (i, label) in self.y.iter().enumerate() {
+                text(out, v.left - 10., v.y(i as f64) + 4., "end", 11., label);
+            }
+        }
+        text(
+            out,
+            v.left + v.w / 2.,
+            bottom + 46. + self.extra,
+            "middle",
+            13.,
+            &self.xlabel,
+        );
+        let y = v.top + v.h / 2.;
+        write!(out, r#"<g transform="rotate(-90,23,{y})">"#).unwrap();
+        text(out, 23., y, "middle", 13., &self.ylabel);
+        out.push_str("</g>");
+    }
+}
+
+fn dash(i: usize) -> &'static str {
+    match i % 4 {
+        1 => "7 3",
+        2 => "2 3",
+        3 => "9 3 2 3",
+        _ => "none",
+    }
+}
+fn paths(
+    out: &mut String,
+    v: View,
+    l: &Layer<'_>,
+    color: &str,
+    pattern: &str,
+    ctx: &Context,
+) -> Result<()> {
+    let mut last = None;
+    let mut pen = false;
+    let mut burn = false;
+    let mut current = String::new();
+    let flush = |out: &mut String, path: &mut String, burn: bool| {
+        if !path.is_empty() {
+            let opacity = if burn { 0.32 } else { 1. };
+            let pattern = if burn { "3 3" } else { pattern };
+            write!(out,r#"<path d="{path}" stroke="{color}" stroke-opacity="{opacity}" fill="none" stroke-dasharray="{pattern}" stroke-width="1.55" stroke-linejoin="round"/>"#).unwrap();
+            path.clear();
+        }
+    };
+    for (i, d) in l.data.iter().enumerate() {
+        if i.is_multiple_of(8192) {
+            ctx.check()?;
+        }
+        if !d.x.is_finite() || !d.y.is_finite() {
+            pen = false;
+            last = None;
+            continue;
+        }
+        let x = v.x(d.x);
+        let y = v.y(d.y);
+        if burn != d.burn || current.len() >= 32000 {
+            flush(out, &mut current, burn);
+            pen = false;
+            if let Some((px, py)) = last
+                && burn == d.burn
+            {
+                write!(current, "M{px:.3} {py:.3}").unwrap();
+                pen = true;
+            }
+        }
+        burn = d.burn;
+        write!(current, "{}{x:.3} {y:.3}", if pen { 'L' } else { 'M' }).unwrap();
+        pen = true;
+        last = Some((x, y));
+    }
+    flush(out, &mut current, burn);
+    Ok(())
+}
+
+fn credible(out: &mut String, v: View, l: &Layer<'_>, r: &Request, color: &str) {
+    let points: Vec<_> = l.data.iter().collect();
+    for band in points.split(|p| p.lower.is_none() || p.upper.is_none()) {
+        if band.is_empty() {
+            continue;
+        }
+        let mut path = String::new();
+        for (i, p) in band.iter().enumerate() {
+            let x = v.x(p.x);
+            let y = v.y(p.upper.unwrap());
+            write!(path, "{}{x:.3} {y:.3}", if i == 0 { 'M' } else { 'L' }).unwrap();
+        }
+        for (i, p) in band.iter().rev().enumerate() {
+            let x = v.x(p.x);
+            let y = v.y(p.lower.unwrap());
+            write!(
+                path,
+                "{}{x:.3} {y:.3}",
+                if i == 0 && !r.flag("solid-interval") {
+                    'M'
+                } else {
+                    'L'
+                }
+            )
+            .unwrap();
+        }
+        if r.flag("solid-interval") {
+            write!(
+                out,
+                r#"<path d="{path}Z" fill="{color}" fill-opacity=".15"/>"#
+            )
+            .unwrap();
+        } else {
+            write!(out,r#"<path d="{path}" stroke="{color}" stroke-opacity=".52" stroke-dasharray="5 3" stroke-width="1" fill="none"/>"#).unwrap();
+        }
+    }
+    if let Some(root) = l.root {
+        let median = r.opt("center") != Some("mean");
+        for (i, t) in root.into_iter().enumerate() {
+            if (i == 1 && !median) || (i == 2 && median) || t < v.lo || t > v.hi {
+                continue;
+            }
+            let x = v.x(t);
+            let style = if i == 1 || i == 2 { "6 3" } else { "1 4" };
+            write!(out,r#"<path d="M{x:.3} {}v{}" stroke="{color}" stroke-dasharray="{style}" stroke-width="1.2" opacity=".65"/>"#,v.top,v.h).unwrap();
+        }
+    }
+}
+fn interval(out: &mut String, v: View, l: &Layer<'_>, index: usize, color: &str) {
+    let center = v.x(index as f64);
+    let width = (v.x(0.3) - v.x(-0.3)).min(84.);
+    let a = center - width / 2.;
+    let b = a + width;
+    let summary = l.bounds.unwrap();
+    let top = v.y(summary.max);
+    let bottom = v.y(summary.min);
+    let hi = v.y(summary.high);
+    let lo = v.y(summary.low);
+    let mid = v.y(summary.median);
+    let mean = v.y(summary.mean);
+    write!(
+        out,
+        r#"<g stroke="{color}" stroke-width="1.4" fill="none">"#
+    )
+    .unwrap();
+    if l.kind == "violin" {
+        out.push_str("<path d=\"");
+        for (i, d) in l.data.iter().enumerate() {
+            let x = v.x(index as f64 + d.y);
+            let y = v.y(d.x);
+            write!(out, "{}{x:.3} {y:.3}", if i == 0 { 'M' } else { 'L' }).unwrap();
+        }
+        write!(out,r#"Z" fill="{color}" fill-opacity=".24"/><path d="M{center} {hi}V{lo}" stroke-width="3"/>"#).unwrap();
+    } else {
+        write!(out,r#"<path d="M{center} {top}V{hi}M{center} {lo}V{bottom}M{a} {top}H{b}M{a} {bottom}H{b}"/>"#).unwrap();
+        write!(out,r#"<rect x="{a}" y="{hi}" width="{width}" height="{}" fill="{color}" fill-opacity=".19"/><path d="M{a} {mid}H{b}" stroke-width="2.6"/>"#,(lo-hi).max(0.5)).unwrap();
+    }
+    write!(
+        out,
+        r#"<circle cx="{center}" cy="{mean}" r="3.3" fill="white"/></g>"#
+    )
+    .unwrap();
+}
+
+fn marks(
+    out: &mut String,
+    v: View,
+    l: &Layer<'_>,
+    r: &Request,
+    ctx: &Context,
+    (offset, count): (usize, usize),
+    color: &str,
+) -> Result<()> {
+    let size = (v.x(0.5) - v.x(-0.5)).min((v.y(-0.5) - v.y(0.5)).abs());
+    let max_weight = if l.kind == "bubble" {
+        l.data.iter().filter_map(|d| d.weight).fold(0., f64::max)
+    } else {
+        1.
+    };
+    let cell_w = v.x(0.5) - v.x(-0.5);
+    let cell_h = v.y(-0.5) - v.y(0.5);
+    let alpha = if r.flag("translucent") { 0.35 } else { 0.88 };
+    for (i, d) in l.data.iter().enumerate() {
+        if i.is_multiple_of(8192) {
+            ctx.check()?;
+        }
+        if !d.x.is_finite() || !d.y.is_finite() {
+            continue;
+        }
+        let x = v.x(d.x);
+        let y = v.y(d.y);
+        match l.kind {
+            "bubble" => {
+                let p = d.weight.unwrap_or(0.);
+                if p > 0. {
+                    let radius = 0.37 * size * (p / max_weight).sqrt();
+                    let fill = ramp(MONO, p / max_weight);
+                    write!(out,r#"<circle cx="{x:.2}" cy="{y:.2}" r="{radius:.2}" fill="{fill}" stroke="{color}" stroke-width="1.3"/>"#).unwrap();
+                }
+                if size > 29. {
+                    text(
+                        out,
+                        x,
+                        y + 4.,
+                        "middle",
+                        11.,
+                        &d.count.unwrap_or(0).to_string(),
+                    );
+                }
+            }
+            "correlation" => {
+                let fill = d
+                    .weight
+                    .map_or_else(|| "#e1e5eb".into(), |z| ramp(DIVERGING, (z + 1.) / 2.));
+                write!(out,r#"<rect x="{}" y="{}" width="{cell_w}" height="{cell_h}" fill="{fill}" stroke="white"/>"#,x-cell_w/2.,y-cell_h/2.).unwrap();
+                let label = d.weight.map_or_else(|| "NA".into(), |z| format!("{z:.2}"));
+                let ink = if d.weight.is_some_and(|z| z.abs() > 0.76) {
+                    "white"
+                } else {
+                    "#152433"
+                };
+                write!(out, r#"<g fill="{ink}">"#).unwrap();
+                if r.flag("show-points")
+                    && d.x != d.y
+                    && let Some(frame) = l.source
+                {
+                    let cx = &frame.columns[d.x as usize];
+                    let cy = &frame.columns[d.y as usize];
+                    let extent = |c: &crate::data::Column| {
+                        c.data[frame.start..]
+                            .iter()
+                            .copied()
+                            .filter(|z| z.is_finite())
+                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+                                (a.min(v), b.max(v))
+                            })
+                    };
+                    let (x1, x2) = extent(cx);
+                    let (y1, y2) = extent(cy);
+                    for (&a, &b) in cx.data[frame.start..].iter().zip(&cy.data[frame.start..]) {
+                        if a.is_finite() && b.is_finite() && x2 > x1 && y2 > y1 {
+                            let u = x + ((a - x1) / (x2 - x1) - 0.5) * cell_w * 0.8;
+                            let t = y - 7. - ((b - y1) / (y2 - y1) - 0.5) * cell_h * 0.55;
+                            write!(
+                                out,
+                                r#"<circle cx="{u:.2}" cy="{t:.2}" r="1" opacity=".5"/>"#
+                            )
+                            .unwrap();
+                        }
+                    }
+                    text(out, x, y + cell_h * 0.36, "middle", 11., &label);
+                } else {
+                    text(out, x, y + 4., "middle", 12., &label);
+                }
+                out.push_str("</g>");
+            }
+            "bar" | "histogram" => {
+                let span = if l.kind == "bar" {
+                    0.78
+                } else {
+                    l.width.unwrap_or(1.)
+                };
+                let width = cell_w * span / count as f64;
+                let x = x - span * cell_w / 2. + offset as f64 * width;
+                let h = v.y(0.) - y;
+                write!(out,r#"<rect x="{x:.3}" y="{y:.3}" width="{width:.3}" height="{h:.3}" fill="{color}" fill-opacity=".74"/>"#).unwrap();
+            }
+            "acf" => {
+                let zero = v.y(0.);
+                write!(
+                    out,
+                    r#"<path d="M{x:.3} {zero}V{y:.3}" stroke="{color}" stroke-width="1.2"/>"#
+                )
+                .unwrap();
+            }
+            _ => {
+                let opacity = if d.burn { 0.24 } else { alpha };
+                if r.opt("style") == Some("cross")
+                    || (l.kind == "scatter" && r.opt("style").is_none())
+                {
+                    write!(out,r#"<path d="M{x:.3} {y:.3}m-2 0h4m-2 -2v4" stroke="{color}" stroke-opacity="{opacity}"/>"#).unwrap();
+                } else {
+                    write!(out,r#"<circle cx="{x:.3}" cy="{y:.3}" r="1.9" fill="{color}" fill-opacity="{opacity}"/>"#).unwrap();
+                }
+            }
+        }
+    }
+    if let Some(cutoff) = l.cutoff {
+        write!(
+            out,
+            r##"<path d="M{} {}v{}" stroke="#a20643" stroke-width="1.7" stroke-dasharray="4 3"/>"##,
+            v.x(cutoff as f64),
+            v.top,
+            v.h
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>]) -> Result<()> {
+    ensure!(!layers.is_empty(), "cannot render an empty panel");
+    let title = r
+        .opt("title")
+        .map(str::to_owned)
+        .unwrap_or_else(|| title_case(panel));
+    let mut all = title.clone();
+    all.push_str(" · × −");
+    for l in layers {
+        all.push_str(&l.label);
+        for name in l.x_labels.iter().chain(&l.y_labels) {
+            all.push_str(name);
+        }
+    }
+    let options = fonts(r, &all)?;
+    let mut panes = groups(layers)
+        .into_iter()
+        .map(|indices| Pane::plan(r, layers, indices))
+        .collect::<Result<Vec<_>>>()?;
+    let (colors, n) = palette(r, layers);
+    let warning = n > 11;
+    let legend = r
+        .opt("legend")
+        .unwrap_or(if r.compat == sophy_model::Compat::Tracer {
+            "none"
+        } else {
+            "right"
+        });
+    let legend_w = if legend == "none" {
+        0.
+    } else {
+        layers
+            .iter()
+            .map(|l| estimate(&l.label, 12.))
+            .fold(56., f64::max)
+            + 72.
+    };
+    let legend_h = if legend == "none" {
+        0.
+    } else {
+        22. * layers.len() as f64 + 16.
+    };
+    let top = if warning { 99. } else { 79. };
+    let chart_x = if legend == "left" { legend_w } else { 0. };
+    let mut y = top
+        + if legend.starts_with("top") {
+            legend_h
+        } else {
+            0.
+        };
+    let mut chart_w = 0f64;
+    for pane in &mut panes {
+        let v = &mut pane.view;
+        v.top = y;
+        v.left += chart_x;
+        chart_w = chart_w.max(v.left + v.w + 52.);
+        y += v.h + pane.extra + 74.;
+    }
+    let width = (chart_w + if legend == "right" { legend_w } else { 0. })
+        .max(legend_w + 40.)
+        .max(estimate(&title, 22.) + 70.);
+    let height = (y + if legend.starts_with("bottom") {
+        legend_h
+    } else {
+        0.
+    })
+    .max(top + legend_h)
+        + 24.;
+    ensure!(
+        width <= 14400. && height <= 14400.,
+        "plot exceeds a 14,400-point page, select fewer parameters or use shorter labels"
+    );
+    let mut svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><title>{}</title><rect width="100%" height="100%" fill="white"/><g font-family="Noto Sans" fill="#19384e">"##,
+        xml(&title)
+    );
+    text(&mut svg, 32., 36., "start", 22., &title);
+    text(
+        &mut svg,
+        32.,
+        58.,
+        "start",
+        11.,
+        &format!(
+            "Sophy   /   {}   /   {} layer{}",
+            title_case(&r.compat.to_string()),
+            layers.len(),
+            if layers.len() == 1 { "" } else { "s" }
+        ),
+    );
+    if warning {
+        text(
+            &mut svg,
+            32.,
+            79.,
+            "start",
+            11.,
+            "Over 11 groups. Similar colours may be difficult to distinguish. Use separate panels or line patterns.",
+        );
+    }
+    if legend != "none" {
+        let left = if legend.ends_with("left") {
+            24.
+        } else if legend.ends_with("right") {
+            width - legend_w
+        } else {
+            (width - legend_w) / 2.
+        };
+        let at = if legend.starts_with("bottom") { y } else { top };
+        for (i, (l, color)) in layers.iter().zip(&colors).enumerate() {
+            let u = at + 14. + i as f64 * 22.;
+            write!(svg,r#"<path d="M{left} {u}h24" stroke="{color}" stroke-width="3" stroke-dasharray="{}"/>"#,dash(i)).unwrap();
+            text(&mut svg, left + 33., u + 4., "start", 12., &l.label);
+        }
+    }
+    for (page, pane) in panes.iter().enumerate() {
+        ctx.check()?;
+        pane.axes(&mut svg);
+        let v = pane.view;
+        write!(svg,r##"<clipPath id="pane{page}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath><g clip-path="url(#pane{page})">"##,v.left,v.top,v.w,v.h).unwrap();
+        let mut visible = false;
+        for (k, &i) in pane.indices.iter().enumerate() {
+            let l = &pane.layers[i];
+            let color = &colors[i];
+            let mut estimated = l.data.len() as u64;
+            if r.flag("show-points") && l.kind == "correlation" {
+                estimated = estimated.saturating_mul(l.source.map_or(1, |f| f.rows()) as u64);
+            }
+            ensure!(
+                (svg.len() as u64).saturating_add(estimated.saturating_mul(36))
+                    < r.memory_limit / 2,
+                "vector graphic exceeds memory budget"
+            );
+            visible |= l.data.iter().any(|d| d.x.is_finite() && d.y.is_finite());
+            match l.kind {
+                "box" | "interval" | "violin" => interval(&mut svg, v, l, k, color),
+                "demography" => {
+                    credible(&mut svg, v, l, r, color);
+                    paths(&mut svg, v, l, color, dash(i), ctx)?;
+                }
+                "trace" if r.opt("style").unwrap_or("line") == "line" => {
+                    paths(&mut svg, v, l, color, dash(i), ctx)?
+                }
+                "kde" | "diagnostics" => paths(&mut svg, v, l, color, dash(i), ctx)?,
+                _ => marks(&mut svg, v, l, r, ctx, (k, pane.indices.len()), color)?,
+            }
+        }
+        if !visible {
+            text(
+                &mut svg,
+                v.left + v.w / 2.,
+                v.top + v.h / 2.,
+                "middle",
+                15.,
+                "No finite observations in this interval",
+            );
+        }
+        svg.push_str("</g>");
+    }
+    svg.push_str("</g></svg>");
+    ctx.check()?;
+    let pdf = if r.opt("pdf").is_some() {
+        let tree = usvg::Tree::from_str(&svg, &options).context("parse chart SVG")?;
+        let conversion = svg2pdf::ConversionOptions {
+            pdfa: true,
+            ..Default::default()
+        };
+        Some(
+            svg2pdf::to_pdf(&tree, conversion, svg2pdf::PageOptions::default())
+                .map_err(|e| anyhow::anyhow!("vector PDF export failed: {e:?}"))?,
+        )
+    } else {
+        None
+    };
+    ctx.check()?;
+    if let Some(path) = r.opt("svg") {
+        atomic(Path::new(path), |w| Ok(w.write_all(svg.as_bytes())?))?;
+    }
+    if let (Some(path), Some(data)) = (r.opt("pdf"), pdf) {
+        atomic(Path::new(path), |w| Ok(w.write_all(&data)?))?;
+    }
+    Ok(())
+}

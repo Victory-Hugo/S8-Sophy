@@ -242,6 +242,36 @@ class TraceDriver {
         }catch(IOException ex){log("dialog","open",key,false,ex.toString(),"");}
         flushUI();
     }
+    static void filter(boolean clear)throws Exception{
+        String operation=clear?"Remove All Filters":"Apply Filter Changes";
+        Action apply=frame.getConditionalPosteriorDistAction();
+        SwingUtilities.invokeLater(()->apply.actionPerformed(new java.awt.event.ActionEvent(frame,0,operation)));
+        waitUntil(operation,()->{
+            for(Window w:Window.getWindows())if(w instanceof Dialog&&w.isShowing()){
+                for(Component p:children(w))if(p.getClass().getSimpleName().equals("FilterListPanel")){
+                    Map<?,?> panels=(Map<?,?>)field(p,"filterPanels");
+                    if(panels.size()!=files().get(0).getTraceCount())return false;
+                    if(!clear){
+                        JTable table=(JTable)field(p,"traceFilterTable");
+                        table.setRowSelectionInterval(0,0);
+                        Object ranges=panels.get("theta");
+                        ((JTextField)field(ranges,"minField")).setText("23.0");
+                        ((JTextField)field(ranges,"maxField")).setText("26.0");
+                    }
+                    inspect("conditional."+operation,w);
+                    for(Component c:children(w))if(c instanceof JButton&&operation.equals(((JButton)c).getText())){
+                        ((JButton)c).doClick(0);return true;
+                    }
+                }
+            }
+            return false;
+        },5000);
+        flushUI();
+        waitUntil("recompute "+operation,()->ready(files().get(0)),15000);
+        LogFileTraces t=edt(()->files().get(0));
+        save(t,output.resolve(clear?"cleared.tsv":"filtered.tsv"));
+        log("conditional","action",operation,true,t.getCorrelationStatistics(0).getSize(),t.getCorrelationStatistics(0).getMean());
+    }
     static void openFile(File input)throws Exception{
         SwingUtilities.invokeLater(frame::doImport);
         waitUntil("file picker",()->{
@@ -342,6 +372,7 @@ class TraceDriver {
         dialog("skygrid",frame.getSkyGridAction(),false);
         dialog("lineages",frame.getLineagesThroughTimeAction(),false);
         dialog("conditional",frame.getConditionalPosteriorDistAction(),false);
+        if(t.getTraceIndex("theta")==0){filter(false);filter(true);}
         dialog("temporal",frame.getCreateTemporalAnalysisAction(),true);
         waitUntil("temporal action",()->frame.getAddDemographicAction().isEnabled(),3000);
         menuState("temporal");
