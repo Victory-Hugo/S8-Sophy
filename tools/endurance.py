@@ -1,7 +1,49 @@
 #!/usr/bin/env python3
 """Linux monitor exercise, private data never used. Compare verified live prefixes to static snapshots."""
-import argparse, hashlib, json, math, os, queue, random, signal, subprocess, tempfile, threading, time
+import argparse, ctypes, hashlib, json, math, os, queue, random, signal, subprocess, tempfile, threading, time
 from pathlib import Path
+
+class AccessWatch:
+    """Linux IN_ACCESS verifies no input re-read between independent checks.
+
+    The WSL kernel can omit /proc/PID/io. Watch only the six private inputs.
+    Count kernel event batches, not bytes: inotify may coalesce adjacent reads.
+    """
+    def __init__(self, paths):
+        libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+        if self.fd < 0: raise OSError(ctypes.get_errno(), 'inotify initialization')
+        self.ids = {libc.inotify_add_watch(self.fd, os.fsencode(p), 1) for p in paths}
+        assert -1 not in self.ids and len(self.ids)==len(paths)
+        self.intervals = 0
+        self.seconds = 0.
+        self.start = None
+
+    def drain(self):
+        events = 0
+        while True:
+            try: batch = os.read(self.fd, 65536)
+            except BlockingIOError: return events
+            assert len(batch)%16==0 and batch
+            for offset in range(0,len(batch),16):
+                wd=int.from_bytes(batch[offset:offset+4], 'little', signed=True)
+                mask=int.from_bytes(batch[offset+4:offset+8], 'little')
+                assert wd in self.ids and mask==1, 'lost access watch or queue overflow'
+                events += 1
+
+    def begin(self):
+        self.drain()
+        self.start=time.monotonic()
+
+    def finish(self):
+        seconds=time.monotonic()-self.start
+        assert self.drain()==0, 'unexpected file access while idle'
+        self.seconds+=seconds
+        self.intervals+=1
+
+    def close(self):
+        os.close(self.fd)
+
 
 def measure(pid):
     path=Path('/proc')/str(pid)
@@ -66,6 +108,7 @@ def execute(exe,duration,root):
     step=min(4.,duration/100)
     next_check=0
     idle_base=None
+    access=None
     try:
         tick=0
         while True:
@@ -73,13 +116,19 @@ def execute(exe,duration,root):
             fraction=now/duration
             drain()
             if last and now>=next_check:
+                quiet=.28<fraction<.36 and duration>100
+                if quiet:
+                    if access is None: access=AccessWatch(logs+trees)
+                    elif access.start is not None:access.finish()
                 if not restarted:
                     offline=json.loads(subprocess.check_output([*cmd,'--cutoffs',json.dumps(last['cutoffs'])]))
                     assert offline['cutoffs']==last['cutoffs']
                     assert offline['parameters']==last['parameters']
                     nchecks+=1
                 stats=measure(proc.pid)
-                if .28<fraction<.36 and duration>100:
+                if quiet:
+                    assert access.drain()>0, 'offline control did not read the watched files'
+                    access.begin()
                     if idle_base is None:idle_base=(stats,last["generation"])
                     assert stats['read_chars']==idle_base[0]["read_chars"],'rescanned idle file'
                     assert stats['fd']==idle_base[0]["fd"] and last["generation"]==idle_base[1]
@@ -120,8 +169,13 @@ def execute(exe,duration,root):
         assert last['chains'][2]['status']=='restarted'
         assert all(last['chains'][i]['complete']==len(data[i]) for i in range(2))
         assert nchecks>=5
+        if duration>=7200:
+            assert access and access.intervals>=6 and access.seconds>=350
+        if access:
+            emit(idle_intervals=access.intervals,verified_idle_seconds=access.seconds,unexpected_access=0)
         emit(**measure(proc.pid),frames=last['generation'],offline_checks=nchecks,tail_excluded=True,restart_isolated=True)
     finally:
+        if access:access.close()
         if proc.poll() is None:proc.send_signal(signal.SIGINT)
         proc.wait(timeout=10)
     assert proc.returncode==130
