@@ -190,7 +190,8 @@ class Tracer:
             return [(x + 5, y + 30, 158, h - 80), (x + w // 2, y + 30, 36, h - 80)]
         if self.chains == 1:
             # The single-file Estimates pane uses a two-column table and a histogram.
-            return [(x + w // 2 + 5, y + 25, 155, 72), (x + 60, y + h - 102, w - 120, 22)]
+            return [(x + w // 2 - 20, y + 25, min(440, w // 2), 128),
+                    (x + 60, y + h - 102, w - 120, 22), (x + w // 2, y + 345, 24, h - 398)]
         # Include the entire value range of the interval plot. All of some
         # integer distributions can sit outside the bottom half of the chart.
         return [(x + 205, y + 25, 290, 150), (x + 8, y + 225, 245, h - 260)]
@@ -366,8 +367,19 @@ def warm(display, ui, page, wait):
         rects = [row_probe(ui.rows()[i]) for i in ROWS]
         if not targets:
             areas = ui.areas(page)
-        targets[row] = ([display.pixels(area) for area in areas],
-                        [display.pixels(rect) for rect in rects])
+        charts = [display.pixels(area) for area in areas]
+        if isinstance(ui, Tracer) and ui.chains == 1:
+            # The EDT selection can precede an expensive histogram repaint.
+            # Verify stability during calibration, never during scored clicks.
+            stable, limit = 0, time.monotonic() + 5
+            while stable < 2:
+                if time.monotonic() >= limit:
+                    raise TimeoutError('single-file Tracer calibration still changing')
+                time.sleep(.1)
+                updated = [display.pixels(area) for area in areas]
+                stable = stable + 1 if updated == charts else 0
+                charts = updated
+        targets[row] = (charts, [display.pixels(rect) for rect in rects])
     expected = {}
     for j, row in enumerate(ROWS):
         alternatives = [v for k, v in targets.items() if k != row]
@@ -413,7 +425,8 @@ def aggregate(samples, gaps):
 
 
 def selections(display, ui, page, watch, args):
-    expected = warm(display, ui, page, 2.3 if args.app == 'before' else .7)
+    slow = args.app == 'before' or (isinstance(ui, Tracer) and ui.chains == 1)
+    expected = warm(display, ui, page, 2.3 if slow else .7)
     samples, gaps = [], []
     memory = [{'clicks': 0, **ui.memory()}]
     watch.opens()
@@ -433,7 +446,8 @@ def selections(display, ui, page, watch, args):
 
 
 def pages(display, ui, pair, watch, args):
-    wait = 2.4 if args.app == 'before' else .8
+    slow = args.app == 'before' or (isinstance(ui, Tracer) and ui.chains == 1)
+    wait = 2.4 if slow else .8
     # Compare a wide vertical and a horizontal strip across the results pane.
     candidates = ui.areas('trace') + [(740, 250, 186, 30), (840, 435, 20, 290), (1130, 300, 18, 400)]
     targets = {}
