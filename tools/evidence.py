@@ -586,6 +586,10 @@ def windows_feedback(win,inputs):
                 and [a['name'] for a in raw['actions']]==targets
                 and len(frames)==len(raw['frames'])==session['checks'][mode]['frames']
                 and set(record['controls'])==set(targets+['picker-trigger']),'incomplete capture '+mode)
+        if mode!='on':
+            require(all(a.get('heldOpacity')=='1' for a in raw['actions']
+                        if a['name'] in ('logcombiner','tracer','trace','estimates','detail')),
+                    'unexpected held opacity '+mode)
         video=record['video']
         require(video['file']==mode+'.mp4' and video['pts_identical'] and
                 0<video['frames']<=len(frames) and video['elapsed_ms']>2000,'frame timestamps '+mode)

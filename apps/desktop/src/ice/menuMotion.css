@@ -114,12 +114,7 @@ select option:disabled {
     transform: translateX(-5px);
   }
 }
-/* Give the press a visible state without shrinking the hit box under the
-   pointer. The local release animation also runs for keyboard activation. */
-:where(.sp-app, [role="dialog"]) button:enabled:active:not([role="option"], [role="separator"], .sp-grip),
-.sp-app :is(.sp-pick, .tracer-advanced):active {
-  opacity: 0.72;
-}
+/* Never shrink the hit box under the pointer, even with motion off. */
 .sp-app :is(.sp-btn, .sp-rail-item):active:not(:disabled) {
   transform: none;
 }
@@ -138,6 +133,13 @@ select option:disabled {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  /* WebView2 may present a brief :active frame after pointerup. Suppress
+     transient dimming along with the release cue in both reduced modes. */
+  :where(.sp-app[data-motion="on"], body:has(.sp-app[data-motion="on"]) [role="dialog"])
+    button:enabled:active:not([role="option"], [role="separator"], .sp-grip),
+  .sp-app[data-motion="on"] :is(.sp-pick, .tracer-advanced):active {
+    opacity: 0.72;
+  }
   :where([data-sophy-pulse]) {
     position: relative;
   }

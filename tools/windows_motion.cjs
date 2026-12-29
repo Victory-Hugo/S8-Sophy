@@ -169,15 +169,22 @@ async function record(page, mode, ready) {
     // WebView2 may consume Escape inside the native picker before delivering
     // keydown to the document. Bound that operation with the CDP dispatch
     // and acknowledgement times and verify the actual :open state change.
-    let keyboard
+    let keyboard, heldOpacity
     if (escape) {
       const sent = performance.timeOrigin + performance.now()
       await page.keyboard.press('Escape')
       keyboard = { sent, ack: performance.timeOrigin + performance.now() }
     } else {
+      const checkHold = mode !== 'on' && !name.startsWith('quick-') && name !== 'picker'
+      const opacity = () => target.evaluate((el) => getComputedStyle(el).opacity)
+      const idleOpacity = checkHold ? await opacity() : undefined
       await page.mouse.down()
       if (!name.startsWith('quick-')) await wait(name === 'picker' ? 60 : 125)
+      if (checkHold) heldOpacity = await opacity()
       await page.mouse.up()
+      // A single :active frame can reach the compositor after release even
+      // with zero CSS transition duration. Also check the held state itself.
+      if (checkHold) assert.equal(heldOpacity, idleOpacity, mode + ' dimmed ' + name)
     }
     await after()
     await wait(500)
@@ -195,7 +202,7 @@ async function record(page, mode, ready) {
     }
     if (name === 'picker') assert.ok(info.menu?.width, 'no visible picker options')
     if (escape) info.menu = actions.at(-1).menu
-    actions.push({ name, box, before, stable, end, keyboard, ...info })
+    actions.push({ name, box, before, stable, end, keyboard, heldOpacity, ...info })
     if (error) throw error
   }
   await start()
