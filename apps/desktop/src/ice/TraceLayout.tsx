@@ -11,7 +11,6 @@ interface Layout {
   sort?: SortKey
   descending: boolean
   overlay: boolean
-  showBurn: boolean
   labels: boolean
   separateScales: boolean
   jointLayer: number
@@ -32,7 +31,6 @@ export const useTracerUI = create<Layout>(() => ({
   threshold: "200",
   descending: false,
   overlay: false,
-  showBurn: true,
   labels: true,
   separateScales: false,
   jointLayer: 0,

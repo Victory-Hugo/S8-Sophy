@@ -114,9 +114,6 @@
   cursor: crosshair;
   outline-offset: -2px;
 }
-.sp-app .ice-trace-row g[data-burn="true"] {
-  opacity: 0.54;
-}
 .sp-app .ice-chain {
   position: absolute;
   top: 50%;
@@ -147,10 +144,6 @@
 .sp-app .ice-grid {
   stroke: var(--sp-line);
   stroke-dasharray: 3 5;
-}
-.sp-app .ice-burn {
-  fill: var(--sp-ink);
-  opacity: 0.058;
 }
 .sp-app .ice-boundary {
   stroke: var(--sp-muted);

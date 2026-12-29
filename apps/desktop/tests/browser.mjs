@@ -59,11 +59,17 @@ function send(request) {
         "workspace-columns",
         "workspace-range",
         "pool-marginals",
+        "plot-slots",
+        "plot-columns",
       ])
         if (
-          name === "workspace-range"
-            ? /^-?\d+\.\.-?\d+$/.test(request.task.options?.[name])
-            : request.task.options?.[name] === "true"
+          name === "plot-columns"
+            ? /^\d+\/\d+$/.test(request.task.options?.[name])
+            : name === "plot-slots"
+              ? /^\d+(,\d+)*$/.test(request.task.options?.[name])
+              : name === "workspace-range"
+                ? /^-?\d+\.\.-?\d+$/.test(request.task.options?.[name])
+                : request.task.options?.[name] === "true"
         )
           check.workspaceRequests.push({
             name,
@@ -322,6 +328,8 @@ const controls = async (a, includeOutputs = true) => {
       ["workspace-columns", 0],
       ["workspace-range", 0],
       ["pool-marginals", 0],
+      ["plot-slots", 0],
+      ["plot-columns", 0],
     ]) {
       assert.ok(
         check.workspaceRequests.some((r) => r.name === name && r.channel === channel && r.columns > 0),
@@ -692,8 +700,8 @@ try {
   // The empty monitor opened at startup is independent of the analysis tool.
   await drop(paths)
   await click("Details")
-  await page.locator(".param-name", {hasText:"rootHeight"}).click()
-  await page.getByRole("checkbox", {name:"Include rate",exact:true}).click()
+  await page.locator(".param-name", { hasText: "rootHeight" }).click()
+  await page.getByRole("checkbox", { name: "Include rate", exact: true }).click()
   await click("Live overview")
   const complete = (n) => page.locator('#live [data-complete="' + n + '"]').waitFor()
   await complete(1000)
@@ -1007,6 +1015,9 @@ try {
       !!document.querySelector("td[data-field=column]"),
   )
   await shot("result-page")
+  // LogAnalyzer has its own filter, independent from Tracer.
+  assert.equal(await filter.inputValue(), "")
+  await filter.fill("param.20")
   await option("param.205").click()
   await field("column", "param.205")
   assert.equal(await page.locator("td[data-field=column]").count(), 1)

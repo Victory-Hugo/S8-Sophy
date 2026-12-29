@@ -17,3 +17,5 @@ UX-15	latency	Real 77-column 8827-retained and larger inputs, input to visible u
 UX-16	memory	Repeated warm selection, tracked memory and absence of cumulative raw file reopens
 UX-17	numerics	Exact display and core, CLI and TUI agreement, input integrity and preserved extrema
 UX-18	record	Anonymized native screenshots per tool and a real drag and switch recording
+UX-19	aspect	Equal physical axis lengths per SVG/PDF pane at all ranges, labels and legend positions
+UX-20	ink	Shared interactive and publication strokes, fills, alpha, chain slots and paged parameter colours, verified in dark and light themes

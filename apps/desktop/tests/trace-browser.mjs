@@ -373,20 +373,24 @@ try {
   step("four chains, both themes, detail")
   await page.emulateMedia({ colorScheme: "dark" })
   assert.equal(await attr(".sp-app", "data-theme"), "light")
+  // Surface ink switches with the operating system. Data ink must not.
+  const systemTheme = async (ink) =>
+    wait(
+      ({ ink, color }) => {
+        const root = document.querySelector(".sp-app")
+        return (
+          getComputedStyle(root).getPropertyValue("--sp-ink").trim() === ink &&
+          getComputedStyle(document.querySelector(".ice-trace-row[data-slot-id='2'] .sp-dot"))
+            .backgroundColor === color
+        )
+      },
+      { ink, color },
+    )
+  assert.equal(color, "rgb(213, 94, 0)")
   await appearance("system")
-  await wait(
-    (expected) =>
-      getComputedStyle(document.querySelector(".ice-trace-row[data-slot-id='2'] .sp-dot")).backgroundColor ===
-      expected,
-    color,
-  )
+  await systemTheme("#f0f8f9")
   await page.emulateMedia({ colorScheme: "light" })
-  await wait(
-    (expected) =>
-      getComputedStyle(document.querySelector(".ice-trace-row[data-slot-id='2'] .sp-dot")).backgroundColor !==
-      expected,
-    color,
-  )
+  await systemTheme("#142e35")
   step("manual appearance and live operating system theme changes")
   await page.selectOption("#chain", "c2")
   await ready("rootHeight")

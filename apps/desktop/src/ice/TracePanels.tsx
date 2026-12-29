@@ -5,8 +5,8 @@ import { CustomChart, LineChart, ScatterChart, type CustomSeriesOption } from "e
 import { CanvasRenderer } from "echarts/renderers"
 import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components"
 import { change, setOption, useApp } from "@/lib/store"
-import { chainPalette } from "@/lib/palette"
-import { chainColor, extent, valueAxis } from "./traceAxis"
+import { palette, figureStyle, lineType } from "@/lib/palette"
+import { extent, valueAxis } from "./traceAxis"
 import { TraceName } from "./TraceGrid"
 import {
   type ChartWindow,
@@ -31,7 +31,7 @@ use([
   DataZoomComponent,
 ])
 
-function columnRects(width: number, color: string): CustomSeriesOption["renderItem"] {
+function columnRects(width: number, color: string, alpha: number): CustomSeriesOption["renderItem"] {
   return (_, api) => {
     const x = Number(api.value(0))
     const [left, top] = api.coord([x - width / 2, api.value(1)])
@@ -39,7 +39,7 @@ function columnRects(width: number, color: string): CustomSeriesOption["renderIt
     return {
       type: "rect",
       shape: { x: left, y: top, width: Math.max(0.5, right - left - 0.4), height: Math.max(0, bottom - top) },
-      style: { fill: color, opacity: 0.46, stroke: color, lineWidth: 0.65 },
+      style: { fill: color, fillOpacity: alpha, stroke: color, lineWidth: figureStyle.bar_edge },
     }
   }
 }
@@ -71,7 +71,8 @@ function chartOptions(
   const scatter = first.kind === "scatter" || first.kind === "bubble"
   const ink = dark ? "#c3d6dc" : "#46636a"
   const line = dark ? "#38545d" : "#d7e5e7"
-  const colors = chainPalette(layers.length, dark)
+  const fallback = palette(layers.length)
+  const colors = layers.map((layer, i) => layer.paint?.color ?? fallback[i])
   const split = columns.length > 1
   const xAxisIndex = split ? columns.map((_, i) => i) : 0
   const axis = (name: string, labels: string[], horizontal: boolean) => ({
@@ -183,7 +184,7 @@ function chartOptions(
         return {
           ...series,
           type: "custom",
-          renderItem: columnRects(layer.width ?? 0.86, colors[i]),
+          renderItem: columnRects(layer.width ?? 0.86, colors[i], layer.paint?.alpha ?? figureStyle.bar_fill),
           encode: { x: 0, y: 1 },
         }
       }
@@ -192,7 +193,7 @@ function chartOptions(
         return {
           ...series,
           type: "scatter",
-          data: layer.samples.flatMap(([index, probability]) => {
+          data: layer.samples.flatMap(([index, probability], cell) => {
             if (!stride || probability == null || probability <= 0) return []
             const x = Math.floor(index / stride),
               y = index % stride
@@ -200,11 +201,16 @@ function chartOptions(
               {
                 name: layer.x_labels[x] + " × " + layer.y_labels[y] + " · P = " + exact(probability),
                 value: [x, y, probability],
+                itemStyle: {
+                  color: layer.cells?.[cell]?.[0] ?? colors[i],
+                  borderColor: colors[i],
+                  borderWidth: 1.3,
+                },
               },
             ]
           }),
           symbolSize: (point: number[]) => Math.max(2, Math.sqrt(point[2]) * 80),
-          itemStyle: { opacity: 0.55 },
+          itemStyle: { opacity: 1 },
         }
       }
       if (scatter)
@@ -212,7 +218,7 @@ function chartOptions(
           ...series,
           type: "scatter",
           symbolSize: 4,
-          itemStyle: { opacity: 0.53 },
+          itemStyle: { color: colors[i], opacity: layer.paint?.alpha ?? figureStyle.scatter_alpha },
         }
       return {
         ...series,
@@ -220,8 +226,12 @@ function chartOptions(
         showSymbol: false,
         showAllSymbol: false,
         connectNulls: false,
-        lineStyle: { width: 1.85 },
-        areaStyle: { opacity: 0.055 },
+        lineStyle: {
+          color: colors[i],
+          width: figureStyle.stroke,
+          type: layer.paint ? lineType(layer.paint) : "solid",
+        },
+        areaStyle: { color: colors[i], opacity: layer.paint?.alpha ?? figureStyle.density_fill },
       }
     }),
   }
@@ -371,7 +381,7 @@ function DistributionPlot({ layers, tracer }: { layers: Layer[]; tracer: boolean
             const s = layer.summary
             if (!s) return null
             const x = left + slot * (i + 0.5)
-            const color = chainColor(i + 1)
+            const color = layer.paint?.color ?? palette(layers.length)[i]
             const half = Math.min(36, slot * 0.26)
             const low = py(s.low),
               high = py(s.high)
@@ -388,7 +398,7 @@ function DistributionPlot({ layers, tracer }: { layers: Layer[]; tracer: boolean
             const chars = Math.max(7, Math.floor((slot - 10) / 7))
             const label = String(layer.group ?? layer.column)
             return (
-              <g key={i} data-distribution={layer.kind} stroke={color}>
+              <g key={i} data-distribution={layer.kind} stroke={color} strokeWidth={1.4}>
                 <title>
                   {layer.caption +
                     " · Mean " +
@@ -404,7 +414,13 @@ function DistributionPlot({ layers, tracer }: { layers: Layer[]; tracer: boolean
                 </title>
                 {violin || interval ? (
                   <>
-                    {violin && <path d={path} fill={color} fillOpacity={0.22} strokeWidth={1.25} />}
+                    {violin && (
+                      <path
+                        d={path}
+                        fill={color}
+                        fillOpacity={layer.paint?.alpha ?? figureStyle.violin_fill}
+                      />
+                    )}
                     <line x1={x} x2={x} y1={low} y2={high} strokeWidth={3} />
                   </>
                 ) : (
@@ -419,12 +435,12 @@ function DistributionPlot({ layers, tracer }: { layers: Layer[]; tracer: boolean
                       y={high}
                       height={Math.max(0.5, low - high)}
                       fill={color}
-                      fillOpacity={0.18}
+                      fillOpacity={layer.paint?.alpha ?? figureStyle.box_fill}
                     />
-                    <line x1={x - half} x2={x + half} y1={py(s.median)} y2={py(s.median)} strokeWidth={2.2} />
+                    <line x1={x - half} x2={x + half} y1={py(s.median)} y2={py(s.median)} strokeWidth={2.6} />
                   </>
                 )}
-                <circle cx={x} cy={py(s.mean)} r={3.5} fill="var(--sp-paper)" strokeWidth={2} />
+                <circle cx={x} cy={py(s.mean)} r={3.3} fill={figureStyle.marker_fill} />
                 <text className="ice-tick" stroke="none" x={x} y={bottom + 23} textAnchor="middle">
                   {label.length > chars ? "…" + label.slice(1 - chars) : label}
                 </text>
@@ -442,7 +458,10 @@ function DistributionPlot({ layers, tracer }: { layers: Layer[]; tracer: boolean
 
 function Correlation({ layer, names }: { layer: Layer; names: string[] }) {
   const labels = layer.x_labels.length ? layer.x_labels : names
-  const values = useMemo(() => new Map(layer.samples), [layer])
+  const values = useMemo(
+    () => new Map(layer.samples.map(([id, value], i) => [id, { value, colors: layer.cells?.[i] }])),
+    [layer],
+  )
   const { ref, onScroll } = usePanelScroll("matrix", true)
   return (
     <div ref={ref} onScroll={onScroll} className="sp-scroller" tabIndex={0}>
@@ -472,21 +491,17 @@ function Correlation({ layer, names }: { layer: Layer; names: string[] }) {
                 </div>
               </th>
               {labels.map((second, j) => {
-                const r = values.get(i * labels.length + j)
-                const color = r == null ? undefined : r < 0 ? "var(--sp-chain-4)" : "var(--sp-chain-1)"
+                const cell = values.get(i * labels.length + j)
+                const r = cell?.value
                 return (
                   <td
                     key={j}
                     title={name + " × " + second + " · " + exact(r)}
                     data-r={r ?? "NA"}
                     style={{
-                      backgroundColor: color
-                        ? "color-mix(in srgb, " +
-                          color +
-                          " " +
-                          Math.round(Math.abs(r!) * 53) +
-                          "%, transparent)"
-                        : undefined,
+                      backgroundColor: cell?.colors?.[0],
+                      color: cell?.colors?.[1],
+                      borderColor: figureStyle.marker_fill,
                     }}
                   >
                     {r == null ? "NA" : r.toFixed(labels.length < 7 ? 4 : 2)}

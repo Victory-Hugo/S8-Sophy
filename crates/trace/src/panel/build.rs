@@ -584,7 +584,12 @@ pub(super) fn layers<'a>(
                         layers.push(l)
                     }
                     "bar" => layers.push(categorical(f.chain, &c.name, v)?),
-                    "density" | "estimates" if discrete(c) => {
+                    "density" | "estimates"
+                        if discrete(c)
+                            && !(panel == "density"
+                                && c.kind == Kind::Integer
+                                && r.flag("numeric-kde")) =>
+                    {
                         layers.push(categorical(f.chain, &c.name, v)?)
                     }
                     _ => {
@@ -635,7 +640,8 @@ pub(super) fn layers<'a>(
         for (i, c) in frames[0].columns.iter().enumerate() {
             let v = &rows[index + i];
             let mut l = if c.categorical()
-                || (matches!(panel, "estimates" | "density") && v["frequencies"].is_array())
+                || ((panel == "estimates" || (panel == "density" && !r.flag("numeric-kde")))
+                    && v["frequencies"].is_array())
             {
                 categorical(0, &c.name, v)?
             } else if matches!(panel, "estimates" | "interval") {
@@ -660,6 +666,17 @@ pub(super) fn layers<'a>(
             layers.len() as u64,
             Some(layers.len() as u64),
         )?;
+    }
+    // Keep statistical chain numbers input-relative. A plotted legend must
+    // still identify the file the user selected, including a lone later chain.
+    let slots = super::render::slots(r)?;
+    if !slots.is_empty() || r.flag("workspace") {
+        for layer in &mut layers {
+            if layer.chain > 0 && layer.label == format!("{} · {}", layer.chain, layer.parameter) {
+                let slot = slots.get(layer.chain - 1).copied().unwrap_or(layer.chain);
+                layer.label = format!("Chain {slot} · {}", layer.parameter);
+            }
+        }
     }
     Ok(layers)
 }

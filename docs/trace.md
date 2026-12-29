@@ -86,7 +86,7 @@ sophy trace run1.log --column rate --panel acf --lags 100 \
 | `--panel` | 参数类型与解读 |
 |---|---|
 | `estimates`、`interval` | 数值频率图或多参数区间图，分类用频率柱图。`--group-style interval` 使用最小值、95% HPD、均值、中位数及最大值 |
-| `density`、`kde` | 高斯核密度，`--bandwidth` 用参数自身单位。默认 h = 1.06 × min(sd, IQR / 1.34) × n⁻⁰·²，IQR 为零时用 sd。常量可手动指定正带宽。`--density-grid` 为 64 至 65536 的二次幂，默认 512，绘制点数可与卷积网格不同 |
+| `density`、`kde` | 对数值使用高斯核密度。density 默认按频率展示离散整数，加 --numeric-kde 可将整数作为数值绘制。`--bandwidth` 用参数自身单位。默认 h = 1.06 × min(sd, IQR / 1.34) × n⁻⁰·²，IQR 为零时用 sd。常量可手动指定正带宽。`--density-grid` 为 64 至 65536 的二次幂，默认 512，绘制点数可与卷积网格不同 |
 | `histogram`、`bar` | 连续直方图的高度为组频数除以总数与组距，默认请求 100 组。Tracer 按坐标轴刻度选择实际组数。`--relative` 使密度或直方图最高点为 1。离散柱图显示原标签和概率 |
 | `violin`、`box` | 小提琴图为镜像密度。Sophy 箱体取四分位数，须端取距箱体 1.5 倍四分位距内的最远实测值。Tracer 用 95% HPD 和全距 |
 | `joint`、`scatter`、`bubble`、`group`、`correlation` | 两个连续变量用散点，两个离散变量用联合频率气泡，一离散一连续用分组分布，多个连续参数用相关矩阵。`--show-points` 叠加配对点。`--group-style` 可选 `box`、`violin`、`interval` |
@@ -102,6 +102,8 @@ Tracer 连续散点预览默认取两列较小的传统 ESS 向下取整并限�
 
 ### 配色和字体
 
+- 每个矢量图的数据矩形保持 1∶1。页边单独留出标题、轴标签和图例所需的空间。多面板各自保持正方形。单独指定 X 轴和 Y 轴范围不会改变这一比例。
+- 交互图与矢量图共用内置的 `figure-style.json`。按文件着色的 Tracer 视图使用固定链号，勾选部分文件时不会重排颜色。若要在命令行重放，可传 `--plot-slots 2,7` 表示两个输入分别沿用链 2 和链 7 的颜色与线型。普通分组图仍由 `--group-by` 选择分组方式。仅绘制部分边际曲线时，可以用 `--plot-columns 9/12` 表示第一条曲线是完整选择中的第 9 条，整个选择共有 12 条。该选项仅用于取色和选择线型。
 - PDF 和 SVG 采用 tidyplots 0.4.0 的白纸、黑色细轴和外向刻度。横轴标签优先水平显示，放不下时整组垂直排列。两至五组沿色板等距取色，例如两组取蓝色和朱红。默认六色为 `colors_discrete_friendly`，第 7 至 11 组接续 `colors_discrete_seaside`。依次为 `#0072b2 #56b4e9 #009e73 #f5c710 #e69f00 #d55e00 #8ecae6 #219ebc #023047 #ffb703 #fb8500`。更多分组在锚点之间插值并辅以线型，建议拆图查看。
 - 气泡概率按图层最大值归一，使用`colors_continuous_mako` 的等距锚点 `#0b0405 #251729 #382a54 #413f80 #395d9c #357ba2 #3497a9 #3eb4ad #60ceac #a9e1bd #def5e5`。
 - 相关矩阵固定在 −1 到 1，使用`colors_diverging_spectral` 的等距锚点 `#5b53a4 #3f77b5 #439bb5 #64c0a6 #8cd1a4 #b5e1a2 #daf09a #f1f9a9 #fefebd #feeda1 #fed683 #fdb768 #f99153 #f36b43 #df4e4b #c52c4b #a20643`。

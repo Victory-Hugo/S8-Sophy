@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { engine, type Catalog, type Job, type Task } from "../src/lib/engine"
 import { openProject } from "../src/lib/project"
-import { initial, makeTask, tracerTask, type Workspace } from "../src/lib/workspace"
+import { amendOption, initial, makeTask, tracerTask, type Workspace } from "../src/lib/workspace"
 import { pageColumns } from "../src/ice/traceLayers"
 import {
   change,
@@ -151,6 +151,10 @@ describe("interactive requests", () => {
         )
         expect(task.options["workspace-columns"]).toBe(tab === "trace" ? "true" : undefined)
         expect(task.options["pool-marginals"]).toBe(tab === "marginal" ? "true" : undefined)
+        if (tab === "marginal") {
+          expect(task.options["plot-columns"]).toBe(offset + 1 + "/77")
+          expect(tracerTask(w, makeTask(w, catalog), 672, true).options["plot-columns"]).toBe("1/77")
+        }
         expect(task.columns.length).toBeLessThanOrEqual(tab === "joint" ? 16 : 8)
         expect(tracerTask(w, makeTask(w, catalog), 672, true).columns).toEqual(selected)
       }
@@ -161,6 +165,45 @@ describe("interactive requests", () => {
     ).toBeUndefined()
   })
 
+  it("keeps the original file ink and visible plot when exporting a filtered chain", () => {
+    const logs = [{ ...source("a.log", 1), enabled: false }, source("b.log", 2), source("g.log", 7)]
+    for (const tab of ["trace", "estimates"] as const) {
+      const w = { ...trace, logs, selected: ["posterior"], tracerTab: tab }
+      const work = request(w)
+      const publication = tracerTask(w, makeTask(w, catalog), 672, true)
+      expect(work.options.workspace).toBe("true")
+      expect(publication.options.workspace).toBeUndefined()
+      for (const task of [work, publication]) {
+        expect(task.options["plot-slots"]).toBe("2,7")
+        expect(task.options["numeric-kde"]).toBe(tab === "estimates" ? "true" : undefined)
+        expect(task.options.panel).toBe(tab === "estimates" ? "density" : "trace")
+      }
+    }
+  })
+  it("clears the opposite visibility flag when toggling the quick Burn-in control", () => {
+    let w = trace
+    for (const flag of ["display-burnin", "hide-burnin", "display-burnin"]) {
+      w = { ...w, options: amendOption(w, "trace", flag, "true") }
+      expect(w.options.trace).toStrictEqual({ [flag]: "true" })
+      expect(request(w).options[flag]).toBe("true")
+    }
+  })
+  it("shows the same burn-in on screen, in print preview and in the saved plot", () => {
+    for (const hide of [true, false]) {
+      const w = {
+        ...trace,
+        options: {
+          ...trace.options,
+          trace: hide ? { "hide-burnin": "true" } : ({} as Record<string, string>),
+        },
+      }
+      for (const publication of [false, true]) {
+        const task = tracerTask(w, makeTask(w, catalog), 672, publication)
+        expect(task.options["display-burnin"]).toBe(hide ? undefined : "true")
+        expect(task.options["hide-burnin"]).toBe(hide ? "true" : undefined)
+      }
+    }
+  })
   it("preserves valid groups at a short final joint page", () => {
     const selected = Array.from({ length: 17 }, (_, n) => String(n))
     const task = request({ ...trace, selected, tracerTab: "joint", tracerOffset: 16 })

@@ -291,6 +291,21 @@ pub const SPECS: &[Spec] = &[
         "MARK",
         "Line or points on traces, cross or points on scatter plots",
     ),
+    Spec::new(
+        "numeric-kde",
+        "",
+        "Plot integer parameters as numeric curves on density panels",
+    ),
+    Spec::new(
+        "plot-slots",
+        "N,...",
+        "Persistent chain colours in input order, one positive slot per file",
+    ),
+    Spec::new(
+        "plot-columns",
+        "START/TOTAL",
+        "Preserve parameter colours on a marginal page, starting at one",
+    ),
     Spec::new("group-by", "KEY", "Colour by trace (default), file or both"),
     Spec::new(
         "group-style",
@@ -372,9 +387,11 @@ fn version(profile: Compat) -> &'static str {
 }
 pub fn validate_options(r: &Request) -> Result<()> {
     workspace::validate(r)?;
+    panel::validate_styles(r)?;
     if r.flag("pool-marginals") {
         ensure!(
-            r.action == Action::Trace
+            !workspace::enabled(r)
+                && r.action == Action::Trace
                 && matches!(
                     r.opt("panel"),
                     Some(

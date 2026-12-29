@@ -1,7 +1,7 @@
+import { figureStyle } from "@/lib/palette"
 import {
   memo,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -220,7 +220,6 @@ interface RowProps {
   y: ReturnType<typeof chainScale>
   labels: string[]
   compact: boolean
-  allowShade: boolean
 }
 
 function mapLines(
@@ -290,32 +289,18 @@ const TraceRow = memo(function TraceRow({
   y,
   labels,
   compact,
-  allowShade,
 }: RowProps) {
   const { slot, workspace: view } = chain
   const color = chainColor(slot)
-  const id = useId().replace(/[^a-z0-9]/gi, "")
   const base = height - 9
   const mapping = useMemo(
     () => mapLines(overlay ?? [chain], x, y, left, span, height, labels, showBurn),
     [overlay, chain, x, y, left, span, height, labels, showBurn],
   )
-  // A filled path under a dense, rapidly oscillating trace is expensive
-  // to rasterize in WebKit and obscures overlapping excursions. Keep the
-  // exact same stroke and probe geometry at every density.
-  const shade = allowShade && mapping.points.length <= span
   const { active, events } = useProbe(mapping.points)
   const marks = useMemo(
     () => (
       <>
-        {shade && (
-          <defs>
-            <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity=".14" />
-              <stop offset="100%" stopColor={color} stopOpacity=".01" />
-            </linearGradient>
-          </defs>
-        )}
         {x.ticks.map((t) => (
           <line
             className="ice-grid"
@@ -344,7 +329,7 @@ const TraceRow = memo(function TraceRow({
                 width={end - start}
                 y={0}
                 height={height}
-                style={{ opacity: 0.058 / mapping.layers.length }}
+                style={{ fill: color, opacity: figureStyle.burn_area / mapping.layers.length }}
               />
             )}
             {boundary != null && (
@@ -358,29 +343,28 @@ const TraceRow = memo(function TraceRow({
               />
             )}
             {segments.map(({ d, burn, single, from, to }, i) => (
-              <g key={i} data-burn={burn}>
+              <g key={i} data-burn={burn} style={{ opacity: burn ? figureStyle.burn_alpha : 1 }}>
                 {burn && !!view.restarts && (
-                  <rect className="ice-burn" x={from} y={0} width={Math.max(1, to - from)} height={height} />
+                  <rect
+                    className="ice-burn"
+                    style={{ fill: color, opacity: figureStyle.burn_area / mapping.layers.length }}
+                    x={from}
+                    y={0}
+                    width={Math.max(1, to - from)}
+                    height={height}
+                  />
                 )}
                 {single ? (
                   <circle cx={single.x} cy={single.y} fill={color} r={2.4} />
                 ) : (
-                  <>
-                    {shade && (
-                      <path
-                        d={d + "L" + to + "," + base + "L" + from + "," + base + "Z"}
-                        fill={"url(#" + id + ")"}
-                      />
-                    )}
-                    <path
-                      d={d}
-                      stroke={color}
-                      strokeDasharray={chainDash(slot)}
-                      strokeWidth={1.18}
-                      fill="none"
-                      strokeLinejoin="round"
-                    />
-                  </>
+                  <path
+                    d={d}
+                    stroke={color}
+                    strokeDasharray={burn ? "3 3" : chainDash(slot)}
+                    strokeWidth={figureStyle.stroke}
+                    fill="none"
+                    strokeLinejoin="round"
+                  />
                 )}
               </g>
             ))}
@@ -388,7 +372,7 @@ const TraceRow = memo(function TraceRow({
         ))}
       </>
     ),
-    [shade, id, color, x, y, left, span, height, base, labels, mapping, showBurn],
+    [x, y, left, span, height, base, labels, mapping, showBurn],
   )
   return (
     <div
@@ -488,7 +472,7 @@ export const TracePlot = memo(function TracePlot({
   const { element, width, height, dpr } = useBox()
   const { chains } = snapshot
   const overlay = useTracerUI((s) => s.overlay) && chains.length > 1
-  const showBurn = useTracerUI((s) => s.showBurn)
+  const showBurn = useApp((s) => s.w.options.trace?.["hide-burnin"] !== "true")
   const range = useApp((s) => s.w.tracerRange)
   const [stateMin, stateMax] = range ?? [snapshot.stateMin, snapshot.stateMax]
   const scrollKey = "lanes-" + group
@@ -521,9 +505,6 @@ export const TracePlot = memo(function TracePlot({
   }, [stateMin, stateMax, span])
   const brush = useTraceBrush([stateMin, stateMax], left, span)
   const count = overlay ? 1 : chains.length
-  // A second filled SVG path repeats every vertex and makes narrow lanes
-  // harder to distinguish. Keep the full-resolution stroke at all sizes.
-  const allowShade = !overlay && count <= 4
   // The compact 768px workspace has 261 CSS pixels for four lanes after
   // opening Detail. Divide its measured height exactly, including fractions.
   const rowHeight = Math.max(count <= 4 ? 58 : 78, height / count)
@@ -566,7 +547,7 @@ export const TracePlot = memo(function TracePlot({
               .map((chain, i) => (
                 <TraceRow
                   key={chain.slot}
-                  {...{ chain, width, left, span, x, y, compact, showBurn, allowShade }}
+                  {...{ chain, width, left, span, x, y, compact, showBurn }}
                   overlay={overlay ? chains : undefined}
                   labels={snapshot.labels}
                   row={first + i}
@@ -643,10 +624,7 @@ function densityMap(snapshot: Snapshot, width: number, height: number, showSumma
         slot,
         color,
         d,
-        fill:
-          snapshot.chains.length <= 4
-            ? d + "L" + dots[dots.length - 1].x + "," + bottom + "L" + dots[0].x + "," + bottom + "Z"
-            : undefined,
+        fill: d + "L" + dots[dots.length - 1].x + "," + bottom + "L" + dots[0].x + "," + bottom + "Z",
         method: workspace.density_method,
       },
     ]
@@ -697,12 +675,12 @@ export const DensityPlot = memo(function DensityPlot({
         {curves.map(({ d, color, fill, slot, method }) => (
           <g key={slot} data-slot-id={slot} data-highlight={focus == null ? undefined : focus === slot}>
             <title>{"Chain " + slot + " · " + method}</title>
-            {fill && <path d={fill} fill={color} fillOpacity={0.082} />}
+            {fill && <path d={fill} fill={color} fillOpacity={figureStyle.density_fill} />}
             <path
               d={d}
               stroke={color}
               strokeDasharray={chainDash(slot)}
-              strokeWidth={focus === slot ? 2.4 : 1.95}
+              strokeWidth={focus === slot ? 2.4 : figureStyle.stroke}
               fill="none"
               strokeLinejoin="round"
             />

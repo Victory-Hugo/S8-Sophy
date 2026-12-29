@@ -1,3 +1,4 @@
+import { figureStyle, palette } from "@/lib/palette"
 import { useMemo } from "react"
 import type { Source } from "@/lib/workspace"
 import { chainColor, extent, valueAxis } from "./traceAxis"
@@ -78,10 +79,19 @@ function Interval({
           y2={11}
           stroke={color}
           strokeWidth={ess ? 7 : 3}
-          opacity={ess ? 0.35 : 0.65}
+          opacity={ess ? 0.35 : 1}
         />
       )}
-      {center != null && <circle cx={at(center)} cy={11} r={4} fill={color} stroke="var(--sp-paper)" />}
+      {center != null && (
+        <circle
+          cx={at(center)}
+          cy={11}
+          r={4}
+          fill={figureStyle.marker_fill}
+          strokeWidth={1.4}
+          stroke={color}
+        />
+      )}
     </svg>
   )
 }
@@ -106,6 +116,10 @@ export function TraceCompare({
     () => comparison(names, index, logs, together, detail, snapshot),
     [names, index, logs, together, detail, snapshot],
   )
+  const series = useMemo(() => {
+    const colors = palette(names.length)
+    return new Map(names.map((n, i) => [n, colors[i]]))
+  }, [names])
   const single = names.length === 1
   const separate = !single && table.length <= 10
   const inline = !single && !separate
@@ -206,7 +220,7 @@ export function TraceCompare({
                         axis={axis}
                         value={v}
                         ess={ess}
-                        color={slot ? chainColor(slot) : "var(--sp-accent)"}
+                        color={slot ? chainColor(slot) : series.get(name)!}
                       />
                     )}
                   </td>
@@ -249,7 +263,12 @@ export function TraceCompare({
                 {axis.ticks.map((tick) => (
                   <i key={tick.exact} style={{ left: 100 * tick.at + "%" }} />
                 ))}
-                <Interval value={values} axis={axis} ess={ess} color={chainColor(slot ?? i + 1)} />
+                <Interval
+                  value={values}
+                  axis={axis}
+                  ess={ess}
+                  color={slot ? chainColor(slot) : series.get(name)!}
+                />
               </div>
               <span>{pretty(ess ? values?.ess : values?.mean)}</span>
             </div>

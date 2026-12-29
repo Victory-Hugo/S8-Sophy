@@ -131,11 +131,33 @@ export function panel(w: Workspace) {
 export const needsInterval = (w: Workspace) =>
   w.screen === "Diagnostics" && w.diagnosticPanel === "diagnostics" && !w.options.trace?.["diagnostic-step"]
 
+export function setField(values: Options, key: string, value: string) {
+  const next = { ...values }
+  if (!value) {
+    delete next[key]
+    return next
+  }
+  for (const group of [
+    ["display-burnin", "hide-burnin"],
+    ["full-points", "sample-only"],
+    ["short", "oneline"],
+    ["independent", "combined"],
+    ["independent", "common-prefix"],
+    ["renumber", "renumber-step", "keep-states", "fx-gui-renumber"],
+    ["resample", "include-every"],
+    ["discover", "particle-dir"],
+    ["hpd2d", "no-hpd2d"],
+    ["mapping", "audit"],
+    ["fixed-topology", "external"],
+  ]) {
+    if (group.includes(key)) for (const other of group) delete next[other]
+  }
+  if (key === "discover") delete next.particles
+  next[key] = value
+  return next
+}
 export function amendOption(w: Workspace, a: Action, key: string, value: string) {
-  const options = { ...w.options[a] }
-  if (value.length) options[key] = value
-  else delete options[key]
-  return { ...w.options, [a]: options }
+  return { ...w.options, [a]: setField(w.options[a] ?? {}, key, value) }
 }
 
 // Preserve the ordered, enabled chain list and translate per-file overrides to
@@ -152,6 +174,8 @@ export function makeTask(w: Workspace, catalog: Catalog): Task {
   delete options["workspace-range"]
   delete options["workspace-columns"]
   delete options["pool-marginals"]
+  delete options["plot-slots"]
+  delete options["plot-columns"]
   if (a === "monitor" && w.monitorKind === "logs" && !options["curve-every"] && !options["curve-points"])
     options["curve-points"] = "32"
   if (a === "combine") {
@@ -241,7 +265,28 @@ export function tracerTask(w: Workspace, source: Task, plotWidth: number, public
           : "joint"
         : compare
           ? "estimates"
-          : "trace"
+          : tab === "estimates"
+            ? "density"
+            : "trace"
+  if (tab === "estimates" && !compare) options["numeric-kde"] = "true"
+  if (tab === "trace" && options["hide-burnin"] !== "true") options["display-burnin"] = "true"
+  // Bind the ink to the original chain number, not its position in a filtered request.
+  const byFile =
+    w.tracerCombined === false &&
+    (options["group-by"] === "file" || (!options["group-by"] && w.selected.length === 1))
+  if (
+    task.inputs.length &&
+    (tab === "trace" ||
+      (tab === "estimates" && !compare) ||
+      (tab === "marginal" && byFile) ||
+      (compare && w.tracerCombined === false))
+  ) {
+    options["plot-slots"] = w.logs.flatMap((s, i) => (s.enabled ? [s.slot ?? i + 1] : [])).join(",")
+  }
+  // A paged series keeps its position in the colour scale of the full
+  // published selection, even when the final page contains just one trace.
+  if (tab === "marginal" && w.selected.length > 0 && !options["plot-slots"])
+    options["plot-columns"] = (publication ? 1 : offset + 1) + "/" + w.selected.length
   if (tab === "marginal" || compare) {
     if (
       w.tracerCombined !== false &&
@@ -250,6 +295,7 @@ export function tracerTask(w: Workspace, source: Task, plotWidth: number, public
     )
       options["pool-marginals"] = "true"
   } else if (diagnostic) {
+    if (columns.length === 2) options.style ??= "points"
     options.independent = "true"
     delete options["common-prefix"]
   } else if (!publication) {

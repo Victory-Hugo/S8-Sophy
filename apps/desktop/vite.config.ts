@@ -9,6 +9,12 @@ export default defineConfig({
   clearScreen: false,
   server: {
     host: "127.0.0.1",
+    fs: {
+      allow: [
+        fileURLToPath(new URL(".", import.meta.url)),
+        fileURLToPath(new URL("../../crates/trace/assets/figure-style.json", import.meta.url)),
+      ],
+    },
     port: 1420,
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**"] },

@@ -492,6 +492,10 @@ def geometry(case, panes, layers, colors):
                 path(el, seq)
                 check(el.get("stroke-dasharray") == ("3 3" if burn else DASH[idx % 4]),
                       "curve pattern differs from legend")
+            if kind == "kde":
+                under = [p for p in paths if p.get("fill") == color]
+                check(under and all(p.get("fill-opacity") == "0.082" and p.get("stroke") == "none"
+                                    and p.get("d").endswith("Z") for p in under), "density fill")
             if case.key in ("one", "gaps"):
                 check(len(circles) == 1, "isolated point marker")
                 single = rows[0] if case.key == "one" else data[7]
@@ -517,6 +521,10 @@ def geometry(case, panes, layers, colors):
         elif kind in ("interval", "violin", "box"):
             container = drawing.findall("g")[idx]
             check(container.get("stroke") == color, "interval color")
+            check(container.find("circle").get("fill") == "#ffffff", "mean marker fill")
+            body = container.find("path" if kind == "violin" else "rect")
+            check(body.get("fill") == color and body.get("fill-opacity") ==
+                  ("0.24" if kind == "violin" else "0.19"), "interval fill and opacity")
             point(coordinates(container.find("circle"), "cx cy"), (x(idx), y(head["mean"])), 8)
             if kind == "violin":
                 outline = container.find("path")
@@ -538,7 +546,8 @@ def geometry(case, panes, layers, colors):
                 span = float(head["width"]) if kind == "histogram" else .78
                 point((a, b, w, h), (x(float(p["x"])-span/2), y(p["y"]),
                                      span*width/(xhi-xlo), y(0)-y(p["y"])))
-                check(el.get("fill") == color, "bar color mismatch")
+                check(el.get("fill") == el.get("stroke") == color and el.get("fill-opacity") == "0.46"
+                      and el.get("stroke-width") == "0.65", "bar fill or outline mismatch")
         elif kind == "acf":
             sticks = [el for el in paths if el.get("stroke") == color]
             for el, p in zip(sticks, rows, strict=True):
@@ -658,6 +667,7 @@ def layout(root, case, layers, font):
     check(root.find("rect").get("fill") == "white", "non-white paper")
     frames = [g for g in root.iter("g") if g.get("class") == "tidy-axes"]
     for frame, ((x, y, w, h), _) in zip(frames, panes, strict=True):
+        check(w == h, "publication axes must be physically square")
         axes, *ticks = frame.findall("path")
         check(axes.get("fill") == "none" and re.fullmatch(r"M[^V]+V[^H]+H[^H]+", axes.get("d")),
               "expected an unfilled L-shaped pair of axes")

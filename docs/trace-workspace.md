@@ -15,7 +15,9 @@ target/release/sophy trace --workspace --column theta --threads 1 docs/examples/
 
 ## 读取快照
 
-`--workspace` 选择一个参数，支持多条链，返回 JSON 数组。行序与展开后的输入链序相同，`chain` 从 1 开始。沿用 `file`、`column`、`compat`、`raw`、`removed`、`retained`、`count`、`warnings` 及逐链数值。`raw` 包含状态上界内的原始记录。`retained` 计烧入、抽稀和条件选择后保留的行，`count` 只计其中该参数的有效值。状态和样本序号所用坐标系相互独立。
+`--workspace` 默认选择一个参数，支持多条链，返回 JSON 数组。行序与展开后的输入链序相同，`chain` 从 1 开始。沿用 `file`、`column`、`compat`、`raw`、`removed`、`retained`、`count`、`warnings` 及逐链数值。`raw` 包含状态上界内的原始记录。`retained` 计烧入、抽稀和条件选择后保留的行，`count` 只计其中该参数的有效值。状态和样本序号所用坐标系相互独立。
+
+加 `--workspace-columns` 可同时查询一至八个已选参数，输出先按请求的列顺序，再按输入链顺序排列。每个参数各有一行 `chain=1` 的合计摘要。`--workspace-range -200..500` 仅改变轨迹的可见状态区间，两端均包含，摘要始终使用全部保留记录。单参数可用 `--panel density` 生成分布图，整数核密度加 `--numeric-kde`。多参数工作区用普通面板请求导出图形和点表。
 
 每行的 `workspace` 包含以下字段。只有首行另有 `workspace.summary` 与行级 `diagnostics`、`ess_sum`。在任务服务中，按既有会话、请求和快照标识检查结果是否仍属当前选择。跨页结果须读取完整后再同时替换图、表和导出对象。
 
@@ -46,7 +48,7 @@ target/release/sophy trace --workspace --column theta --threads 1 docs/examples/
 - `summary.ess` 对每条独立输入链先计算经典正序列 ESS，再相加。任一链不可用时，总值为空，`ess_reason` 给出原因及链号。跨过状态重启、常规日志采样间隔切换、过滤断点或缺失保留值时，不对断裂序列估计 ACT、MCSE 和 ESS。Delphy 日志允许正向不等间隔，ACT 按保留样本计。显式抽稀保留固定步距。
 - `summary.rhat` 为秩归一化分链 R̂ 和折叠分链 R̂ 中的较大值。完整的 `diagnostics` 还给出 `ess_bulk`、`ess_tail`、`ess_mean` 及 `mcse_mean`。单链、链过短、缺列、跨断点或退化序列均可能使诊断不可用。`rhat_reason` 随主 R̂ 的缺失而出现，其他分量的异常另看 `diagnostics.reason`。
 - 第一条示例中，汇总用足 30 个样本。`--common-prefix` 只让跨链诊断采用每链前 10 个保留值，`used=[10,10]`、`discarded=[0,10]`，状态范围均为 0 到 9000。第二条链的轨迹仍延伸到 19000。去掉此开关时，两链长度不同，R̂ 为空。
-- `--workspace-index` 独立返回 `column`、`kind`、`count`、`ess`、`ess_method`、`ess_reason`，与快照的合计经典 ESS 同口径。可重复给出 `--column` 请求当前页。不指定参数则取首链的表头顺序。默认每次投影 16 列，可用 `--column-batch` 调整。超过内存预算时自动减小批次，最小批次仍超限会报告资源错误。每批复查输入路径、长度和修改时间。
+- `--workspace-index` 返回 `column`、`kind`、`count`、`ess`、`ess_method`、`ess_reason`、均值、中位数、标准差、MCSE 和 95% HPD。`chains` 同时提供每条链的统计量、状态、烧入和有效计数。合计经典 ESS 与单参数快照同口径。可重复给出 `--column` 请求当前页。不指定参数则取首链的表头顺序。默认每次投影 16 列，可用 `--column-batch` 调整。超过内存预算时自动减小批次，最小批次仍超限会报告资源错误。每批复查输入路径、长度和修改时间。
 
 ## 导出与边界
 

@@ -29,6 +29,7 @@ import { Results } from "./components/Results"
 import { ToolWorkspace, ToolAnalyzer } from "./components/ToolWorkspace"
 import { chooseFiles, useDrop, usePreview, useTheme } from "./lib/hooks"
 import { addFiles, get, retry, stop, update, useApp, useToolView } from "./lib/store"
+import { chainVariables } from "./lib/palette"
 import { action, kind, names } from "./lib/workspace"
 import { bytes } from "./lib/format"
 
@@ -286,6 +287,7 @@ export function App() {
   return (
     <div
       className="sp-app"
+      style={chainVariables}
       ref={root}
       data-screen-active={screen}
       data-theme={w.theme}

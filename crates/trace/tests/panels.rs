@@ -410,6 +410,7 @@ fn vector_layout_reserves_the_actual_ink_extent() -> Result<()> {
         set(&mut r, "legend", legend);
         set(&mut r, "panel", name);
         let (_, svg) = exported_svg(&mut r, dir.path(), name)?;
+        square_panes(&svg);
         let tree = usvg::Tree::from_str(&svg, &opts)?;
         text_boxes(tree.root(), tree.size());
         if legend == "left" {
@@ -500,6 +501,7 @@ fn publication_axes_fit_labels_without_oblique_text() -> Result<()> {
             );
         }
         let (_, svg) = exported_svg(&mut r, dir.path(), name)?;
+        square_panes(&svg);
         let axes = svg.split_once("class=\"tidy-axes\"").unwrap().1;
         assert!(axes.contains("v4\" stroke=\"#000000\""));
         assert!(axes.contains("h-4\" stroke=\"#000000\""));
@@ -507,5 +509,199 @@ fn publication_axes_fit_labels_without_oblique_text() -> Result<()> {
         assert_eq!(svg.matches("rotate(-90,").count(), if wide { 3 } else { 1 });
         assert!(svg.split("rotate(").skip(1).all(|s| s.starts_with("-90,")));
     }
+    Ok(())
+}
+
+fn square_panes(svg: &str) -> usize {
+    let mut count = 0;
+    for rec in svg.split("<clipPath ").skip(1) {
+        let attribute = |name: &str| {
+            rec.split_once(&format!("{name}=\""))
+                .unwrap()
+                .1
+                .split_once('"')
+                .unwrap()
+                .0
+                .parse::<f64>()
+                .unwrap()
+        };
+        let side = attribute("width");
+        assert!(side > 0. && side.is_finite());
+        assert_eq!(side, attribute("height"));
+        count += 1;
+    }
+    assert!(count > 0);
+    count
+}
+
+#[test]
+fn chain_identity_and_inks_survive_filtering_and_workspace_publication() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["alpha"])?;
+    set(&mut r, "display-burnin", "true");
+    set(&mut r, "plot-slots", "2");
+    set(&mut r, "panel", "trace");
+    let (table, svg) = exported_svg(&mut r, dir.path(), "chain2")?;
+    assert_eq!(square_panes(&svg), 1);
+    assert_eq!(table[0]["preview"][0]["paint"]["color"], "#d55e00");
+    assert!(svg.contains("Chain 2 · alpha"));
+    assert_eq!(table[0]["chain"], 1);
+    assert!(svg.contains(r##"fill="#d55e00" fill-opacity="0.058""##));
+    assert!(svg.contains(r##"stroke="#d55e00" stroke-opacity="0.32""##));
+    assert!(svg.contains(r##"stroke="#d55e00" stroke-opacity="1""##));
+    set(&mut r, "workspace", "true");
+    let (work, view) = exported_svg(&mut r, dir.path(), "view")?;
+    assert_eq!(view, svg);
+    assert_eq!(work[0]["mean"], table[0]["mean"]);
+    r.options.remove("display-burnin");
+    set(&mut r, "hide-burnin", "true");
+    let (no_burn, retained) = exported_svg(&mut r, dir.path(), "retained")?;
+    assert!(!retained.contains(r#"fill-opacity="0.058""#));
+    assert!(!retained.contains(r#"stroke-opacity="0.32""#));
+    assert_eq!(no_burn, work);
+    set(&mut r, "panel", "density");
+    let (posterior, density) = exported_svg(&mut r, dir.path(), "density2")?;
+    assert_eq!(posterior, work);
+    assert_eq!(square_panes(&density), 1);
+    assert!(density.contains(r##"fill="#d55e00" fill-opacity="0.082""##));
+    assert!(density.contains(r##"stroke="#d55e00" stroke-opacity="1""##));
+    r.options.remove("workspace");
+    let (_, printed) = exported_svg(&mut r, dir.path(), "printed")?;
+    assert_eq!(density, printed);
+    set(&mut r, "plot-slots", "7");
+    let (seventh, dashed) = exported_svg(&mut r, dir.path(), "repeated-hue")?;
+    let paint = &seventh[0]["preview"][0]["paint"];
+    assert_eq!(paint["color"], "#0072b2");
+    assert_eq!(paint["dash"], "7 3");
+    assert_eq!(paint["alpha"], 0.082);
+    assert!(dashed.contains(r#"stroke-dasharray="7 3""#));
+    r.options.remove("svg");
+    for bad in ["", "1,2", "0", "abc", "1,", "-2"] {
+        set(&mut r, "plot-slots", bad);
+        assert!(sophy_trace::validate_options(&r).is_err(), "{bad}");
+    }
+    r.inputs.push(dir.path().join("another.log"));
+    set(&mut r, "plot-slots", "2,2");
+    assert!(sophy_trace::validate_options(&r).is_err());
+    Ok(())
+}
+
+#[test]
+fn each_vector_pane_is_square_and_uses_its_preview_palette() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (kind, columns) in [
+        ("density", vec!["alpha", "int", "cat"]),
+        ("violin", vec!["alpha", "beta"]),
+        ("box", vec!["alpha", "beta"]),
+        ("histogram", vec!["alpha"]),
+        ("correlation", vec!["alpha", "beta"]),
+        ("bubble", vec!["int", "cat"]),
+    ] {
+        let mut r = command(dir.path(), &columns)?;
+        set(&mut r, "panel", kind);
+        set(&mut r, "legend", "bottom");
+        let (table, svg) = exported_svg(&mut r, dir.path(), kind)?;
+        if kind == "density" {
+            assert_eq!(square_panes(&svg), 3);
+        } else {
+            assert_eq!(square_panes(&svg), 1);
+        }
+        let previews = table[0]["preview"].as_array().unwrap();
+        for preview in previews {
+            let paint = &preview["paint"];
+            let color = paint["color"].as_str().unwrap();
+            if let Some(cells) = preview["cells"].as_array() {
+                let points = preview["points"].as_array().unwrap();
+                assert_eq!(cells.len(), points.len());
+                for (pair, p) in cells.iter().zip(points) {
+                    if kind == "bubble" && p[1] == 0. {
+                        continue;
+                    }
+                    let fill = pair[0].as_str().unwrap();
+                    assert!(svg.contains(&format!("fill=\"{fill}\"")));
+                    assert!(matches!(pair[1].as_str(), Some("#000000" | "#ffffff")));
+                }
+            } else {
+                assert!(svg.contains(&format!("stroke=\"{color}\"")));
+                let a = paint["alpha"].as_f64().unwrap();
+                assert!(svg.contains(&format!("fill=\"{color}\" fill-opacity=\"{a}\"")));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn paged_figure_preserves_inks_without_reordering_or_reanalysing_columns() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut all = command(dir.path(), &["alpha", "beta", "int"])?;
+    set(&mut all, "panel", "density");
+    set(&mut all, "plot-columns", "1/3");
+    let mut last = command(dir.path(), &["beta", "int"])?;
+    set(&mut last, "panel", "density");
+    set(&mut last, "plot-columns", "2/3");
+    let second = dir.path().join("chain2.log");
+    std::fs::copy(&all.inputs[0], &second)?;
+    all.inputs.push(second.clone());
+    last.inputs.push(second);
+    for group in ["trace", "both", "file"] {
+        for r in [&mut all, &mut last] {
+            set(r, "group-by", group);
+            set(r, "rename", "beta=Second");
+        }
+        let expected = run(&all)?;
+        let page = run(&last)?;
+        for (i, j) in [1, 2, 4, 5].into_iter().enumerate() {
+            assert_eq!(page[0]["preview"][i], expected[0]["preview"][j]);
+            assert_eq!(page[i]["hpd95"], expected[j]["hpd95"]);
+        }
+    }
+    set(&mut last, "plot-slots", "2,7");
+    set(&mut last, "plot-columns", "14/17");
+    set(&mut last, "pool-marginals", "true");
+    set(&mut last, "group-by", "trace");
+    set(&mut last, "panel", "estimates");
+    let pooled = run(&last)?;
+    set(&mut last, "column-batch", "1");
+    assert_eq!(pooled, run(&last)?);
+    last.options.remove("column-batch");
+    assert_eq!(pooled[0]["preview"].as_array().unwrap().len(), 2);
+    assert_eq!(pooled[0]["layers"][0]["chain"], 0);
+    assert!(pooled[4]["ess"].is_null());
+    assert!(!pooled[4]["warnings"].as_array().unwrap().is_empty());
+    for v in ["3/3", "0/2", "2", "x/4", "2/0"] {
+        set(&mut last, "plot-columns", v);
+        assert!(sophy_trace::validate_options(&last).is_err());
+    }
+    let mut r = command(dir.path(), &["alpha"])?;
+    set(&mut r, "panel", "density");
+    set(&mut r, "workspace", "true");
+    set(&mut r, "pool-marginals", "true");
+    assert!(sophy_trace::validate_options(&r).is_err());
+    Ok(())
+}
+
+#[test]
+fn numeric_integer_density_uses_the_estimates_curve_without_changing_type_or_statistics()
+-> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["int"])?;
+    set(&mut r, "panel", "density");
+    let discrete = run(&r)?;
+    assert_eq!(discrete[0]["layers"][0]["kind"], "bar");
+    set(&mut r, "numeric-kde", "true");
+    set(&mut r, "preview-width", "2048");
+    let smooth = run(&r)?;
+    assert_eq!(smooth[0]["layers"][0]["kind"], "kde");
+    for field in ["kind", "mean", "ess", "hpd95", "frequencies"] {
+        assert_eq!(discrete[0][field], smooth[0][field]);
+    }
+    set(&mut r, "workspace", "true");
+    let (work, svg) = exported_svg(&mut r, dir.path(), "integer")?;
+    assert!(svg.contains(r#"fill-opacity="0.082""#));
+    let p = smooth[0]["preview"][0]["points"].as_array().unwrap();
+    let q = work[0]["workspace"]["density"].as_array().unwrap();
+    assert!(!q.is_empty());
+    assert!(q.iter().all(|k| p.contains(k)));
     Ok(())
 }

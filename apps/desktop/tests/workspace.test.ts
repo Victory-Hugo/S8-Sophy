@@ -3,7 +3,7 @@ import { actions, type Action, type Catalog, type Spec, type Task } from "../src
 import { translator } from "../src/lib/i18n"
 import { display } from "../src/lib/format"
 import { inputSpecs, outputSpecs, setField } from "../src/lib/options"
-import { chainPalette, palette } from "../src/lib/palette"
+import { chainPalette, chainVariables, palette } from "../src/lib/palette"
 import { layers } from "../src/lib/series"
 import { distanceRows, lagRows } from "../src/lib/topology"
 import { binding, bindRole, modelOptions, modelRoles, selectedModels } from "../src/lib/history"
@@ -291,8 +291,9 @@ describe("presentation", () => {
       [true, 0, 0],
       [true, 1, 1],
     ])
-    expect(chainPalette(2, false)).toEqual(["#0072b2", "#d55e00"])
-    expect(chainPalette(2, true)).toEqual(["#56b4e9", "#e69f00"])
+    expect(chainPalette(2)).toEqual(["#0072b2", "#d55e00"])
+    expect(chainPalette(8).slice(6)).toEqual(chainPalette(2))
+    expect(Object.values(chainVariables)).toEqual(chainPalette(6))
     expect(layers(rows, "trace").map((s) => s.colorGroup)).toEqual([0, 0])
   })
 })

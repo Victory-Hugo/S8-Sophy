@@ -44,6 +44,13 @@ def main():
             run=sp.run(cmd+files[:chains],capture_output=True,timeout=90)
             assert run.returncode==0,kind+" failed"
             tree=ET.parse(svg).getroot()
+            sides=[]
+            for clip in tree.findall(".//{*}clipPath"):
+                pane=clip.find('{*}rect')
+                assert pane is not None
+                assert float(pane.get('width')) == float(pane.get('height')) > 0
+                sides.append(float(pane.get('width')))
+            assert sides
             rotations=[float(r) for r in re.findall(r'rotate\(([-.\d]+)',svg.read_text())]
             assert all(r in (0,-90,90) for r in rotations)
             assert len(rotations)>1 if kind in ('violin','correlation') else len(rotations)==1
@@ -51,7 +58,7 @@ def main():
             text=sp.check_output(['pdftotext',pdf,'-']).decode()
             assert title in text and all(k not in text for k in (str(Path.home()),tmp,'/home/','\\\\'))
             sp.run(['pdftoppm','-scale-to','1280','-singlefile','-png',pdf,png.with_suffix('')],check=True)
-            stats['plots'][kind]=dict(parameters=n,chains=chains,viewBox=tree.attrib['viewBox'],
+            stats['plots'][kind]=dict(parameters=n,chains=chains,viewBox=tree.attrib['viewBox'],square_sides_pt=sides,
                 rotations=rotations,products={f.name:digest(f) for f in (pdf,svg,png)})
             print(kind,'PASS',flush=True)
         (a.out/'summary.json').write_text(json.dumps(stats,indent=2)+'\n')

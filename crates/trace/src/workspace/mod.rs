@@ -58,8 +58,9 @@ pub(super) fn validate(r: &Request) -> Result<()> {
         "choose workspace or workspace-index"
     );
     ensure!(
-        r.opt("panel").is_none_or(|panel| panel == "trace"),
-        "workspace requires the trace panel"
+        r.opt("panel").is_none_or(|panel| panel == "trace"
+            || (r.flag("workspace") && r.columns.len() == 1 && panel == "density")),
+        "workspace requires trace or a single-column density panel"
     );
     for key in [
         "combined",
@@ -656,7 +657,10 @@ fn write_column(
             .any(|key| r.opt(key).is_some())
     {
         let mut request = r.clone();
-        request.options.insert("panel".into(), "trace".into());
+        request
+            .options
+            .entry("panel".into())
+            .or_insert_with(|| "trace".into());
         panel::run(&request, ctx, &frames, &mut rows)?;
     }
     ctx.check()?;

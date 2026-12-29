@@ -138,7 +138,7 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
         total,
         paths.len()
     );
-    let chains = paths.len() + usize::from(r.flag("combined"));
+    let chains = paths.len() + usize::from(r.flag("combined") || r.flag("pool-marginals"));
     let mut results = vec![Vec::with_capacity(names.len()); chains];
     let mut metadata = 0u64;
     let mut schema: Vec<Frame> = vec![];
@@ -165,6 +165,10 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
         }
         let batch = report::summaries(&projected, ctx, &frames)?;
         metadata = metadata.saturating_add(report::output_bytes(&batch));
+        ensure!(
+            chains.checked_mul(group.len()) == Some(batch.len()),
+            "unexpected number of rows in a column batch"
+        );
         for (i, row) in batch.into_iter().enumerate() {
             results[i / group.len()].push(row);
         }

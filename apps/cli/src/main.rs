@@ -162,7 +162,7 @@ fn command(active: Option<Action>) -> Command {
                             s.name,
                             "age-of-youngest" | "until-state" | "resample-start"
                         ))
-                        .allow_hyphen_values(s.value == "MIN..MAX")
+                        .allow_hyphen_values(matches!(s.value, "MIN..MAX" | "START..END"))
                 });
             }
         }
@@ -431,6 +431,7 @@ mod argument_tests {
             ("--burnin-states", "-7"),
             ("--x-range", "-3.0..5"),
             ("--time-range", "-420..-15"),
+            ("--workspace-range", "-120..150"),
         ] {
             let matches = command(None)
                 .try_get_matches_from(["sophy", "demography", name, value, "x.log"])

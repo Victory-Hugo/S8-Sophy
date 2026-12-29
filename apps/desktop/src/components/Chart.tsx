@@ -9,7 +9,7 @@ import {
   MarkLineComponent,
   TooltipComponent,
 } from "echarts/components"
-import { chainPalette, palette } from "@/lib/palette"
+import { chainPalette, palette, figureStyle, lineType, fillColor } from "@/lib/palette"
 import type { Series } from "@/lib/series"
 export { layers, type Series } from "@/lib/series"
 
@@ -53,7 +53,7 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
     const line = dark ? "#354353" : "#dce3ea"
     const subtle = dark ? "#1e2a37" : "#f2f6fa"
     const count = series.reduce((n, s, i) => Math.max(n, (s.colorGroup ?? i) + 1), 0)
-    const colors = series.some((s) => s.chainContrast) ? chainPalette(count, dark) : palette(count)
+    const colors = series.some((s) => s.chainContrast) ? chainPalette(count) : palette(count)
     const patterns = ["solid", [7, 3], [2, 3], [7, 2, 2, 2], [12, 4], [4, 2, 4, 5]]
     const symbols = ["circle", "diamond", "triangle", "rect", "roundRect"]
     const categorical = series.length > 0 && series.every((s) => s.categorical)
@@ -130,35 +130,48 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
           textStyle: { color: ink },
         },
       ],
-      series: series.map((s, index) => ({
-        name: s.name,
-        data: s.data,
-        yAxisIndex: units.indexOf(s.unit || ""),
-        type: s.kind ?? "line",
-        showSymbol: s.data.length <= 36,
-        markLine:
-          s.threshold === undefined
-            ? undefined
-            : {
-                silent: true,
-                symbol: "none",
-                data: [{ xAxis: s.threshold }],
-                lineStyle: { width: 1, color: colors[s.colorGroup ?? index], type: "dashed" },
-                label: { show: false },
-              },
-        symbol: symbols[(s.traceIndex ?? 0) % symbols.length],
-        symbolSize: s.kind === "scatter" ? (s.data.length < 100 ? 8 : 5) : 4,
-        lineStyle: {
-          width: 1.6,
-          type: s.dashed
-            ? "dashed"
-            : patterns[(colors.length > 11 ? index : s.traceIndex || 0) % patterns.length],
-          color: colors[s.colorGroup ?? index],
-        },
-        areaStyle: s.shade ? { opacity: 0.09 } : undefined,
-        emphasis: { focus: "series" },
-        itemStyle: { color: colors[s.colorGroup ?? index], opacity: s.kind === "bar" ? 0.78 : 1 },
-      })),
+      series: series.map((s, index) => {
+        const color = s.paint?.color ?? colors[s.colorGroup ?? index]
+        return {
+          name: s.name,
+          data: s.data,
+          yAxisIndex: units.indexOf(s.unit || ""),
+          type: s.kind ?? "line",
+          showSymbol: s.data.length <= 36,
+          markLine:
+            s.threshold === undefined
+              ? undefined
+              : {
+                  silent: true,
+                  symbol: "none",
+                  data: [{ xAxis: s.threshold }],
+                  lineStyle: { width: 1, color, type: "dashed" },
+                  label: { show: false },
+                },
+          symbol: symbols[(s.traceIndex ?? 0) % symbols.length],
+          symbolSize: s.kind === "scatter" ? (s.data.length < 100 ? 8 : 5) : 4,
+          lineStyle: {
+            width: s.dashed ? 1 : figureStyle.stroke,
+            opacity: s.dashed ? (s.paint?.alpha ?? 1) : 1,
+            type: s.paint
+              ? lineType(s.paint)
+              : s.dashed
+                ? "dashed"
+                : patterns[(colors.length > 11 ? index : s.traceIndex || 0) % patterns.length],
+            color,
+          },
+          areaStyle: s.shade ? { color, opacity: s.paint?.alpha ?? figureStyle.density_fill } : undefined,
+          emphasis: { focus: "series" },
+          itemStyle:
+            s.kind === "bar"
+              ? {
+                  color: fillColor(color, s.paint?.alpha ?? figureStyle.bar_fill),
+                  borderColor: color,
+                  borderWidth: figureStyle.bar_edge,
+                }
+              : { color, opacity: s.kind === "scatter" ? (s.paint?.alpha ?? figureStyle.scatter_alpha) : 1 },
+        }
+      }),
     }
     const key = dataId + "/" + reset + "/" + dark
     chart.current?.setOption(

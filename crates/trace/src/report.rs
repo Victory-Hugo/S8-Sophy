@@ -348,7 +348,10 @@ fn combine_parameter(r: &Request, ctx: &Context, frames: &[Frame], k: usize) -> 
         extend(
             &mut row,
             serde_json::to_value(if r.flag("pool-marginals") {
-                crate::stats::analyze_selected(&merged.data, 1., r.compat, 0, ctx, false)?.0
+                let mut summary =
+                    crate::stats::analyze_selected(&merged.data, 1., r.compat, 0, ctx, false)?.0;
+                summary.warnings.push("Pooled marginals have no common chain order. ACT, ESS and MCSE are unavailable.");
+                summary
             } else {
                 analyze(&merged.data, frames[0].sample_step as f64, r.compat, 0, ctx)?.0
             })?,

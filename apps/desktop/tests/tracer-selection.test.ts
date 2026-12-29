@@ -93,7 +93,6 @@ it("drops searches, sorting, overlay and scroll state when changing projects", a
     threshold: "150",
     sort: "mean",
     overlay: true,
-    showBurn: false,
     labels: false,
     jointLayer: 4,
   })

@@ -1,3 +1,4 @@
+import type { Paint } from "@/lib/palette"
 import { useToolView } from "@/lib/store"
 import { useMemo } from "react"
 import { Chart, type Series } from "./Chart"
@@ -11,15 +12,25 @@ function label(row: Row) {
 }
 function curves(data: Row[], center: string, intervals: boolean) {
   const series: Series[] = []
+  const preview = rows(data[0]?.preview)
   const chainContrast = new Set(data.map((h) => h.chain)).size > 1
   for (const [i, h] of data.entries()) {
+    const paint = preview[i]?.paint as Paint | undefined
     const points = rows(h.points)
     // Time-density bins carry their ordinate in mean. Match Rust's choice
     // of the plotted field for rows without a median.
     const curve = (field: string) =>
       points.map((point) => [point.time, point[field] ?? (field === "median" ? point.mean : null)])
     const unit = String(h.unit)
-    series.push({ name: label(h), data: curve(center), colorGroup: i, chainContrast, traceIndex: i, unit })
+    series.push({
+      name: label(h),
+      paint,
+      data: curve(center),
+      colorGroup: i,
+      chainContrast,
+      traceIndex: i,
+      unit,
+    })
     if (intervals) {
       for (const field of ["lower", "upper"])
         if (points.some((p) => p[field] != null))
@@ -28,6 +39,7 @@ function curves(data: Row[], center: string, intervals: boolean) {
             unit,
             data: curve(field),
             colorGroup: i,
+            paint: paint ? { ...paint, dash: "5 3", alpha: 0.52 } : undefined,
             dashed: true,
           })
     }

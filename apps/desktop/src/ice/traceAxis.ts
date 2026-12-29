@@ -1,3 +1,4 @@
+import { figureStyle } from "@/lib/palette"
 // Display geometry only. The plotted points, gaps and distributions all come
 // from the same Rust snapshot. Never derive estimates from these previews.
 export type Point = [state: string, value: number]
@@ -115,8 +116,12 @@ export function valueAxis(domain: [number, number], count: number) {
 }
 
 export function chainColor(slot: number) {
-  return "var(--sp-chain-" + (((slot - 1) % 6) + 1) + ")"
+  return "var(--sp-chain-" + (((slot - 1) % figureStyle.chain_order.length) + 1) + ")"
 }
 export function chainDash(slot: number) {
-  return [undefined, "7 3", "2 3", "9 3 2 3", "5 2 2 2", "12 4"][Math.floor((slot - 1) / 6) % 6]
+  const dash =
+    figureStyle.chain_dash[
+      Math.floor((slot - 1) / figureStyle.chain_order.length) % figureStyle.chain_dash.length
+    ]
+  return dash === "none" ? undefined : dash
 }

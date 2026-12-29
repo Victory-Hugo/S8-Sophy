@@ -1,6 +1,8 @@
 import { rows, type Row } from "./engine"
 
+import type { Paint } from "./palette"
 export interface Series {
+  paint?: Paint
   name: string
   data: unknown[]
   kind?: "line" | "bar" | "scatter"
@@ -47,6 +49,7 @@ export function layers(data: Row[], by?: string, mark = "line"): Series[] {
       name:
         type === "diagnostics" && meta?.chain === 0 ? "Across chains · " + meta.column : String(layer.label),
       data: points,
+      paint: layer.paint as Paint | undefined,
       categorical: discrete,
       colorGroup,
       chainContrast,

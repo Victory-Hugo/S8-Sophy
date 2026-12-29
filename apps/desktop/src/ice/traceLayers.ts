@@ -1,6 +1,9 @@
 import { isRow, rows } from "@/lib/engine"
 
+import type { Paint } from "@/lib/palette"
 export interface Layer {
+  paint?: Paint
+  cells?: [string, string][]
   kind: string
   label: string
   caption: string
@@ -31,7 +34,14 @@ export function panelLayers(data: unknown, slots: number[]) {
     const chain = source.chain ? (slots[source.chain - 1] ?? source.chain) : 0
     const prefix = chain === 0 ? "Combined" : slots.length > 1 ? "Chain " + chain : ""
     const caption = [prefix, source.column, source.group].filter((v) => v != null && v !== "").join(" · ")
-    layers.push({ ...source, chain, caption, samples: points.points } as Layer)
+    layers.push({
+      ...source,
+      chain,
+      caption,
+      samples: points.points,
+      paint: points.paint,
+      cells: points.cells,
+    } as Layer)
   }
   return { layers, omitted: Number(row.preview_omitted_layers ?? 0) }
 }

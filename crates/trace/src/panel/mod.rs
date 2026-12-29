@@ -3,6 +3,7 @@
 mod build;
 mod pdf;
 mod render;
+
 use crate::{
     data::{Column, Frame},
     export::quote,
@@ -13,6 +14,17 @@ use serde_json::{Value, json};
 use sophy_model::{Context, Request};
 use std::{io::Write, path::Path};
 
+pub(super) fn validate_styles(r: &Request) -> Result<()> {
+    render::slots(r)?;
+    render::column_span(r)?;
+    Ok(())
+}
+
+fn state_delta(state: i128, origin: i128) -> f64 {
+    state
+        .checked_sub(origin)
+        .map_or_else(|| state as f64 - origin as f64, |x| x as f64)
+}
 pub(super) const NAMES: &[&str] = &[
     "estimates",
     "interval",
@@ -130,9 +142,7 @@ impl Data<'_> {
                     .enumerate()
                     .skip(*skip)
                     .map(move |(i, &state)| {
-                        let delta = state
-                            .checked_sub(*origin)
-                            .map_or_else(|| state as f64 - *origin as f64, |x| x as f64);
+                        let delta = state_delta(state, *origin);
                         Datum {
                             x: delta,
                             y: c.data[i],
@@ -298,7 +308,8 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
         limit = limit.min(500);
     }
     let mut previews = vec![];
-    for layer in layers.iter().take(count) {
+    let (paints, _) = render::palette(r, layers)?;
+    for (layer, paint) in layers.iter().zip(paints).take(count) {
         // A correlation cell carries a coefficient, not the point's y coordinate.
         // Missing coefficients (constant or disjoint series) stay null. Keep
         // all cells of every 16-column screen including multi-chain views.
@@ -311,7 +322,9 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
                 .step_by(stride)
                 .map(|(i, d)| (i, d.weight))
                 .collect();
-            previews.push(json!({"label":layer.label,"points":points}));
+            let colors = render::cell_colors(layer, points.iter().map(|p| p.1));
+            previews
+                .push(json!({"label":layer.label,"points":points,"paint":paint,"cells":colors}));
             continue;
         }
         let points = if let Some(n) = layer.preview_count {
@@ -320,7 +333,8 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
         } else {
             sampled(layer.data.iter(), layer.data.len(), limit)
         };
-        previews.push(json!({"label":layer.label,"points":points}));
+        let cells = render::cell_colors(layer, points.iter().map(|p| Some(p[1])));
+        previews.push(json!({"label":layer.label,"points":points,"paint":paint,"cells":cells}));
     }
     Ok(Value::Array(previews))
 }

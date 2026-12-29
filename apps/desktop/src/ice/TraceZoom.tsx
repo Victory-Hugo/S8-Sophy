@@ -1,6 +1,6 @@
 import { useRef, useState, type PointerEvent } from "react"
 import { ChevronDown, RotateCcw } from "lucide-react"
-import { change, useApp } from "@/lib/store"
+import { change, setOption, useApp } from "@/lib/store"
 import { setTracerUI, useTracerUI } from "./TraceLayout"
 import { brushRange, validRange, type StateRange } from "./traceZoom"
 import type { Snapshot } from "./traceModel"
@@ -61,7 +61,7 @@ function RangeForm({ snapshot, close }: { snapshot: Snapshot; close: () => void 
 
 export function TraceTools({ snapshot }: { snapshot?: Snapshot }) {
   const overlay = useTracerUI((s) => s.overlay)
-  const showBurn = useTracerUI((s) => s.showBurn)
+  const showBurn = useApp((s) => s.w.options.trace?.["hide-burnin"] !== "true")
   const range = useApp((s) => s.w.tracerRange)
   const [edit, setEdit] = useState(false)
   return (
@@ -82,7 +82,7 @@ export function TraceTools({ snapshot }: { snapshot?: Snapshot }) {
           <input
             type="checkbox"
             checked={showBurn}
-            onChange={(e) => setTracerUI({ showBurn: e.target.checked })}
+            onChange={(e) => setOption(e.target.checked ? "display-burnin" : "hide-burnin", "true")}
           />{" "}
           Show Burn-in
         </label>

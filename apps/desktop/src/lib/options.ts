@@ -1,4 +1,4 @@
-import type { Action, Catalog, Options, Spec } from "./engine"
+import type { Action, Catalog, Spec } from "./engine"
 import type { Workspace } from "./workspace"
 import { action } from "./workspace"
 
@@ -99,9 +99,15 @@ export function inputSpecs(catalog: Catalog, a: Action) {
   return catalog.actions[a].filter(
     (s) =>
       supports(a, s.name) &&
-      !["workspace", "workspace-index", "workspace-range", "workspace-columns", "pool-marginals"].includes(
-        s.name,
-      ) &&
+      ![
+        "workspace",
+        "workspace-index",
+        "workspace-range",
+        "workspace-columns",
+        "pool-marginals",
+        "plot-slots",
+        "plot-columns",
+      ].includes(s.name) &&
       !catalog.outputs.includes(s.name) &&
       !(
         (a === "trace" && s.name === "panel") ||
@@ -183,31 +189,7 @@ export function quickSpecs(w: Workspace): string[] {
       return []
   }
 }
-export function setField(values: Options, key: string, value: string) {
-  const next = { ...values }
-  if (!value) {
-    delete next[key]
-    return next
-  }
-  for (const group of [
-    ["display-burnin", "hide-burnin"],
-    ["full-points", "sample-only"],
-    ["short", "oneline"],
-    ["independent", "combined"],
-    ["independent", "common-prefix"],
-    ["renumber", "renumber-step", "keep-states", "fx-gui-renumber"],
-    ["resample", "include-every"],
-    ["discover", "particle-dir"],
-    ["hpd2d", "no-hpd2d"],
-    ["mapping", "audit"],
-    ["fixed-topology", "external"],
-  ]) {
-    if (group.includes(key)) for (const other of group) delete next[other]
-  }
-  if (key === "discover") delete next.particles
-  next[key] = value
-  return next
-}
+export { setField } from "./workspace"
 export function quick(catalog: Catalog, w: Workspace) {
   const specs = inputSpecs(catalog, action(w))
   return quickSpecs(w)
