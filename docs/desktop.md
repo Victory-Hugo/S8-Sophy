@@ -83,6 +83,10 @@
 
 顶部 **Appearance** 默认选择 **System**，运行时跟随操作系统外观。**Light** 和 **Dark** 固定主题。打开 **View settings**，关闭 **Translucent panels** 可使用实色背景，打开 **Reduce motion** 可关闭过渡动画。
 
+鼠标按住工具或标签会立即出现按压状态。快速点击后仍会显示一次短暂的缩放和高亮，Tracer 当前页下方会展开指示线。用键盘激活按钮也有相同反馈。参数列表只改变选区高亮，拖动时保持行位置不变。
+
+如果 Windows 版点击后直接跳到最终状态，请确认 **View settings → Reduce motion** 未勾选，并检查 Windows 11 的[设置 → 辅助功能 → 视觉效果 → 动画效果](https://support.microsoft.com/zh-cn/accessibility/windows/make-it-easier-to-focus-on-tasks)。任一处要求减少动态效果时，Sophy 都会保留静态选中标记。更新后需要退出旧窗口，重新运行解压目录中的 `sophy-desktop.exe`。Linux 使用不支持网页自定义下拉层的 WebKitGTK 时，选项列表由系统绘制，按钮仍有反馈。
+
 在 Tracer 中可拖动 Trace Files 下边缘、参数列表右边缘和参数表的列边界。在单参数 Trace 页还可调整轨迹与侧列的宽度、密度图高度。双击分隔条可恢复该处尺寸，**View settings → Reset layout** 恢复默认布局。主题、透明度、动态效果及分隔条尺寸保存在本机。图表带放大按钮时可单独查看该图，按 `Esc` 返回。
 
 ## 图表、分页和导出

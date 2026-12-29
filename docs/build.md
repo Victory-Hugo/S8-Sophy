@@ -61,7 +61,7 @@ python3 tools/platform_build.py --desktop --offline --out reports/native-macos.j
 - `specs/references.tsv` 锁定五份上游源码。`tools/upstream/` 记录发行归档、来源与校验值。首次准备公共验证工具可在独立开发环境执行 `python3 tools/references.py --out reports/setup`。在本地已有缓存时增加 `--offline`。原版 Java 环境、Delphy 树 ESS 独立工具与发布版 JAR 均位于 `references/`。不会启动新的生物样本分析。
 - 完整流程仅读取授权目录内已有的 chrY 和 mtDNA 后验输出。目录约定见 `tools/io_audit.py` 的 `SOURCE` 和 `pairs`。缺少相应数据时该验证不会通过。另有独立生成的固定数值夹具、大规模合成输入和随机性质测试。已有 `reports/workload-v1.json` 会作为不可变输入清单带入新工作树，重新生成结果必须与它一致。
 - 需要 Python 3.10 或以上、系统 Python、NumPy、Pillow、jsonschema、pexpect、pyte、AsyncSSH、R 与 posterior 1.8.1。Rust 的 fuzz 工程使用 nightly 和 cargo-fuzz。本机 cargo-fuzz 为 0.13.2。`tools/bootstrap-qa.sh` 可为开发环境准备其中的终端驱动、nightly 和 cargo-fuzz。保留 Cargo 与 npm 的离线缓存和全部第三方许可记录，见[依赖清单](dependency-licenses.md)。
-- 原生桌面测试使用 Xvfb、D-Bus、WebKitWebDriver、X11、OpenSSH、Chromium、可用的系统字体和 GTK 环境。可用 `CHROMIUM` 选择本机浏览器。图形审计还需要 Poppler、librsvg、字体工具。性能与隔离验证依赖 GNU time、perf、strace、Valgrind、Bubblewrap、cgroup v2 及当前用户可用的 systemd 作用域。依赖权限不足时会保留失败并退出。
+- 原生桌面测试使用 Xvfb、D-Bus、WebKitWebDriver、X11、OpenSSH、Chromium、可用的系统字体和 GTK 环境。可用 `CHROMIUM` 选择本机浏览器。图形审计还需要 Poppler、librsvg、字体工具。采集录屏需要带 libx264 的 FFmpeg 和 ffprobe，终端截图需要 xterm 与相应字体，来源见 `specs/terminal-tools.tsv`。性能与隔离验证依赖 GNU time、perf、strace、Valgrind、Bubblewrap、cgroup v2 及当前用户可用的 systemd 作用域。依赖权限不足时会保留失败并退出。
 - 运行任务按阶段串行，禁止同机并跑正式性能批次和编译。`tools/guard.sh` 为进程组设置硬内存限额及禁用该作用域交换。单阶段最多使用物理内存四分之一，启动时还需留出至少三分之一内存。最高申请 11264 MiB，限于两端同条件的正式比测。大型树测试最高申请 6656 MiB。正式运行启动前检查至少 260 GiB 可用磁盘。工作负载按阶段生成、核验和回收，未通过的实验记录保留。
 - `--windows` 要求当前环境可调用真实 Windows 的 Node、OpenSSH、WebView2 和 PowerShell，以及交叉工具链。实测使用 WSL 互操作与本机隔离回环 SSH 服务，不需要外部服务器或用户的 SSH 密钥。`--apple-checks` 需要两个 Apple Rust 标准库目标，只运行无图形工作区的交叉检查。
 
@@ -75,7 +75,7 @@ python3 tools/acceptance.py --windows --apple-checks
 
 `--preflight` 可单独演练至运行环境、界面、上游对照、压缩包解压测试及负载生成，不产生正式性能和发布结论。每次运行打印新工作树相对路径，后续文件均以该工作树为根。
 
-1. 查看 `reports/STATE.md`、`reports/session.json` 及 `reports/evidence/runs/`。原始终端输出只保存在本机的 `reports/private/`。图形与数值对照分别记录，避免将屏幕舍入值用于精度检查。
+1. 查看 `reports/STATE.md`、`reports/session.json` 及 `reports/evidence/runs/`。原始终端输出只保存在本机的 `reports/private/`。解压证据包后，可直接打开 `reports/INTERFACES.html` 查看各工具的原生截图、录屏、SVG 和 PDF。保留旁边的 `evidence` 目录。图形与数值对照分别记录，避免将屏幕舍入值用于精度检查。
 2. `tools/oracles.py`、`tools/entry_evidence.py` 和 `tools/desktop_matrix.py` 核验上游输出、独立数值计算、CLI、真实终端、核心调用和 Tauri 输出。原版清单见[入口证据](entry-evidence.md)，终端隔离见[解压验收](unpacked-check.md)。
 3. 性能输入规范见[工作负载](workloads.md)。原始计时、每次完整重启、预热与正式配对均保存在 `reports/evidence/bench/`。模糊测试每种解析器至少 30 分钟，监控追加回放至少 2 小时。完整计时必须全部重做，不能拼接此前提交的测量。
 4. `tools/evidence.py` 交叉检查每项绑定、原始日志、哈希、缩放误差、正式配对及扩展规模。随后执行 `python3 tools/check_release.py`。检查状态写入 `reports/check-release.json`。还需对照七组原版入口的非默认选项、原始输出和八张原生截图。`reports/FINAL.md` 是审阅入口，另有单独的 `reports/gui.tsv` 和 `reports/coverage.tsv`。
@@ -84,3 +84,32 @@ python3 tools/acceptance.py --windows --apple-checks
 如需在另一台机器检查已生成的全部归档，使用 `python3 tools/verify_delivery.py dist`。把最后的参数换成包含 `SHA256SUMS` 和对应归档的目录即可。这个检查只使用 Python 标准库，直接读包内文件，复核三个清单、每行的证据哈希、九个场景的门槛、可执行文件与源码提交的一致性。它不运行包内程序。校验值能发现文件损坏和版本混用，无法独立认证分发者身份。
 
 若环境异常，在原工作树核实作业、保留失败日志并排除错误。同一提交、同一设置时，`--candidate --resume` 只接纳已成功且哈希相符的阶段。不要将一次失败改为成功。修改源码或验收工具后，重新提交并在原项目根运行完整命令。
+
+## 单独复测点击和图形
+
+从已构建的 Linux 工作区执行。第一条使用生产前端和同一 Rust worker 逐项比较预览与导出的实际绘制。第二条通过 WSL 启动 `bin/` 内的 Windows 程序，需前述 Windows 依赖和七条固定日志。先关闭旧版并确保输出目录尚不存在。
+
+```sh
+bash tools/guard.sh 1700 python3 tools/browser_audit.py publication --out reports/publication-check
+bash tools/guard.sh 1450 env OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python3 tools/windows_motion.py --bin bin --raw reports/private/win-frames --out reports/motion-check
+```
+
+动效测试只录制专用 WebView2 会话。正常模式、应用内关闭动效、模拟系统减少动态效果分别生成 `on.mp4`、`off.mp4` 和 `system.mp4`。逐帧指标见 `motion.json`。使用新输出目录和 `--replay reports/private/win-frames` 替代 `--bin bin --raw reports/private/win-frames` 可离线复核像素和视频时间戳。原始帧留在本机，证据包保留摘要、清单、关键帧及原速录屏。详见[点击动效复测](validation-history.md#按钮与下拉菜单)。
+
+## 固定拓扑的长链
+
+完整验收中的 `fixed-many` 检查 25,001 个叶节点、10,000 棵后验树及其变动的高度、枝长和速率。去除前 1,000 棵后，程序使用 256 MiB 工作预算和 32 GiB 临时文件上限。工作预算与进程 RSS 分开记录。核验程序按时间块生成独立参考值，写入分区文件，再逐组核对全部节点和全部样本。保留空间应覆盖输入、临时文件和系统余量，使用新的输出目录。
+
+```sh
+mkdir -p scratch
+rustc --edition 2024 -O tools/fixed_workload.rs -o scratch/fixed_workload
+bash tools/guard.sh 2450 env OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python3 tools/large_fixed.py --out reports/fixed-many-check
+```
+
+另可在相同 Linux 机器上做固定拓扑挑战。需准备相同的上游程序和验证环境。该试验有 25,001 个叶节点、130 棵树，保留 117 棵。每组在非计分运行和预热后交替执行五对，逐对检查后代集合和数值。若参照失败则不报比值。该挑战与九项正式基准分别记录，必须在机器空闲时单独运行。
+
+```sh
+bash tools/guard.sh 11264 xvfb-run -a python3 tools/fixed_challenge.py --out reports/fixed-challenge
+```

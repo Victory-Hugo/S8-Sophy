@@ -256,6 +256,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--project',type=Path,default=HERE.parent)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--raw',type=Path,help='new private directory for full compositor frame sequences')
     source=p.add_mutually_exclusive_group(required=True)
     source.add_argument('--bin',type=Path)
     source.add_argument('--replay',type=Path)
@@ -263,9 +264,22 @@ def main():
     assert __debug__ and not args.out.exists()
     out=args.out.resolve()
     out.mkdir(mode=0o700,parents=True)
+    if args.replay and args.raw:
+        p.error('--raw applies to a new capture only')
     if args.bin:
-        capture(args.project.resolve(),args.bin.resolve(),out)
-    assess(args.replay.resolve() if args.replay else out,out)
+        raw = out
+        if args.raw:
+            raw = args.raw.resolve()
+            raw.mkdir(mode=0o700,parents=True)
+        capture(args.project.resolve(),args.bin.resolve(),raw)
+    else:
+        raw = args.replay.resolve()
+    if raw != out:
+        for name in ('inputs.json','session.json'):
+            shutil.copyfile(raw/name, out/name)
+    for mode in MODES:
+        shutil.copyfile(raw/mode/'capture.json',out/(mode+'.json'))
+    assess(raw,out)
     print('Windows WebView2 motion, reduced-motion and exact-timing videos PASS')
 
 

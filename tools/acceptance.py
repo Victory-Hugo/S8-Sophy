@@ -146,6 +146,7 @@ def stage_list(a):
     run('ui-kit',1600,'node','tools/ui_kit.cjs',E/'ui-kit.json')
     test('browser',2500,'browser_audit','browser','--out',E/'browser')
     test('trace-browser',2500,'browser_audit','trace','--out',E/'trace-browser')
+    test('publication',1700,'browser_audit','publication','--out',E/'publication')
     gui('desktop-ice','ice','--desktop',DESK,'--cli',CLI)
     gui('desktop-recovery','recovery','--desktop',DESK)
     gui('desktop-live','live','--desktop',DESK)
@@ -165,6 +166,8 @@ def stage_list(a):
         test('windows',2000,'windows_ssh','--bin','scratch/ship-windows','--out',E/'windows','--worker',CLI,env=ssh)
         run('windows-real',1250,'/usr/bin/python3','-u','tools/windows_real.py',
             '--bin','scratch/ship-windows','--out',E/'windows-real',env=pyte)
+        test('windows-motion',1450,'windows_motion','--bin','scratch/ship-windows',
+             '--raw',REPORT/'private/windows-frames','--out',E/'windows-motion')
     if a.apple:
         for cpu in ('x86_64','aarch64'):
             run('apple-'+cpu,2600,'cargo','check','--workspace','--locked','--offline','--target',cpu+'-apple-darwin')
@@ -174,6 +177,7 @@ def stage_list(a):
     test('generate',1950,'prepare_bench')
     test('layout',650,'bench_nexus')
     gui('desktop-scale','scale','--desktop',DESK,'--cli',CLI,cap=3800,env={'RAYON_NUM_THREADS':'1'})
+    test('gallery',450,'interface_gallery',*(['--windows'] if a.windows else []))
     run('fixed-generator',1200,'rustc','--edition','2024','-O','tools/fixed_workload.rs','-o','scratch/fixed_workload')
     run('floor-generator',1050,'rustc','--edition','2024','-O','tools/io_floor.rs','-o','scratch/io_floor')
     test('precheck',2000,'evidence','--precheck')
@@ -181,6 +185,7 @@ def stage_list(a):
     test('threads',5400,'thread_scale','--out',E/'threads','--bench',E/'bench')
     test('profiles',5850,'profiles','--out',E/'profiles','--bench',E/'bench')
     test('fixed',4450,'fixed_cases','--out',E/'fixed')
+    test('fixed-many',2450,'large_fixed','--out',E/'fixed-many')
     test('tree-ess',4300,'ess_scale','--out',E/'tree-ess')
     test('scales',6656,'scale_cases','--out',E/'scales','--memory-mib','2048')
     test('capacity',500,'partition_capacity','--scales',E/'scales','--out',E/'capacity.json')

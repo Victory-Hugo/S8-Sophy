@@ -344,7 +344,48 @@ def engineering(head,env):
         figures={k:fig[k] for k in 'cases coordinates numeric_checks negative_controls detected_faults'.split()})
 
 
+def publication_checks(engine):
+    base=E/'publication'
+    summary=passed(base/'summary.json')
+    report=read(base/'report.json')
+    ref(base/'report.json',summary['sha256'])
+    ref('apps/desktop/tests/publication-browser.mjs',summary['driver'])
+    hashes=report['hashes']
+    require(summary['engine']==engine==hashes['engine'] and not report['errors']
+            and hashes['bundle']['index.html']==summary['frontend'],'publication build')
+    ref('crates/trace/assets/figure-style.json',hashes['style'])
+    for name,h in hashes['bundle'].items():
+        ref(Path('apps/desktop/dist')/name,h)
+    seen=set()
+    panels=operations=0
+    for case in report['cases']:
+        name=case['theme']+'-'+case['name']
+        require(name==Path(name).name and name not in seen and case['preview']==case['svg']
+                and set(case['angles'])<={-90,0,90},'publication preview '+name)
+        seen.add(name)
+        for suffix,record in [('',case),('-interactive',case['interactive'])]:
+            for ext,key in [('png','screen'),('svg','svg'),('pdf','pdf')]:
+                ref(base/(name+suffix+'.'+ext),record[key])
+            require(record['panels'],'no exported panel '+name)
+            for pane in record['panels']:
+                require(pane['rect'][2:]==pane['pdfRect'][2:] and
+                        pane['rect'][2]==pane['rect'][3]>0 and pane['operations']>0,'non-square panel '+name)
+                operations+=pane['operations']
+                panels+=1
+    expected='trace trace-overlay trace-no-burn trace-chain2 estimates-chain2 density density-paged '
+    expected+='histogram violin box scatter frequencies conditional correlation'
+    require({t+'-'+name for t in ['light','dark'] for name in expected.split()}<=seen,'missing export view')
+    metrics=dict(cases=len(seen),svgPdfPairs=2*len(seen),panels=panels,operations=operations,maxPdfEdgeDifference=0)
+    require(metrics==report['summary'] and all(summary[k]==v for k,v in metrics.items())
+            and panels>=64 and operations>=2812,'incomplete comparison of rendered layers and PDFs')
+    return dict(summary=ref(base/'summary.json'),**metrics)
+
+
 def gui_checks(env):
+    from interface_gallery import build
+    gallery=REPORT/'INTERFACES.html'
+    require(gallery.read_text(encoding='utf8')==build(E.resolve(),read(E/'candidate.json')['settings']['windows']),
+            'interface gallery or media changed')
     linux=env['cli']['sha256']
     desk=env['desktop']['sha256']
     native={}
@@ -382,7 +423,7 @@ def gui_checks(env):
     browser={}
     require(ice['export_resize']['identical_bytes'] and ice['export_resize']['pinned_width']!=
             ice['export_resize']['resumed_width'],'resize replaced an export')
-    for name,n,screens in [('browser',23,35),('trace-browser',19,26)]:
+    for name,n,screens in [('browser',24,40),('trace-browser',19,26)]:
         d=passed(E/name/'summary.json')
         require(d['engine']==linux and len(d['tests'])>=n and d['count']>=screens,name)
         require(len(list((E/name).glob('*.png')))==d['count'],name+' frames')
@@ -421,6 +462,7 @@ def gui_checks(env):
             and peer['cancelled'] and peer['server']['unchanged'] and int(peer['first_state'])==9007199254741993
             and peer['retained']==19,'SSH interoperability')
     return dict(kit_files=kit['members'],kit_interactions=len(kit['preview']['checks']),browser=browser,
+        publication=publication_checks(linux),gallery=ref(gallery),
         interaction=ref(E/'desktop-interaction/summary.json'),recording=movie,
         navigation=actions['navigation'],screens=ice['screens'],resizes=len(ice['resizes']),
         trace_fields=sum(d['fields'] for d in ice['comparisons']),case_checks=cases['verified_cases'],
@@ -487,6 +529,56 @@ def check_license_inventory(base,platform):
         raise RuntimeError('undetected lock mutation '+platform)
 
 
+def windows_feedback(win,inputs):
+    base=E/'windows-motion'
+    report=passed(base/'motion.json')
+    session=passed(base/'session.json')
+    require(report['session']==session and not report['failures'] and session['exit']==0
+            and not session.get('forced_close') and not session.get('cleanup')
+            and all(session[key]==win[key] for key in ('platform','arch','desktop_sha256','cli_sha256','engine'))
+            and session['checks']['retained']==8827 and read(base/'inputs.json')==inputs,
+            'Windows interaction identity')
+    ref(base/'inputs.json',report['inputs_sha256'])
+    for name in ('windows_motion.cjs','windows_motion.py'):
+        ref(Path('tools')/name,report['tools_sha256'][name])
+    targets=('logcombiner tracer quick-logcombiner quick-tracer trace estimates detail '
+             'quick-detail quick-trace quick-estimates picker picker-close').split()
+    result=dict(report=ref(base/'motion.json'),modes={})
+    for mode in ('on','off','system'):
+        record=report['modes'][mode]
+        viewport=record['viewport']
+        manifest=base/(mode+'.json')
+        ref(manifest,record['manifest_sha256'])
+        raw=read(manifest)
+        frames={x['file']:x['sha256'] for x in raw['frames']}
+        require(raw['mode']==mode and raw['viewport']==viewport and
+                viewport['setting']==('off' if mode=='off' else 'on') and viewport['reduce']==(mode=='system')
+                and [a['name'] for a in raw['actions']]==targets
+                and len(frames)==len(raw['frames'])==session['checks'][mode]['frames']
+                and set(record['controls'])==set(targets+['picker-trigger']),'incomplete capture '+mode)
+        video=record['video']
+        require(video['file']==mode+'.mp4' and video['pts_identical'] and
+                0<video['frames']<=len(frames) and video['elapsed_ms']>2000,'frame timestamps '+mode)
+        result['modes'][mode]=dict(video=ref(base/video['file'],video['sha256']),frames=len(frames))
+        for name,control in record['controls'].items():
+            require(control['stable_delta']<control['min_changed_pixels'],'unstable control '+name)
+            if mode!='on':
+                require(control['after_24_ms']==0 and control['max_animation_ms']<=1,
+                        'reduced motion ignored '+mode+'/'+name)
+                continue
+            held=not name.startswith('quick-') and name!='picker-close'
+            require(control['middle_frames']>0 and (not held or control['press_frames']>0),
+                    'missing visible response '+name)
+            expected={k for k in ('before','pressed','intermediate','stable') if control[k]}
+            require({'before','intermediate','stable'}<=expected==set(control['keyframes']),
+                    'missing stills '+name)
+            for phase,png in control['keyframes'].items():
+                require(png['file']==name+'-'+phase+'.png' and png['sha256']==frames[control[phase]],
+                        'wrong source frame '+name)
+                ref(base/'selected'/png['file'],png['sha256'])
+    return result
+
+
 def delivery(head,settings,env):
     doc=passed(E/'delivery.json')
     require(doc['commit']==head,'package commit')
@@ -524,6 +616,7 @@ def delivery(head,settings,env):
         for key,h in ui['screens'].items():ref(real/(key+'.png'),h)
         for key,record in ui['commands'].items():ref(real/(key+'.json'),record['sha256'])
         windows['interaction']=ref(real/'summary.json')
+        windows['motion']=windows_feedback(win,read(real/'inputs.json'))
     require(set(archives)==expected,'expected release archives')
     for name,arc in archives.items():
         ref(Path('dist')/name,arc['sha256'])
@@ -654,6 +747,40 @@ def timings(head):
         reference_peak=max(int(r['reference_rss_kib']) for r in rows))
 
 
+def many_draws():
+    base=E/'fixed-many'
+    record=passed(base/'summary.json')
+    ref('tools/large_fixed.py',record['driver_sha256'])
+    for path in [CLI,'scratch/fixed_workload','tools/check_fixed.py','tools/fixed_cases.py','tools/fixed_workload.rs']:
+        ref(path,record['hashes'][str(path)])
+    ref(base/'annotation.json',record['summary_sha256'])
+    summary=read(base/'annotation.json')
+    counts=record['independent']
+    program=record['program']
+    require(record['machine']['git']==read(E/'candidate.json')['head']
+            and program==read(base/'fixed.json') and program['exit']==0 and not program['timeout']
+            and not program['observer_errors'] and positive(program['rss_kib']) and positive(program['wall_s'])
+            and record['source']==read(base/'source.json') and record['source']['bytes']==program['input_bytes']
+            and program['argv'][program['argv'].index('--memory-limit')+1]=='256MiB','large fixed run')
+    require(record['tips']==summary['leaves']==counts['tips']==25001 and
+            record['draws']==counts['draws']==10000 and record['retained']==summary['samples']==9000
+            and counts['burnin']==1000 and counts['nodes']==50001 and counts['internal_support_one']==25000
+            and summary['settings']['fixed'] and summary['selection_peak_bytes']==0 and summary['score']==0
+            and summary['settings']['hpd']==[.95] and summary['chains'][0]['first']['state']==1000000
+            and summary['chains'][0]['last']['state']==9999000
+            and record['batches']==summary['batches']>1 and
+            0<record['temporary_bytes']==summary['temp_peak_bytes']<=32<<30,'large fixed scope')
+    fields={'height','length','rate','newick_length'}
+    require(set(counts['max_scaled_error'])==set(counts['values_checked'])==fields
+            and all(0<=n<=1e-10 for n in counts['max_scaled_error'].values())
+            and counts['values_checked']['newick_length']==50000
+            and all(counts['values_checked'][k]>=50001 for k in fields-{'newick_length'})
+            and counts['temporary_bytes']==16*50001*9000,'tiled independent fixed-tree comparison')
+    return dict(summary=ref(base/'summary.json'),wall_s=program['wall_s'],rss_kib=program['rss_kib'],
+                temporary_bytes=record['temporary_bytes'],batches=record['batches'],
+                max_error=max(counts['max_scaled_error'].values()),checked=sum(counts['values_checked'].values()))
+
+
 def large_trees():
     from stream_soak import verify_chain
     fixed=read(E/'fixed/summary.json')
@@ -707,7 +834,7 @@ def large_trees():
     ref(replay,restart['sha256'])
     require(restart['reproduced']==records[0] and read(replay)['verified']==
             read(base/records[0]['folder']/'receipt.json')['verified'],'checkpoint replay')
-    return dict(fixed=fixed,ess=ess,scales=scales,capacity=capacity['estimates_only'],stream=soak)
+    return dict(fixed=fixed,many=many_draws(),ess=ess,scales=scales,capacity=capacity['estimates_only'],stream=soak)
 
 
 def numeric_limits():
@@ -782,14 +909,14 @@ def bindings(head,report,stages,tests,entries,hosts,parity_rows):
       'CORE-01':'unpacked schemas','CORE-02':'schemas host','CORE-03':'host desktop-scale desktop-live',
       'CORE-04':'host schemas','CORE-05':'threads host fixed','CORE-06':'host desktop-controls',
       'IO':'schemas host','COMBINE':'desktop-controls bench','ANALYSE':'figures bench',
-      'TRACE':'figures desktop-ice desktop-cases bench','DEMOGRAPHY':'figures desktop-controls',
-      'DIAGNOSTICS':'figures desktop-ice','ANNOTATE':'fixed scales bench','TREETRACE':'tree-ess',
+      'TRACE':'figures publication desktop-ice desktop-cases bench','DEMOGRAPHY':'figures desktop-controls',
+      'DIAGNOSTICS':'figures desktop-ice','ANNOTATE':'fixed fixed-many scales bench','TREETRACE':'tree-ess',
       'MONITOR':'endurance pty-live pty-workflow desktop-live desktop-controls','TUI':'pty-smoke pty-live pty-workflow unpacked',
       'TUI-04':'pty-live desktop-scale host','QA-01':'kit licenses-linux '+extras,
       'QA-02':'kit pty-smoke desktop-ice','QA-03':'fuzz-log fuzz-tree','QA-04':'figures schemas',
       'QA-05':'desktop-real','QA-06':'desktop-real','QA-07':'host endurance pty-live desktop-live desktop-scale',
       'QA-08':'programs unpacked desktop-unpacked','QA-09':'programs unpacked desktop-unpacked licenses-linux '+extras,
-      'QA-10':'bench threads profiles fixed tree-ess scales capacity interrupt soak programs unpacked'}
+      'QA-10':'bench threads profiles fixed fixed-many tree-ess scales capacity interrupt soak programs unpacked'}
     summaries={stage:ref(E/stage/'summary.json') for stage in stages if (E/stage/'summary.json').is_file()}
     commands=ref(E/'reproduction.json')
     rows=[]
@@ -844,7 +971,7 @@ GUI={
   20:('desktop-scale desktop-live desktop-real',[17,18,19,20],[]),
   21:('platform programs unpacked desktop-unpacked',[],[]),
   22:('ui-kit platform desktop-ice',[],[3,4]),
-  23:('ui-kit desktop-ice desktop-controls',[],[3,5]),
+  23:('ui-kit desktop-ice desktop-controls desktop-interaction terminal-gallery gallery',[],[3,5]),
   24:('desktop-ice',[],[7,10,11]),
   25:('desktop-recovery desktop-controls desktop-ice',[],[4,6,7,10]),
   26:('desktop-ice desktop-controls desktop-scale',[1,17,19],[6,12,14,18]),
@@ -866,11 +993,14 @@ def desktop_rows(head,report,stages,gui):
             if indices:
                 labels.append(driver)
                 interactive[driver]=[gui['browser'][driver]['tests'][n-1] for n in indices]
+        if i==15:labels.append('publication')
+        if i in (17,21,23) and 'windows' in stages:labels+=['windows-real','windows-motion']
         if i in (18,21) and 'windows' in stages:labels+=['windows-build','windows-precision','windows']
         if i==21:labels.extend(k for k in stages if k.startswith('apple-'))
         related=[]
         for name in labels:
             path={'ui-kit':E/'ui-kit.json','ssh':E/'ssh.json','platform':E/'platform.json',
+                  'windows-motion':E/'windows-motion/motion.json',
                   'windows':E/'windows/verification.json','desktop-matrix':E/'parity.json',
                   'entries':REPORT/'entry-summary.json','programs':E/'delivery.json'}.get(name,E/name/'summary.json')
             if path.is_file():related.append(ref(path))
@@ -955,19 +1085,29 @@ def report_text(d,head,command):
         f"图形 {check['figures']['cases']} 例，核验 {check['figures']['coordinates']} 个坐标、"
         f"{check['figures']['numeric_checks']} 项数值。见 `evidence/host`、`evidence/figures`、`evidence/schemas`。",'',
         '## 实际数据与界面','',
-        f"只读核验 {real['pairs']} 对既有输出，涉及 {real['totals']['log_rows']:,} 条完整日志记录、"
+        '[打开操作录屏和界面图集](INTERFACES.html)，可查看各工具的实测结果及矢量图形。','',
+        f"只读核验 {real['pairs']} 对冻结输出，涉及 {real['totals']['log_rows']:,} 条完整日志记录、"
         f"{real['totals']['trees']:,} 棵树、{real['totals']['nodes']:,} 个节点。"
         '逐文件检查与分组合并分别取只读快照，运行中的链可能在两次取样间增长。']
     for group,rec in real['groups'].items():
         lines.append(f"- {group} 组包含 {len(rec['chains'])} 条链，合并 {rec['merged_rows']:,} 条记录及 {rec['merged_trees']:,} 棵树。")
+    extra=real['extra_totals']
+    lines+=['',f"另核验 {real['extra_pairs']} 对输出，涉及 {extra.get('logs',0):,} 条完整记录、"
+            f"{extra.get('trees',0):,} 棵树、{extra.get('nodes',0):,} 个节点。"
+            '快照截止点、配对和逐组回读见 `evidence/oracles/additional.json`。']
     lines+=['','统计和后代集合的独立核对见 `evidence/oracles/real.json` 和 `evidence/oracles/io-audit`。'
         '原版对照使用固定回归输入，真实数据的全量校验与原版发行包对照分别统计。','',
         '四个执行入口逐案检查的结果见 `evidence/parity.json`。']
     lines.extend(f"- {n} 例 {scope}" for scope,n in d['interface_scopes'].items())
     s=desk['scale']
-    lines+=['',f"桌面原生截图在 `evidence/desktop-ice` 和 `evidence/desktop-controls`。"
+    publication=desk['publication']
+    lines+=['',f"出版预览和交互视图共导出 {publication['svgPdfPairs']} 对 SVG 与 PDF，"
+        f"核验 {publication['panels']} 个等轴长绘图区和 {publication['operations']:,} 次绘图操作。"
+        '浏览器使用生成的分类与连续变量测试输入，双主题逐项检查见 `evidence/publication/report.json`。','',
+        f"桌面原生截图在 `evidence/desktop-ice` 和 `evidence/desktop-controls`。"
         f"检查了 {desk['resizes']} 种窗口与详情组合、{len(desk['navigation'])} 个导航入口。"
-        '截图使用按种子生成并由 Rust 计算的输入，真实数据核验只存匿名数值比较。'
+        '真实日志使用匿名文件名。参数拖选和标签切换的原生截图、录屏见 `evidence/desktop-interaction`。'
+        '终端多文件、全列监控和 Tracer 操作见 `evidence/terminal-gallery`。','',
         f"百万行、32 列输入 {s['input_bytes']:,} 字节，启动 {s['startup_s']:.3f} 秒，"
         f"选择参数就绪 {s['selected_ready_s']:.3f} 秒，全部列就绪 {s['all_ready_s']:.3f} 秒，"
         f"取消应答 {s['cancel_ack_ms']:.2f} 毫秒，桌面进程组采样峰值 {s['memory']['peak_kib']:,} KiB。"
@@ -988,6 +1128,12 @@ def report_text(d,head,command):
     lines+=['','固定拓扑对全部节点计算精确统计，两个内存预算下输出摘要一致。故意改变后代集合时拒绝发布。']
     lines.extend(f"- {r['tips']:,} 叶 × {r['draws']} 棵，RSS 峰值分别为 {r['rss_kib'][0]:,} 与 "
                  f"{r['rss_kib'][1]:,} KiB。" for r in stress['fixed'])
+    many=stress['many']
+    lines+=['',f"25,001 叶 × 10,000 棵的固定拓扑输入去除 1,000 棵后，用 256 MiB 工作预算分 "
+            f"{many['batches']} 批汇总。程序用时 {many['wall_s']:.2f} 秒，峰值 RSS {many['rss_kib']:,} KiB，"
+            f"程序临时文件峰值 {many['temporary_bytes']:,} 字节。另行核验全部 50,001 个节点和 "
+            f"{many['checked']:,} 个数值，最大归一化误差为 {many['max_error']:.4g}。"
+            '独立校验器的临时用量和计时另记在 `evidence/fixed-many/summary.json`。']
     lines+=['',f"十万叶乘十万棵流水线完成 {soak['blocks']} 个分块和独立回读，重复校验首个断点块，"
         f"共 {soak['total_bytes']:,} 字节、{soak['total_edges']:,} 条边，Sophy 峰值 {soak['peak_rss_kib']:,} KiB。"
         '分区容量估算见 `evidence/capacity.json`，RF 全配对的三个规模见 `evidence/tree-ess`。'
@@ -997,6 +1143,11 @@ def report_text(d,head,command):
         f"另用解压包启动桌面端，双链烧入后核对 {delivery['desktop_fields']} 个字段，导出与 CLI 逐字节一致。"]
     if delivery['windows']:
         win=delivery['windows']
+        modes=win['motion']['modes']
+        lines+=['',f"Windows 下以 7 条链、8,827 个保留样本验证快速点击、按住、松开和下拉菜单展开与关闭。"
+                f"标准、应用内减少动效、WebView2 模拟系统减少动效分别采集 {modes['on']['frames']}、"
+                f"{modes['off']['frames']} 和 {modes['system']['frames']} 帧。"
+                '原速视频、时间戳与关键帧见 `evidence/windows-motion`。','']
         lines.append(f"Windows GNU x64 交叉构建后实际在 Windows {win['release']}、WebView2 {win['engine']} 执行，"
                      '核对七类命令及从 Windows 桌面经 OpenSSH 到 Linux 的回环测试。'
                      '六类结果逐字节相同。监控只单独记录每次运行的 observed_seconds，核实两值有限且非负，'
