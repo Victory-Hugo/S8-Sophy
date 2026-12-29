@@ -21,7 +21,9 @@ pub(super) struct Statements {
     depth: usize,
     quote: u8,
     escape: bool,
-    directive: bool,
+    // 0 when parsing statements, 1..=6 while recognizing "#NEXUS", 7
+    // while ignoring a line directive such as Delphy's invocation string.
+    directive: usize,
     have_text: bool,
     previous: u8,
 }
@@ -31,12 +33,26 @@ impl Statements {
     }
     #[inline]
     fn delimiter(&mut self, b: u8) -> Result<bool> {
-        if self.directive {
+        if self.directive != 0 {
             if matches!(b, b'\n' | b'\r') {
-                self.directive = false;
-                self.have_text = false
+                self.directive = 0;
+                self.have_text = false;
+                return Ok(false);
             }
-            return Ok(false);
+            if self.directive == MAGIC.len() && after_magic(b) {
+                self.directive = 0;
+                self.have_text = false;
+            } else {
+                self.directive = if MAGIC
+                    .get(self.directive)
+                    .is_some_and(|next| next.eq_ignore_ascii_case(&b))
+                {
+                    self.directive + 1
+                } else {
+                    MAGIC.len() + 1
+                };
+                return Ok(false);
+            }
         }
         if self.quote != 0 {
             if self.escape {
@@ -50,7 +66,7 @@ impl Statements {
             return Ok(false);
         }
         if b == b'#' && !self.have_text && self.depth == 0 {
-            self.directive = true;
+            self.directive = 1;
             return Ok(false);
         }
         if matches!(b, b'\n' | b'\r') {
@@ -94,11 +110,22 @@ impl Statements {
     ) -> Result<bool> {
         let mut start = 0;
         let mut i = 0;
+        // Retain the original bytes and offsets, but the initial UTF-8 BOM
+        // must not suppress a directive on the first line. It can straddle
+        // any number of the caller's chunks.
+        const BOM: &[u8] = b"\xef\xbb\xbf";
+        if self.offset == 0 && BOM.starts_with(&self.pending) {
+            i = bytes
+                .iter()
+                .zip(&BOM[self.pending.len()..])
+                .take_while(|(a, b)| a == b)
+                .count();
+        }
         let mut plain_end = 0;
         while i < bytes.len() {
             // Skip expensive quote and directive handling in runs containing
             // neither. Avoid re-scanning the rest of a buffer at every ';'.
-            if i >= plain_end && self.quote == 0 && !self.directive {
+            if i >= plain_end && self.quote == 0 && self.directive == 0 {
                 plain_end =
                     memchr::memchr3(b'\'', b'"', b'#', &bytes[i..]).map_or(bytes.len(), |n| i + n);
             }
@@ -186,6 +213,10 @@ impl Statements {
         Ok(())
     }
 }
+const MAGIC: &[u8] = b"#NEXUS";
+fn after_magic(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'[' | b';')
+}
 #[inline]
 fn quote_in_comment(previous: u8, b: u8) -> bool {
     previous.is_ascii_whitespace()
@@ -228,9 +259,21 @@ impl<'a> Cursor<'a> {
             self.pos += 1;
         }
     }
-    pub fn until_newline(&mut self) {
+    pub fn directive(&mut self) {
         let rest = &self.s[self.pos..];
-        self.pos += rest.find(['\n', '\r']).unwrap_or(rest.len())
+        self.pos += if rest
+            .as_bytes()
+            .get(..MAGIC.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(MAGIC))
+            && rest
+                .as_bytes()
+                .get(MAGIC.len())
+                .is_none_or(|&b| after_magic(b))
+        {
+            MAGIC.len()
+        } else {
+            rest.find(['\n', '\r']).unwrap_or(rest.len())
+        }
     }
     pub fn skip(&mut self) -> Result<()> {
         loop {
@@ -239,7 +282,7 @@ impl<'a> Cursor<'a> {
                 Some(b'[') => {
                     self.comment()?;
                 }
-                Some(b'#') => self.until_newline(),
+                Some(b'#') => self.directive(),
                 _ => break,
             }
         }
@@ -337,6 +380,8 @@ mod tests {
     fn fast_scanner_matches_scalar_for_all_chunk_boundaries() -> Result<()> {
         let patterns = [
             "#NEXUS\r\nBegin trees;   #not-a-directive\n  # invocation ; [\r\n",
+            "#nExUs Begin trees;tree t=(a,b);end;",
+            "#Nexus[header;]begin trees;\n#NEXUS-extra ; [\ntree t=(a,b);end;",
             "Translate 1 'A;B''C', 2 'δ';tree STATE_7 = [&R] (1[&x={\";]\",3}]:1, 2:2); End;",
             "  [a; [nested] D'Artagnan] 'A;B'; [\n'x]y'] [z] ; ; # comment\n",
             "tree t=[&R](a:[&x={\"a\\\";]\", 'q''[r;s'}]0, [;]'b,b':0);",

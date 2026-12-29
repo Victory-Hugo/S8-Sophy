@@ -122,7 +122,7 @@ impl Taxa {
     #[inline]
     fn resolve(&mut self, token: &str, quoted: bool, gen_id: usize) -> Result<usize> {
         let id = if !quoted && !self.translate.is_empty() {
-            let fast = if token.starts_with('0') && token.len() > 1 {
+            let fast = if token.starts_with('+') || token.starts_with('0') && token.len() > 1 {
                 None
             } else {
                 token
@@ -140,6 +140,7 @@ impl Taxa {
         } else if !self.frozen {
             self.add(token)?
         } else if !quoted && self.translate.is_empty() && self.declared.is_some() {
+            ensure!(!token.starts_with(['+', '0']), "unknown leaf");
             token
                 .parse::<usize>()
                 .ok()
@@ -172,16 +173,38 @@ struct Document {
     count: usize,
     taxa: Taxa,
 }
+fn require_rooted(comment: &str) -> Result<()> {
+    ensure!(
+        !comment[1..comment.len() - 1]
+            .trim()
+            .eq_ignore_ascii_case("&U"),
+        "unrooted tree is unsupported"
+    );
+    Ok(())
+}
+/// The flag may be attached to the TREE command or its right-hand side.
+/// Only tree-level flags carry meaning here. Ordinary properties on nodes
+/// and edges are opaque to the combiner.
+fn skip_tree_prefix(c: &mut Cursor<'_>) -> Result<()> {
+    loop {
+        c.spaces();
+        match c.peek() {
+            Some(b'#') => c.directive(),
+            Some(b'[') => require_rooted(c.comment()?)?,
+            _ => return Ok(()),
+        }
+    }
+}
 impl Document {
     fn classify<'a>(&mut self, offset: u64, s: &'a str) -> Result<Option<Record<'a>>> {
         let mut c = Cursor::new(s.strip_suffix(';').context("tree missing semicolon")?);
         c.spaces();
         while c.peek() == Some(b'#') {
-            c.until_newline();
+            c.directive();
             c.spaces()
         }
         let before = c.pos;
-        c.skip()?;
+        skip_tree_prefix(&mut c)?;
         if c.eof() {
             return Ok(None);
         }
@@ -254,9 +277,11 @@ impl Document {
                 }
                 bail!("expected a tree or NEXUS declaration")
             }
-            c.skip()?;
-            c.take(b'*');
-            let id = c.next()?;
+            skip_tree_prefix(&mut c)?;
+            if c.take(b'*') {
+                skip_tree_prefix(&mut c)?;
+            }
+            let id = c.word()?;
             if id
                 .get(..6)
                 .is_some_and(|p| p.eq_ignore_ascii_case("state_"))
@@ -268,7 +293,7 @@ impl Document {
                 explicit_state = true;
             }
             after_id = c.pos;
-            c.skip()?;
+            skip_tree_prefix(&mut c)?;
             ensure!(c.take(b'='), "expected '=' after tree name");
             body = c.pos;
         }
@@ -337,10 +362,7 @@ fn decode_into<const BUILD: bool, const ATTRS: bool, const PACK: bool>(
             while c.peek() == Some(b'[') {
                 let pos = c.pos;
                 let comment = c.comment()?;
-                ensure!(
-                    !comment.eq_ignore_ascii_case("[&U]"),
-                    "unrooted tree is unsupported"
-                );
+                require_rooted(comment)?;
                 token(pos, c.pos, Token::Comment)?;
                 if ATTRS && !comment.eq_ignore_ascii_case("[&R]") {
                     if BUILD {

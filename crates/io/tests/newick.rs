@@ -48,6 +48,35 @@ fn all_chunk_boundaries() -> Result<()> {
     Ok(())
 }
 #[test]
+fn nexus_magic_and_bom_are_tokens_across_chunk_boundaries() -> Result<()> {
+    for start in [
+        "#NEXUS ",
+        "#nExUs[pre;amble]",
+        "#NEXUS;",
+        "\u{feff}#nexus\t",
+        "\u{feff}# Invocation: don't parse me; [[[ \r\n#NEXUS ",
+        "#NEXUS-extra ignore this ; [\n#nexus\r\n",
+    ] {
+        let input = format!(
+            "{start}Begin trees;Translate 1 A, +1 B, 01 C;tree * STATE_7 = [&R] (+1:0,01:1,1:2);End;"
+        );
+        for size in 1..=input.len() {
+            let mut decoder = Decoder::default();
+            for chunk in input.as_bytes().chunks(size) {
+                decoder.push(chunk, |tree| {
+                    assert_eq!(tree.state, 7);
+                    assert_eq!(names(&tree), ["B", "C", "A"]);
+                    Ok(())
+                })?;
+            }
+            decoder.finish()?;
+            assert_eq!(decoder.count(), 1);
+            assert_eq!(decoder.offset(), input.len() as u64);
+        }
+    }
+    Ok(())
+}
+#[test]
 fn same_translated_shards() -> Result<()> {
     let p = Path::new("../../tests/fixtures/inputs");
     let ctx = Context::default();
@@ -81,6 +110,11 @@ fn invalid_input() {
         "",
         "([&U]a,b);",
         "[&U](A,B);",
+        "[ &u ] tree x=(A,B);",
+        "tree [&U] x=(A,B);",
+        "tree * [ &U ] x=(A,B);",
+        "tree x [ &u ] = [&R](A,B);",
+        "tree x = [&R] [ &u ] (A,B);",
         "utree x=(1,2);",
         "(A,A);",
         "(A,B);(A,C);",
