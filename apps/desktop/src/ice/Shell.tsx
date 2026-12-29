@@ -210,6 +210,7 @@ export function useDividers(root: RefObject<HTMLDivElement | null>, active: bool
     }
   }, [root, active])
   return useCallback(() => {
+    window.dispatchEvent(new Event("sophy:reset-tracer"))
     if (api.current) api.current.reset()
     else
       try {
@@ -226,7 +227,7 @@ function available(frame: unknown) {
 
 // Selecting another parameter or receiving progress should only affect the
 // toolbar when one of its visible fields or command states actually changed.
-function toolbarState({
+export function toolbarState({
   w,
   job,
   result,
@@ -242,6 +243,7 @@ function toolbarState({
 }: ReturnType<typeof get>) {
   const live = w.screen === "Monitor" && w.follow
   const trace = w.screen === "Traces" && !publication
+  const estimates = trace && (w.tracerTab ?? "estimates") === "estimates" && w.selected.length > 1
   const ready =
     !!catalog &&
     !manual &&
@@ -250,7 +252,8 @@ function toolbarState({
     !needsInterval(w) &&
     (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
     (action(w) !== "trace" || w.selected.length > 0) &&
-    (!trace || (!pending && job?.status === "ready" && !!result)) &&
+    (!trace || w.tracerTab !== "joint" || w.selected.length > 1) &&
+    (!trace || estimates || (!pending && job?.status === "ready" && !!result)) &&
     (!live ||
       (mode === "watch" && available(result?.data) && !!job && ["ready", "watching"].includes(job.status)))
   const project = w.name === "Untitled project" && !w.logs.length && !w.trees.length ? "Workspace" : w.name

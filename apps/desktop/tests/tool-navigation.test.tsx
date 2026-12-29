@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { TooltipProvider } from "../src/components/ui/tooltip"
-import { Navigation, Toolbar, useAppearance } from "../src/ice/Shell"
+import { get } from "../src/lib/store"
+import type { Catalog } from "../src/lib/engine"
+import { Navigation, Toolbar, toolbarState, useAppearance } from "../src/ice/Shell"
 
 vi.mock("../src/ui/panels.js", () => ({}))
 
@@ -42,5 +44,27 @@ describe("Tool navigation", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it("enables table exports without a foreground job and requires two traces in Joint", () => {
+    const base = get()
+    const w = {
+      ...base.w,
+      screen: "Traces" as const,
+      logs: [{ path: "one.log", enabled: true }],
+      selected: ["a", "b"],
+    }
+    const state = { ...base, w, catalog: {} as Catalog }
+    expect(toolbarState(state).ready).toBe(true)
+    expect(toolbarState({ ...state, publication: true }).ready).toBe(true)
+    expect(toolbarState({ ...state, w: { ...w, selected: ["a"] } }).ready).toBe(false)
+    expect(toolbarState({ ...state, error: "error" }).ready).toBe(false)
+    const finished = {
+      ...state,
+      job: { status: "ready" } as NonNullable<typeof state.job>,
+      result: { data: [], text: null, offset: 0, pages: 1 },
+    }
+    expect(toolbarState({ ...finished, w: { ...w, tracerTab: "joint", selected: ["a"] } }).ready).toBe(false)
+    expect(toolbarState({ ...finished, w: { ...w, tracerTab: "joint" } }).ready).toBe(true)
   })
 })
