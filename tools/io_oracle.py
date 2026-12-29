@@ -1,7 +1,8 @@
-"""Independent structural checks for the finite synthetic compatibility suite.
+"""Independent checks for the compatibility suite and the local Delphy dialect.
 
-These routines deliberately accept only the synthetic labels, numeric cells and
-metadata emitted by io_compare.py. No production input is handled with regexes.
+Only numeric cells, numeric tree tokens and simple annotation syntax are
+accepted. io_audit supplies one complete lexical tree statement at a time.
+These validation routines are never called by the Rust application.
 """
 import csv, re
 from decimal import Decimal
