@@ -29,8 +29,13 @@ pub(super) struct Report {
     pub segments: usize,
     pub interval_changes: usize,
     pub origin: Option<i128>,
+    pub source_width: usize,
     pub width: usize,
+    /// Output position -> zero-based source position. Includes the state
+    /// column for logs and addresses label ordinals, not Translate codes.
     pub order: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub delphy_columns: Vec<crate::delphy::Meaning>,
     pub warnings: Vec<String>,
 }
 pub(super) struct Selection<'a, 'b> {
@@ -106,8 +111,10 @@ impl<'a, 'b> Selection<'a, 'b> {
             segments: 1,
             interval_changes: 0,
             origin: None,
+            source_width: 0,
             width: 0,
             order: vec![],
+            delphy_columns: vec![],
             warnings: vec![],
         };
         Ok(Self {

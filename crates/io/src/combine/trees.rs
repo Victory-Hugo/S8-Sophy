@@ -230,9 +230,14 @@ pub(super) fn write(
                     labels.header(path, rec.offset, (&taxa.names, taxa.direct_codes()), opt, w)?
                 }
                 order = labels.indices(taxa)?;
-                sel.report.width = order.len();
                 if opt.preview {
-                    sel.report.order = order.clone()
+                    let report = &mut sel.report;
+                    report.source_width = order.len();
+                    report.width = order.len();
+                    report.order.resize(order.len(), 0);
+                    for (source, &destination) in order.iter().enumerate() {
+                        report.order[destination] = source
+                    }
                 }
             }
             if let Some(state) = output {

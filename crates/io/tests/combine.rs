@@ -233,6 +233,86 @@ fn column_units_follow_projection_and_reordered_inputs() -> Result<()> {
     assert_eq!(result.matches("units").count(), 1);
     Ok(())
 }
+#[test]
+fn preview_maps_output_positions_back_to_original_columns_and_taxa() -> Result<()> {
+    use serde_json::{Value, json};
+    use sophy_model::Format;
+    let dir = tempdir()?;
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let base = with(req(&[&a, &b]), &[("preview", "true"), ("renumber", "true")]);
+    fs::write(
+        &a,
+        "state\tnumMuts\tlikelihood_really_logG\tage(root)\tother\n0\t2\t-5\t2020\tX\n",
+    )?;
+    fs::write(
+        &b,
+        "state\tother\tage(root)\tnumMuts\tlikelihood_really_logG\n10\tY\t2021\t1\t-4\n",
+    )?;
+    let mut request = base.clone();
+    request.columns = vec!["age(root)".into(), "likelihood_really_logG".into()];
+    let preview: Value = serde_json::from_str(&execute(&request)?)?;
+    let chains = &preview["chains"];
+    for (row, wanted) in [(0, [0, 3, 2]), (1, [0, 2, 4])] {
+        assert_eq!(chains[row]["source_width"], 5);
+        assert_eq!(chains[row]["width"], 3);
+        assert_eq!(chains[row]["order"], json!(wanted));
+        assert_eq!(
+            chains[row]["delphy_columns"],
+            json!(["state", "calendar_year", "log_g"])
+        );
+    }
+    request.format = Format::Tsv;
+    let text = execute(&request)?;
+    let t = table(&text);
+    for row in 0..2 {
+        assert_eq!(t[row + 1].len(), t[0].len());
+        for field in ["width", "order", "source_width", "delphy_columns"] {
+            let index = t[0].iter().position(|&x| x == field).unwrap();
+            let value: Value = serde_json::from_str(t[row + 1][index])?;
+            assert_eq!(value, chains[row][field]);
+        }
+    }
+    request.options.remove("preview");
+    request.format = Format::Native;
+    assert_eq!(
+        execute(&request)?,
+        "state\tage(root)\tlikelihood_really_logG\n0\t2020\t-5\n1\t2021\t-4\n"
+    );
+
+    // An asymmetric cycle distinguishes the map from its inverse. The
+    // second trees block changes codes, but not source label ordinals.
+    fs::write(
+        &a,
+        "#NEXUS Begin trees;Translate 1 A, 2 B, 3 C;tree STATE_1=(1,(2,3));End;",
+    )?;
+    fs::write(
+        &b,
+        "#NEXUS Begin trees;Translate 1 B, 2 C, 3 A;tree STATE_2=(3,(1,2));End;\
+         Begin trees;Translate 1 C, 2 A, 3 B;tree STATE_3=(2,(3,1));End;",
+    )?;
+    let preview: Value = serde_json::from_str(&execute(&base)?)?;
+    let chains = &preview["chains"];
+    assert_eq!(chains[0]["order"], json!([0, 1, 2]));
+    assert_eq!(chains[1]["order"], json!([2, 0, 1]));
+    assert_eq!(chains[1]["source_width"], 3);
+    assert_eq!(chains[1]["width"], 3);
+    assert!(chains[1].get("delphy_columns").is_none());
+    let mut request = base;
+    request.options.remove("preview");
+    let merged = newick::parse(&execute(&request)?)?;
+    assert_eq!(merged.len(), 3);
+    for tree in merged {
+        let leaves: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|node| node.children.is_empty())
+            .map(|node| node.label.as_str())
+            .collect();
+        assert_eq!(leaves, ["A", "B", "C"]);
+    }
+    Ok(())
+}
 
 #[test]
 fn tabs_inside_quoted_states_are_not_column_separators() -> Result<()> {
