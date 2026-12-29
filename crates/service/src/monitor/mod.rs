@@ -329,7 +329,7 @@ fn tree_path(p: &Path) -> bool {
     p.extension().and_then(|x| x.to_str()).is_some_and(|s| {
         matches!(
             s.to_lowercase().as_str(),
-            "trees" | "tree" | "nex" | "nexus" | "nwk" | "newick"
+            "trees" | "tree" | "tre" | "nex" | "nexus" | "nwk" | "newick"
         )
     })
 }

@@ -413,3 +413,38 @@ fn revoked_read_access_on_idle_file_is_checked_before_claiming_no_change() -> Re
     }
     Ok(())
 }
+
+#[test]
+fn tre_files_and_gzip_magic_are_identified_even_when_the_header_is_split() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let tree = d.path().join("chain.TrE");
+    let log = d.path().join("compressed.log");
+    fs::write(&tree, "tree STATE_9007199254740993 = (a:1,b:1);\n")?;
+    fs::write(&log, [0x1f])?;
+    let mut task = Request {
+        action: Action::Monitor,
+        inputs: vec![tree.clone(), log.clone()],
+        options: [("follow".into(), "true".into())].into(),
+        ..Default::default()
+    };
+    let ctx = Context::default();
+    let mut monitor = Monitor::new(&task)?;
+    let frame = monitor.poll(&ctx)?.unwrap();
+    assert_eq!(frame.chains[0]["tree_latest"], 9007199254740993_i64);
+    assert!(frame.cutoffs[0].log.is_none());
+    assert_eq!(frame.chains[1]["status"], "waiting");
+
+    put(&log, &[0x8b, 8, 0])?;
+    put(&tree, b"tree STATE_9007199254740994 = (b:1,a:1);\n")?;
+    let frame = monitor.poll(&ctx)?.unwrap();
+    assert_eq!(frame.chains[0]["tree_count"], 2);
+    assert_eq!(frame.chains[1]["status"], "failed");
+    assert!(frame.chains[1]["error"].as_str().unwrap().contains("gzip"));
+    assert_eq!(frame.cutoffs[1].log.as_ref().unwrap().bytes, 0);
+
+    task.options.clear();
+    task.inputs = vec![log];
+    let error = Monitor::new(&task)?.poll(&ctx).unwrap_err();
+    assert!(error.to_string().contains("uncompressed input"));
+    Ok(())
+}
