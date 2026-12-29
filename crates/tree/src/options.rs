@@ -1,0 +1,386 @@
+use anyhow::{Context as _, Result, bail, ensure};
+use serde::Serialize;
+use sophy_model::{Action, Compat, Request, Spec};
+use std::path::Path;
+
+pub const SPECS: &[Spec] = &[
+    Spec::new(
+        "topology",
+        "METHOD",
+        "mcc (default, X hipstr), mscc, hipstr, mrhipstr, majority or target",
+    ),
+    Spec::new(
+        "heights",
+        "METHOD",
+        "mean (default, FX ca), median, keep or ca (all-tree MRCA)",
+    ),
+    Spec::new(
+        "target",
+        "TREE",
+        "Use this single target tree instead of searching the posterior",
+    ),
+    Spec::new(
+        "reference",
+        "TREE",
+        "Compare to one reference tree, excluded from posterior counts",
+    ),
+    Spec::new(
+        "metrics",
+        "TSV",
+        "Export eight X tree distances to the final annotated target",
+    ),
+    Spec::new(
+        "limit-frequency",
+        "PROB",
+        "Minimum posterior probability for trait summaries in [0,1], default 0",
+    ),
+    Spec::new(
+        "limit-count",
+        "N",
+        "Minimum observations for trait summaries, default 1",
+    ),
+    Spec::new(
+        "hpd-intervals",
+        "PROBS",
+        "Comma-separated height probability masses in (0,1], default 0.95",
+    ),
+    Spec::new(
+        "hpd-limit",
+        "N",
+        "Minimum observations for height intervals, default 1 (X 10)",
+    ),
+    Spec::new(
+        "kde",
+        "",
+        "Estimate node height densities using a Gaussian kernel",
+    ),
+    Spec::new(
+        "kde-count",
+        "N",
+        "KDE subdivisions, minimum 3, default 100. X uses N as the sample threshold",
+    ),
+    Spec::new(
+        "kde-limit",
+        "N",
+        "KDE minimum samples, default 200 (X reserves this for interval queries)",
+    ),
+    Spec::new(
+        "hpd2d",
+        "PROBS",
+        "Comma-separated bivariate HPD masses in (0,1), default 0.80",
+    ),
+    Spec::new(
+        "no-hpd2d",
+        "",
+        "Only compute marginal intervals for two-dimensional traits",
+    ),
+    Spec::new(
+        "no-sa",
+        "",
+        "Treat zero-length tip branches as ordinary edges",
+    ),
+    Spec::new(
+        "force-discrete",
+        "",
+        "Summarize integer traits as categorical",
+    ),
+    Spec::new(
+        "low-memory",
+        "",
+        "Partition summaries and re-read input with exact statistics",
+    ),
+    Spec::new(
+        "nexus-header",
+        "",
+        "Write TAXA and TRANSLATE blocks (automatic in FX)",
+    ),
+    Spec::new(
+        "tree-output",
+        "PATH",
+        "Also export the annotated NEXUS tree",
+    ),
+    Spec::new(
+        "clade-report",
+        "TSV",
+        "Export observed clade counts and support, including minority clades",
+    ),
+    Spec::new(
+        "tree-summary",
+        "JSON",
+        "Export effective settings, retained ranges, warnings and resource counters",
+    ),
+    Spec::new(
+        "compact-clades",
+        "",
+        "Emit clade IDs and children instead of expanding descendant sets",
+    ),
+    Spec::new(
+        "services",
+        "",
+        "List tree topology and height services with no analysis",
+    ),
+    Spec::new(
+        "version-file",
+        "XML",
+        "Read a BEAST.app 2.7.8 service allowlist; external plugins are not loaded",
+    ),
+    Spec::new(
+        "matrix",
+        "TSV",
+        "Treetrace only. Export the ordered symmetric RF matrix",
+    ),
+    Spec::new(
+        "block-size",
+        "N",
+        "Treetrace only. Pairwise distance tile width, default 64",
+    ),
+    Spec::new(
+        "clade-sources",
+        "TSV",
+        "Treetrace only. Export exact chain, sample and original state for clade occurrences",
+    ),
+];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Topology {
+    Mcc,
+    Mscc,
+    Hipstr,
+    Mrhipstr,
+    Majority,
+    Target,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Heights {
+    Mean,
+    Median,
+    Keep,
+    Ca,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Settings {
+    pub compat: Compat,
+    pub topology: Topology,
+    pub heights: Heights,
+    pub min_frequency: f64,
+    pub min_count: usize,
+    pub hpd: Vec<f64>,
+    pub min_hpd: usize,
+    pub kde: bool,
+    pub kde_steps: usize,
+    pub min_kde: usize,
+    pub bivariate: Vec<f64>,
+    pub sampled_ancestors: bool,
+    pub discrete: bool,
+    pub low_memory: bool,
+    pub full_header: bool,
+    pub compact: bool,
+    pub block: usize,
+}
+const SERVICES: &[(&str, &str, &str)] = &[
+    ("topology", "MCC", "MCCTopologyService"),
+    ("topology", "MSCC", "MaxSumCladeCrediblityTopologyService"),
+    ("topology", "target", "UserTargetTreeTopologyService"),
+    ("height", "mean", "MeanNodeHeightService"),
+    ("height", "median", "MedianNodeHeightService"),
+    ("height", "keep", "KeepHeightsNodeHeightsService"),
+    ("height", "CA", "CommonAncestorNodeHeigtService"),
+];
+
+pub(crate) fn services(r: &Request) -> Result<Vec<(&'static str, &'static str, &'static str)>> {
+    if let Some(file) = r.opt("version-file") {
+        let data = std::fs::read_to_string(file).context("read tree service allowlist")?;
+        let listed: Vec<_> = SERVICES
+            .iter()
+            .copied()
+            .filter(|(_, _, class)| {
+                let name = format!("beastfx.app.treeannotator.services.{class}");
+                data.split(['"', '\'']).any(|token| token == name)
+            })
+            .collect();
+        ensure!(
+            !listed.is_empty(),
+            "no recognized BEAST.app topology or height service in version file"
+        );
+        Ok(listed)
+    } else {
+        Ok(SERVICES.to_vec())
+    }
+}
+
+impl Settings {
+    pub(crate) fn read(r: &Request) -> Result<Self> {
+        let x = r.compat == Compat::Beastx;
+        let fx = r.compat == Compat::Beast2;
+        ensure!(
+            r.compat != Compat::Tracer,
+            "tree summaries require sophy, beastx or beast2"
+        );
+        let trace = r.action == Action::Treetrace;
+        for s in SPECS.iter().filter(|s| r.opt(s.name).is_some()) {
+            let key = s.name;
+            let trace_only = matches!(key, "matrix" | "block-size" | "clade-sources");
+            let shared = matches!(
+                key,
+                "reference"
+                    | "tree-summary"
+                    | "compact-clades"
+                    | "low-memory"
+                    | "no-sa"
+                    | "clade-report"
+                    | "services"
+                    | "version-file"
+            );
+            ensure!(
+                shared || trace == trace_only,
+                "--{key} is not available for {}",
+                r.action
+            );
+            if s.value.is_empty() {
+                ensure!(
+                    matches!(r.opt(key), Some("true" | "false")),
+                    "--{key} expects true or false"
+                );
+            }
+        }
+        let target = r.opt("target").is_some();
+        let method = r.opt("topology").unwrap_or(if target {
+            "target"
+        } else if x {
+            "hipstr"
+        } else {
+            "mcc"
+        });
+        let topology = match method.to_ascii_lowercase().as_str() {
+            "mcc" | "maximum clade credibility tree" => Topology::Mcc,
+            "mscc" | "maximum sum of clade credibilities" => Topology::Mscc,
+            "hipstr" => Topology::Hipstr,
+            "mrhipstr" => Topology::Mrhipstr,
+            "majority" | "consensus" => Topology::Majority,
+            "target" | "user target tree" => Topology::Target,
+            _ => bail!(
+                "unknown or external topology service '{method}'; use --services to list supported methods"
+            ),
+        };
+        ensure!(
+            target == (topology == Topology::Target),
+            "--topology target requires --target FILE and cannot be combined with a search method"
+        );
+        ensure!(
+            !fx || matches!(topology, Topology::Mcc | Topology::Mscc | Topology::Target),
+            "BEAST.app supports mcc, mscc and target; choose --compat sophy for other methods"
+        );
+        ensure!(
+            !x || !matches!(topology, Topology::Mscc),
+            "BEAST X has no MSCC service; choose --compat sophy or beast2"
+        );
+        let set = r.opt("heights").unwrap_or(if fx { "ca" } else { "mean" });
+        let heights = match set.to_ascii_lowercase().as_str() {
+            "mean" | "mean heights" => Heights::Mean,
+            "median" | "median heights" => Heights::Median,
+            "keep" | "keep target heights" => Heights::Keep,
+            "ca" | "mrca" | "common ancestor heights" => Heights::Ca,
+            _ => bail!("unknown height service '{set}'; choose mean, median, keep or ca"),
+        };
+        ensure!(
+            heights != Heights::Keep
+                || matches!(topology, Topology::Mcc | Topology::Mscc | Topology::Target),
+            "a reconstructed topology has no heights to keep"
+        );
+        if r.opt("version-file").is_some() {
+            let allowed = services(r)?;
+            let has = |key: &str| allowed.iter().any(|(_, s, _)| s.eq_ignore_ascii_case(key));
+            ensure!(
+                has(&format!("{topology:?}")) && has(&format!("{heights:?}")),
+                "requested topology or height service absent from --version-file"
+            );
+        }
+        let number = |key: &str, default: usize, min: usize| -> Result<usize> {
+            let v = r
+                .opt(key)
+                .map(str::parse)
+                .transpose()
+                .with_context(|| format!("invalid --{key}"))?
+                .unwrap_or(default);
+            ensure!(v >= min, "--{key} must be at least {min}");
+            Ok(v)
+        };
+        let levels = |key: &str, default: &str, allow_one: bool| -> Result<Vec<f64>> {
+            let mut result = vec![];
+            for s in r.opt(key).unwrap_or(default).split(',') {
+                let p = s
+                    .trim()
+                    .parse::<f64>()
+                    .with_context(|| format!("invalid probability for --{key}"))?;
+                ensure!(
+                    p > 0. && (p < 1. || (p == 1. && allow_one)),
+                    "invalid probability {p} for --{key}"
+                );
+                ensure!(!result.contains(&p), "duplicate probability for --{key}");
+                result.push(p);
+            }
+            Ok(result)
+        };
+        let min_frequency = r
+            .opt("limit-frequency")
+            .unwrap_or("0")
+            .parse::<f64>()
+            .context("invalid --limit-frequency")?;
+        ensure!(
+            (0.0..=1.0).contains(&min_frequency),
+            "--limit-frequency must be in [0,1]"
+        );
+        ensure!(
+            !r.flag("no-hpd2d") || r.opt("hpd2d").is_none(),
+            "--no-hpd2d conflicts with --hpd2d"
+        );
+        let kde_count = number("kde-count", 100, 3)?;
+        let kde_limit = number("kde-limit", 200, 1)?;
+        let mut paths = vec![];
+        if let Some(p) = &r.output {
+            paths.push(p.as_path());
+        }
+        for key in [
+            "matrix",
+            "metrics",
+            "tree-output",
+            "clade-report",
+            "tree-summary",
+            "clade-sources",
+        ] {
+            if let Some(p) = r.opt(key).map(Path::new) {
+                ensure!(!p.try_exists()?, "--{key} destination exists");
+                ensure!(
+                    !paths.contains(&p),
+                    "--{key} duplicates another output path"
+                );
+                paths.push(p);
+            }
+        }
+        Ok(Self {
+            compat: r.compat,
+            topology,
+            heights,
+            min_frequency,
+            min_count: number("limit-count", 1, 0)?,
+            hpd: levels("hpd-intervals", "0.95", true)?,
+            min_hpd: number("hpd-limit", if x { 10 } else { 1 }, 1)?,
+            kde: r.flag("kde") || r.opt("kde-count").is_some() || r.opt("kde-limit").is_some(),
+            kde_steps: if x { 100 } else { kde_count },
+            min_kde: if x { kde_count } else { kde_limit },
+            bivariate: if r.flag("no-hpd2d") {
+                vec![]
+            } else {
+                levels("hpd2d", "0.8", false)?
+            },
+            sampled_ancestors: fx && !r.flag("no-sa"),
+            discrete: r.flag("force-discrete"),
+            low_memory: r.flag("low-memory"),
+            full_header: fx || r.flag("nexus-header"),
+            compact: r.flag("compact-clades"),
+            block: number("block-size", 64, 1)?,
+        })
+    }
+}
