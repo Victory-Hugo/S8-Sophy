@@ -72,7 +72,33 @@ page.on("console", (msg) => {
   if (msg.type() === "error") faults.push(msg.text())
 })
 page.setDefaultTimeout(7500)
-await page.exposeFunction("realWorker", send)
+// The engine processes the real request before this gate delays one IPC
+// reply. A newer request can finish first, as can happen over SSH.
+let gate
+function withholdNextPage() {
+  let release
+  const held = new Promise((resolve) => {
+    release = resolve
+  })
+  const intercepted = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("No page to withhold")), 7500)
+    gate = async () => {
+      clearTimeout(timer)
+      resolve()
+      await held
+    }
+  })
+  return { intercepted, release }
+}
+await page.exposeFunction("realWorker", async (request) => {
+  const reply = await send(request)
+  if (gate && request.op === "page") {
+    const intercept = gate
+    gate = undefined
+    await intercept()
+  }
+  return reply
+})
 await page.addInitScript(() => {
   const handlers = []
   const listeners = new Map()
@@ -123,6 +149,19 @@ const step = (name) => {
 }
 const drop = (paths) => page.evaluate((p) => window.dropFiles(p), paths)
 const switchView = async (name, value) => page.getByLabel(name, { exact: true }).selectOption(value)
+const freshProject = async () => {
+  await page.keyboard.press("Control+n")
+  await click("Create project")
+  await page.getByText("Posterior workspace", { exact: true }).waitFor()
+}
+const wideLog = (width) => {
+  const columns = Array.from({ length: width }, (_, i) => "param." + String(i).padStart(3, "0"))
+  const lines = [["state", ...columns].join("\t")]
+  for (let row = 0; row < 120; row++) {
+    lines.push([row, ...columns.map((_, i) => row + i)].join("\t"))
+  }
+  return lines.join("\n") + "\n"
+}
 const emulatedLog = (n) => {
   const data = ["state\tnumMuts\tlikelihood_really_logG\trootHeight\tpopulationSize\trate"]
   for (let i = 0; i < n; i++)
@@ -355,19 +394,28 @@ try {
   await shot("paused")
   await click("Resume")
   await field("complete", 1001)
-  await click("Pause")
   await page.getByRole("banner").getByRole("button", { name: "Export", exact: true }).click()
   const target = path("snapshot.json")
+  await appendFile(join(project, input), "1001000\t67585\t-301\t3.1\t508\t0.04\n")
   await page.getByLabel("Primary output", { exact: true }).fill(target)
+  await shot("snapshot")
   await click("Write files")
   await page.getByRole("dialog").getByText("Export complete").waitFor()
   await click("Done")
   const snapshot = JSON.parse(await readFile(join(project, target), "utf8"))
   assert.equal(snapshot.chains[0].complete, 1001)
   step("monitor pause, resume and verified static export")
-  await field("complete", 1001)
+  await field("complete", 1002)
+  const lastWatch = check.requests.findLast((request) => request.mode === "watch" && request.accepted)
+  await page.getByRole("status").getByRole("button", { name: "Cancel", exact: true }).click()
+  await page.getByText("Cancelled", { exact: true }).waitFor()
+  await last
+  assert.ok(check.requests.some((r) => r.op === "cancel" && r.id === lastWatch.id && r.accepted))
+  await click("Reload inputs")
+  await field("complete", 1002)
   await switchView("Monitor mode", "snapshot")
-  await field("complete", 1001)
+  await field("complete", 1002)
+  step("cancellation by job ID and live recovery without stale samples")
   await controls("monitor")
   const service = await send({ op: "catalog" })
   for (const group of [
@@ -393,6 +441,86 @@ try {
   await click("Toggle properties")
   await shot("narrow")
   step("minimum window")
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await freshProject()
+  const wide = path("wide.log")
+  await writeFile(join(project, wide), wideLog(260))
+  await drop([wide])
+  await field("column", "param.000")
+  const parameters = page.getByLabel("Parameter list")
+  const option = (name) => parameters.getByRole("button", { name, exact: true })
+  const next = parameters.getByRole("button", { name: "Next page", exact: true })
+  assert.equal(await parameters.locator(".param-name").count(), 100)
+  await next.click()
+  await option("param.100").waitFor()
+  await next.click()
+  await option("param.200").waitFor()
+  assert.equal(await parameters.locator(".param-name").count(), 60)
+  await page.keyboard.press("Control+f")
+  await wait(() => document.activeElement?.getAttribute("aria-label") === "Filter parameters")
+  await page.keyboard.type("param.20")
+  await wait(() => document.querySelectorAll(".param-name").length === 10)
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await field("column", "param.201")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Shift+Enter")
+  await field("column", "param.202")
+  await field("column", "param.201")
+  await shot("parameters")
+  step("260-column header pagination, keyboard search and multi-selection")
+  const held = withholdNextPage()
+  await option("param.203").click()
+  await held.intercepted
+  await option("param.204").click()
+  await field("column", "param.204")
+  held.release()
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  assert.equal(await page.locator("td[data-field=column]").first().textContent(), "param.204")
+  const started = check.requests.length
+  check.selectionFramesMs = await page.evaluate(async () => {
+    const list = [...document.querySelectorAll(".param-name")]
+    const times = []
+    for (let i = 0; i < 40; i++) {
+      const button = list[i % list.length]
+      const start = performance.now()
+      button.click()
+      await new Promise(requestAnimationFrame)
+      if (button.parentElement.dataset.selected !== "true") throw Error("Selection not painted")
+      times.push(performance.now() - start)
+    }
+    return times
+  })
+  await field("column", "param.209")
+  check.rapidSelectionRequests = check.requests.slice(started)
+  await nav("Estimates")
+  await field("column", "param.000")
+  await page.locator(".analysis .tools").getByRole("button", { name: "Next page" }).click()
+  await wait(
+    () =>
+      document.querySelector("td[data-field=column]")?.textContent !== "param.000" &&
+      !!document.querySelector("td[data-field=column]"),
+  )
+  await shot("result-page")
+  await option("param.205").click()
+  await field("column", "param.205")
+  assert.equal(await page.locator("td[data-field=column]").count(), 1)
+  assert.equal(await page.getByLabel("All parameters", { exact: true }).isChecked(), false)
+  step("late result rejection, rapid parameter changes and Rust result paging")
+  await freshProject()
+  const treeFile = path("fixed.trees")
+  const trees = (await readFile(join(project, fixture("part1.trees")), "utf8")).replace(
+    /^tree STATE_2000.*\r?\n/m,
+    "",
+  )
+  await writeFile(join(project, treeFile), trees)
+  await drop([treeFile])
+  await page.getByRole("switch", { name: "Fixed topology" }).click()
+  await page.getByText("Fixed topology verified").waitFor()
+  await field("total", 2)
+  await shot("fixed")
+  step("verified fixed topology with reordered siblings")
   assert.deepEqual(faults, [])
   check.status = "PASS"
 } catch (err) {

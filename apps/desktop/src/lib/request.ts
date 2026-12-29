@@ -3,7 +3,10 @@ import { isRow, type Catalog, type Row, type Task } from "./engine"
 export function taskJson(task: Task) {
   // CLI configs carry state anchors as exact numeric literals. The IPC format
   // additionally accepts quoted i128 states, including values beyond 2^53.
-  return JSON.stringify(task, null, 2).replace(/^( +"states": )"(-?\d+)"$/gm, "$1$2")
+  return JSON.stringify(task, null, 2).replace(
+    /^( +"states": )"(-?\d+)"$/gm,
+    (_, key, digits) => key + BigInt(digits).toString(),
+  )
 }
 export function readRequest(source: string, catalog: Catalog): Row {
   // Quoting only state literals, outside JSON strings, avoids rounding i128

@@ -36,7 +36,11 @@ function close() {
 export function ExportDialog() {
   const task = useTask()!
   const { catalog, host, pending, job, mode, result, error } = useApp()
-  const live = job?.status === "watching" && isRow(result?.data) && typeof result.data.generation === "number"
+  const [frame] = useState(() =>
+    mode === "watch" && job && isRow(result?.data) && typeof result.data.generation === "number"
+      ? { id: job.id, generation: result.data.generation }
+      : undefined,
+  )
   const [format, setFormat] = useState<Task["format"]>(task.action === "combine" ? "native" : "json")
   const [output, setOutput] = useState("")
   const [preview, setPreview] = useState(false)
@@ -47,22 +51,22 @@ export function ExportDialog() {
   const specs = outputSpecs(catalog!, task.action)
   const combine = task.action === "combine"
   const monitor = task.action === "monitor"
-  const current = live && monitor
+  const current = !!frame && monitor
   const progress = job?.progress
-  const invalid = !output && (current || Object.keys(paths).length === 0)
+  const invalid = (current && started) || (!output && (current || Object.keys(paths).length === 0))
   function submit() {
     const tx: Task = { ...task, format, output: output || null, options: { ...task.options, ...paths } }
     if (combine && preview) tx.options.preview = "true"
     if (monitor && !current && tx.options.snapshots) tx.options.follow = "true"
     setStarted(true)
-    if (current && isRow(result.data)) {
-      run(tx, "export", { id: job.id, output, generation: Number(result.data.generation) })
+    if (current) {
+      run(tx, "export", { ...frame, output })
     } else run(tx, "export")
   }
   function finish() {
     if (exporting) return
     close()
-    if (started && (monitor || (get().result?.pages ?? 0) > 1)) retry()
+    if (started && (monitor || !get().result || (get().result?.pages ?? 0) > 1)) retry()
   }
   return (
     <Dialog
@@ -101,8 +105,11 @@ export function ExportDialog() {
           <div className="output-list">
             {current && (
               <p className="hint">
-                Save the displayed generation and its exact chain cutoffs to JSON. Monitoring restarts when
-                this dialog closes.
+                {started
+                  ? "Close this dialog to restart monitoring and select a new snapshot."
+                  : "Save generation " +
+                    frame.generation +
+                    " and its exact chain cutoffs to JSON. Monitoring restarts after export."}
               </p>
             )}
             {combine && (

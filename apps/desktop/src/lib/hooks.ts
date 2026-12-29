@@ -3,16 +3,17 @@ import { getCurrentWebview } from "@tauri-apps/api/webview"
 import { open } from "@tauri-apps/plugin-dialog"
 import { engine, type Task } from "./engine"
 import { addFiles, change, failure, get, run, stop, update, useApp } from "./store"
-import { action, makeTask, type Kind } from "./workspace"
+import { action, columnTask, makeTask, type Kind } from "./workspace"
 
 export async function chooseFiles(kind?: Kind) {
+  if (get().modal) return
   if (get().host) {
     update({ modal: "paths", forcedKind: kind })
     return
   }
   try {
     const files = await open({ multiple: true, title: "Add posterior files" })
-    if (files) addFiles(files, kind)
+    if (files && !get().host && !get().modal) addFiles(files, kind)
   } catch (err) {
     failure(err)
   }
@@ -22,7 +23,7 @@ export function useDrop() {
   useEffect(() => {
     const ready = getCurrentWebview()
       .onDragDropEvent((e) => {
-        setOver(e.payload.type === "enter" || e.payload.type === "over")
+        setOver(!get().modal && !get().host && (e.payload.type === "enter" || e.payload.type === "over"))
         if (e.payload.type !== "drop") return
         if (get().modal) return
         if (get().host) failure("Use server paths while connected to SSH.")
@@ -72,10 +73,15 @@ export function usePreview() {
   const key = manual ? JSON.stringify(manual) : ready ? JSON.stringify(task) : ""
   useEffect(() => {
     // Changes are coalesced before dispatch, including slider drags.
+    if (get().modal === "connection" || (get().modal === "export" && get().mode === "export")) return
     stop()
     if (!key) return
     const next: Task = JSON.parse(key)
-    const timer = setTimeout(() => run(next, watch ? "watch" : "preview", render ? "render" : undefined), 230)
+    const timer = setTimeout(() => {
+      if (get().mode !== "export" && get().modal !== "connection") {
+        run(next, watch ? "watch" : "preview", render ? "render" : undefined)
+      }
+    }, 230)
     return () => clearTimeout(timer)
   }, [key, reload, render, watch, manual])
 }
@@ -85,16 +91,7 @@ export function useColumns(search: string, offset: number) {
   const reload = useApp((s) => s.reload)
   const [result, setResult] = useState({ names: [] as string[], total: 0, delphy: false })
   const task = useTask()
-  const key = task?.inputs.length
-    ? JSON.stringify({
-        ...task,
-        options: task.options.recursive ? { recursive: "true" } : {},
-        columns: [],
-        burnin: null,
-        chain_burnin: {},
-        thin: 1,
-      })
-    : ""
+  const key = task?.inputs.length ? JSON.stringify(columnTask(task)) : ""
   useEffect(() => {
     let old = false
     if (!key) {
@@ -103,6 +100,7 @@ export function useColumns(search: string, offset: number) {
     }
     const timer = setTimeout(
       () => {
+        if (get().modal === "connection") return
         engine
           .columns(JSON.parse(key), offset, pageSize, search)
           .then((res) => {

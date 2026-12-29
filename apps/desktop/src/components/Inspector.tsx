@@ -5,7 +5,7 @@ import { t } from "@/lib/i18n"
 import { Shortcuts } from "./Options"
 import { Input } from "./ui/input"
 import { Field, IconButton } from "./Common"
-import { addFiles, change, editSource, failure, setOption, update, useApp } from "@/lib/store"
+import { addFiles, change, editSource, failure, get, setOption, update, useApp } from "@/lib/store"
 import { action, amendOption, fileName, kind, names, type Kind } from "@/lib/workspace"
 import { chooseFiles } from "@/lib/hooks"
 import type { Burnin, Compat, InputFormat } from "@/lib/engine"
@@ -91,7 +91,7 @@ export function Sources({ group }: { group: Kind }) {
   async function directory() {
     try {
       const path = await open({ directory: true, multiple: false, title: "Choose a log or chain directory" })
-      if (!path) return
+      if (!path || get().host || get().modal) return
       change({ options: amendOption(w, a, folder, "true") })
       addFiles([path], group)
     } catch (err) {
@@ -190,6 +190,17 @@ export function Sources({ group }: { group: Kind }) {
           </div>
         ))}
         {!items.length && <p className="hint">No files loaded</p>}
+        {a === "combine" && w.options.combine?.discover === "true" && (
+          <p className="hint">
+            Use directories containing {group === "logs" ? "chain.log" : "chain.trees"} files. Disable
+            individual files before discovery.
+          </p>
+        )}
+        {a === "combine" && w.options.combine?.["particle-dir"] && (
+          <p className="hint">
+            Enter only a file name shared by particle0, particle1 and subsequent particle directories.
+          </p>
+        )}
       </div>
     </section>
   )
