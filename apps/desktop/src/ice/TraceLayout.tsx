@@ -3,6 +3,7 @@ import { create } from "zustand"
 import type { SortKey } from "./traceIndex"
 
 interface Layout {
+  generation: number
   query: string
   filter: boolean
   criterion: "available" | "below" | "missing"
@@ -18,6 +19,7 @@ interface Layout {
 // Transient UI state belongs to the tool, never to a Rust request. Search text
 // and scroll positions stay in this window when navigating to another tool.
 export const useTracerUI = create<Layout>(() => ({
+  generation: 0,
   query: "",
   filter: false,
   criterion: "below",
@@ -31,6 +33,15 @@ export const useTracerUI = create<Layout>(() => ({
 export const setTracerUI = useTracerUI.setState
 
 const scrolls = new Map<string, [number, number]>()
+export const lanePositions = new Map<string, number>()
+// A new project or host must not inherit searches, selected legend layers,
+// transient dialogs, in-flight pointer gestures or positions from the old one.
+// Stored divider widths are application preferences and contain no file data.
+export function resetTracerUI() {
+  scrolls.clear()
+  lanePositions.clear()
+  setTracerUI({ ...useTracerUI.getInitialState(), generation: useTracerUI.getState().generation + 1 }, true)
+}
 export function clearScroll(key: string) {
   scrolls.delete(key)
 }
@@ -92,6 +103,7 @@ export function useTraceSizes() {
     }
     function reset() {
       scrolls.clear()
+      lanePositions.clear()
       for (const name of dimensions) {
         root!.style.removeProperty(variable(name))
         delete sizes[name]

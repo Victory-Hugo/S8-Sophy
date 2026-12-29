@@ -8,7 +8,7 @@ import { TraceDialog } from "./TraceDialog"
 import { TraceParameters, useTraceTable } from "./TraceParameters"
 import { DensityPlot, TracePlot } from "./TracePlots"
 import { burnSummary, parameterName, snapshot } from "./traceModel"
-import { TraceSplitter, useTraceSizes } from "./TraceLayout"
+import { TraceSplitter, useTraceSizes, useTracerUI } from "./TraceLayout"
 import "./trace.css"
 import "./traceTable.css"
 import { TraceTools } from "./TraceZoom"
@@ -202,6 +202,11 @@ function Header({
 }
 
 export function TraceWorkspace({ dark }: { dark: boolean }) {
+  const generation = useTracerUI((s) => s.generation)
+  return <TraceContent key={generation} dark={dark} />
+}
+
+function TraceContent({ dark }: { dark: boolean }) {
   const w = useApp((s) => s.w)
   useTraceSizes()
   const table = useTraceTable()

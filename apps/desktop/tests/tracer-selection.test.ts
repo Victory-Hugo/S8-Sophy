@@ -81,3 +81,22 @@ it("bounds mounted rows and clamps a stale offset when filtering a large file", 
   expect(last - first).toBeLessThan(25)
   expect(visibleWindow(300, 200000, 250)[1]).toBe(300)
 })
+
+it("drops searches, sorting, overlay and scroll state when changing projects", async () => {
+  const { lanePositions, resetTracerUI, useTracerUI, setTracerUI } = await import("../src/ice/TraceLayout")
+  const before = useTracerUI.getState().generation
+  setTracerUI({
+    query: "clock",
+    filter: true,
+    threshold: "150",
+    sort: "mean",
+    overlay: true,
+    showBurn: false,
+    labels: false,
+    jointLayer: 4,
+  })
+  lanePositions.set("lanes-0", 400)
+  resetTracerUI()
+  expect(lanePositions.size).toBe(0)
+  expect(useTracerUI.getState()).toEqual({ ...useTracerUI.getInitialState(), generation: before + 1 })
+})

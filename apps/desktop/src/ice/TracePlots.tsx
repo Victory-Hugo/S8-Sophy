@@ -10,7 +10,7 @@ import {
   type PointerEvent,
 } from "react"
 import { useApp } from "@/lib/store"
-import { useTracerUI } from "./TraceLayout"
+import { lanePositions, useTracerUI } from "./TraceLayout"
 import { useTraceBrush } from "./TraceZoom"
 import { drawingBudget } from "./traceZoom"
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
@@ -98,22 +98,24 @@ function useProbe(points: Dot[]) {
     // Index by horizontal pixel band only on first hover. Work per move
     // then depends on the hit area, not on every point in every chain.
     if (!bins.size) {
-      for (let i=0; i<points.length; i++) {
-        const key=Math.floor(points[i].x/18)
-        const group=bins.get(key)
+      for (let i = 0; i < points.length; i++) {
+        const key = Math.floor(points[i].x / 18)
+        const group = bins.get(key)
         if (group) group.push(i)
-        else bins.set(key,[i])
+        else bins.set(key, [i])
       }
     }
-    const hit=Math.floor(x/18)
-    for(let group=hit-1;group<=hit+1;group++) {
-      for (const i of bins.get(group)??[]) {
-        const p=points[i],dx=x-p.x,dy=y-p.y
-        if (Math.abs(dx)>18) continue
-        const distance=dx*dx+dy*dy*.06
-        if(distance<best) {
-          best=distance
-          index=i
+    const hit = Math.floor(x / 18)
+    for (let group = hit - 1; group <= hit + 1; group++) {
+      for (const i of bins.get(group) ?? []) {
+        const p = points[i],
+          dx = x - p.x,
+          dy = y - p.y
+        if (Math.abs(dx) > 18) continue
+        const distance = dx * dx + dy * dy * 0.06
+        if (distance < best) {
+          best = distance
+          index = i
         }
       }
     }
@@ -459,7 +461,9 @@ export const TracePlot = memo(function TracePlot({
   const x = useMemo(() => stateAxis(stateMin, stateMax, span), [stateMin, stateMax, span])
   const brush = useTraceBrush([stateMin, stateMax], left, span)
   const count = overlay ? 1 : chains.length
-  const rowHeight = Math.max(count <= 4 ? 66 : 78, height / count)
+  // The compact 768px workspace has 261 CSS pixels for four lanes after
+  // opening Detail. Divide its measured height exactly, including fractions.
+  const rowHeight = Math.max(count <= 4 ? 58 : 78, height / count)
   const first = Math.max(0, Math.min(count - 1, Math.floor(scroll / rowHeight) - 1))
   const last = Math.min(count, Math.ceil((scroll + height) / rowHeight) + 1)
   const budget = drawingBudget(width, dpr)
@@ -544,7 +548,6 @@ export const TracePlot = memo(function TracePlot({
     </>
   )
 })
-const lanePositions = new Map<string, number>()
 
 function densityMap(snapshot: Snapshot, width: number, height: number) {
   const xBounds = extent(),
