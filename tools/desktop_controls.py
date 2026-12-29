@@ -8,9 +8,10 @@ from pathlib import Path
 import subprocess as sp
 import tempfile
 import time
+import traceback
 import xml.etree.ElementTree as ET
 
-from desktop_driver import Native, Rejected
+from desktop_driver import Native
 from desktop_x11 import drop, pick, xdo, find
 from pdf_check import fingerprint
 from pty_matrix import sha,write
@@ -43,13 +44,79 @@ def ready(app):
 
 def navigate(app,name):
     app.click(f'nav [aria-label="{name}"]')
-    app.wait('document.querySelector("h1").textContent==='+json.dumps(name))
+    app.wait("document.querySelector('nav [aria-current=page]')?.getAttribute('aria-label')==="+json.dumps(name))
 
 
 def shot(app,name):
+    # Titles with absolute paths are never opened or captured. Desktop inputs are synthetic.
+    xdo('mousemove','--window',find('Sophy'),9,9)
     time.sleep(.35)
+    assert not app.eval("document.body.innerText.includes('/home/') || !!document.querySelector('[role=dialog]')")
     app.shot(name)
     print('screen',name,flush=True)
+
+
+def review(app, expected, *, malformed=False):
+    app.wait("document.querySelectorAll('.review-file').length==="+str(len(expected)))
+    if malformed:
+        app.wait("document.querySelector('.review-file [role=alert]')")
+        select(app, '.review-file select','logs')
+    assert app.eval("Array.from(document.querySelectorAll('.review-file select'),x=>x.value)") == expected
+    app.wait("[...document.querySelectorAll('button')].some(b=>b.textContent==='Import files' && !b.disabled)")
+    app.button('Import files')
+    app.wait("!document.querySelector('[role=dialog]')")
+
+
+def inspector(app,opened=True):
+    if app.eval("!!document.querySelector('[data-testid=inspector]')") != opened:
+        app.click('[aria-label="Toggle properties"]')
+    app.wait("!!document.querySelector('[data-testid=inspector]')==="+json.dumps(opened))
+
+
+def visible_click(app,selector):
+    app.wait(f"""(()=>{{const el=document.querySelector({json.dumps(selector)});
+        if(!el || el.disabled) return false;
+        const r=el.getBoundingClientRect();
+        return r.height>0 && el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}})()""")
+    app.click(selector)
+
+
+def counts(app,*expected):
+    def check(field,values):
+        app.wait(f"""JSON.stringify(Array.from(document.querySelectorAll('#rows td[data-field={field}]'),
+                    x=>Number(x.dataset.value)))===JSON.stringify({json.dumps(values)})""")
+    check('retained',expected)
+    app.wait("!document.querySelector('button[aria-label=Export]').disabled")
+    if not app.eval("document.querySelector('#analysis').dataset.detail==='open'"):
+        app.click('#detail')
+    app.wait("document.querySelector('#analysis').dataset.detail==='open'")
+    visible_click(app,'#more button[aria-pressed=false]')
+    check('count',expected)
+    check('missing',[0]*len(expected))
+    visible_click(app,'#more button[aria-pressed=true]')
+    check('retained',expected)
+
+
+def svg_input(app):
+    target='#traces .ice-trace-row'
+    x,y,width,height=app.js("""const rect=document.querySelector(arguments[0]+' svg').getBoundingClientRect();
+        return [rect.x,rect.y,rect.width,rect.height].map(Math.round)""",target)
+    assert width>100 and height>60
+    w=find('Sophy')
+    xdo('mousemove','--window',w,x+width//2,y+height//2)
+    app.wait("document.querySelector('#traces .ice-point')?.textContent.includes('State ')")
+    probe=app.eval("document.querySelector('#traces .ice-point').textContent")
+    state,value=probe.rsplit('State ',1)[1].split(' · ')
+    assert int(state)%1000==0 and 0<=int(state)<1000000
+    assert float(value)==2.1+int(state)//1000/1000
+    xdo('mousemove','--window',w,10,10)
+    app.wait("!document.querySelector('#traces .ice-point')")
+    app.click('[aria-label="Expand traces"]')
+    app.wait("document.querySelectorAll('dialog .ice-trace-row svg').length===2")
+    app.wait("document.querySelector('dialog .ice-trace-row svg').getBoundingClientRect().width>"+str(width))
+    app.click('dialog [aria-label=Close]')
+    ready(app)
+    return dict(size=[width,height],probe=probe,expanded=True)
 
 
 def chart_input(app):
@@ -84,7 +151,8 @@ def chart_input(app):
 def project(app,d):
     path=d/'state.json'
     label='[aria-label="Project path"]'
-    app.click('[aria-label="Save project as"]')
+    app.click('[aria-label="Project menu"]')
+    app.click('section.file-menu button:nth-of-type(3)')
     app.wait('document.querySelector(\'[aria-label="Project path"]\')')
     app.type(label,path.resolve())
     app.button('Save project')
@@ -93,9 +161,10 @@ def project(app,d):
     assert contents['format']=='sophy-project' and contents['version']==1
     assert 0<path.stat().st_size<16384 and '67580' not in path.read_text()
     app.type('[data-testid=burn-in]',30)
-    field(app,'count',700)
+    counts(app,700,637)
     def restore(p):
-        app.click('header [aria-label="Open project"]')
+        app.click('[aria-label="Project menu"]')
+        app.click('section.file-menu button:nth-of-type(2)')
         app.wait('document.querySelector(\'[aria-label="Project path"]\')')
         app.type(label,p.resolve())
         app.button('Open project')
@@ -105,15 +174,17 @@ def project(app,d):
     app.wait('document.querySelector("[role=dialog]")?.textContent.includes("expected a Sophy v1 project")')
     app.button('Cancel')
     ready(app)
-    field(app,'count',700)
+    counts(app,700,637)
     restore(path)
     ready(app)
-    field(app,'count',800)
+    counts(app,800,728)
+    inspector(app)
     assert app.eval("document.querySelector('[data-testid=burn-in]').value")=='20'
     return dict(bytes=path.stat().st_size,sha256=sha(path),rejected_unknown=True,restored=True)
 
 
 def export(app,targets):
+    app.wait("!document.querySelector('button[aria-label=Export]').disabled")
     app.button('Export')
     app.wait('document.querySelector("[role=dialog] input")')
     for label,path in targets.items():
@@ -127,6 +198,8 @@ def export(app,targets):
 
 def controls(app,cli,d,rec):
     app.wait('document.body.textContent.includes("Ready")')
+    app.do('/window/rect',{'width':1440,'height':900})
+    app.wait('innerWidth===1440')
     nav=app.eval("Array.from(document.querySelectorAll('nav button'),x=>x.getAttribute('aria-label'))")
     assert len(nav)==10
     rec['navigation']=nav
@@ -137,56 +210,70 @@ def controls(app,cli,d,rec):
     log_file(second,910,15)
     rec['generated_inputs']=[sha(first),sha(second)]
     pick(app,first)
-    field(app,'count',900)
+    review(app,['logs'])
+    counts(app,900)
     rec['picker']=True
     drop(second)
-    field(app,'count',819)
+    review(app,['logs'])
+    counts(app,900,819)
     rec['xdnd']=True
+    inspector(app)
     app.click('[aria-label="Remove chain two.log"]')
-    app.wait("document.querySelectorAll('td[data-field=count]').length===1")
+    counts(app,900)
     broken=d/'malformed.log'
-    broken.write_text('state\tx\n0\tz\n')
+    broken.write_text('state\tnumMuts\nBAD\t1\n')
     drop(broken)
-    app.wait("document.querySelector('.alert')")
+    review(app,['logs'],malformed=True)
+    app.wait("document.querySelector('#traces .ice-empty button')?.textContent==='Retry'")
+    assert app.eval("document.querySelector('#traces .ice-empty span').textContent.toLowerCase().includes('state')")
+    inspector(app)
     app.click('[aria-label="Remove malformed.log"]')
     ready(app)
-    field(app,'count',900)
+    counts(app,900)
     rec['remove_and_recover']=True
     drop(second)
-    field(app,'count',819)
+    review(app,['logs'])
+    counts(app,900,819)
+    inspector(app)
     app.type('[data-testid=burn-in]',20)
-    field(app,'count',800)
-    field(app,'count',728)
+    counts(app,800,728)
     app.click('[aria-label="Override chain burn-in"]')
     select(app,'.sources select[aria-label="Burn-in unit"]','samples')
     app.type('[data-testid=chain-burn-in]',50)
-    field(app,'count',950)
-    field(app,'count',728)
+    counts(app,950,728)
     select(app,'.sources select[aria-label="Burn-in unit"]','')
-    field(app,'count',800)
+    counts(app,800,728)
     rec['per_chain_removal']=[950,728]
     rec['project']=project(app,d)
-    app.click('.inspector section:last-of-type input[type=checkbox]' if app.eval(
-        "document.querySelector('.inspector section:last-of-type input[type=checkbox]')!==null") else
-        '.inspector section:not(:first-of-type) input[type=checkbox]')
-    app.wait("Number(document.querySelector('[data-field=rhat]')?.title)>0")
-    rec['rhat']=app.eval("document.querySelector('[data-field=rhat]').title")
+    box=app.js("""return [...document.querySelectorAll('.inspector label')].find(
+      e=>e.textContent.includes('Use equal chain prefixes')).querySelector('input')""")
+    app.do('/element/'+next(iter(box.values()))+'/click',{})
+    app.wait("Number(document.querySelector('#rhatValue')?.dataset.value)>0")
+    rec['rhat']=app.eval("document.querySelector('#rhatValue').dataset.value")
+    inspector(app,False)
+    app.type('[aria-label="Find parameter"]','rootHeight')
+    app.wait("document.querySelectorAll('#parameterList [data-column]').length===1")
+    app.click('#parameterList [data-column=rootHeight]')
+    app.wait("document.querySelector('#traceHeading')?.title==='rootHeight'")
+    app.click('[aria-label="Clear search"]')
+    counts(app,800,728)
+    shot(app,'traces')
+    rec['svg_input']=svg_input(app)
+    select(app,'select[aria-label=Appearance]','dark')
+    app.wait("document.querySelector('.sp-app').dataset.theme==='dark'")
+    app.click('button[aria-label="View settings"]')
+    app.button('Publication figure')
+    app.wait("document.querySelector('.figure img')?.naturalWidth>0")
     app.type('[aria-label="Filter parameters"]','rootHeight')
     app.wait("document.querySelectorAll('.param-name').length===1")
     app.click('.param-name')
-    field(app,'column','rootHeight')
     app.click('[aria-label="Clear filter"]')
     app.wait('document.querySelector(\'[aria-label="Include rate"]\')')
     app.click('[aria-label="Include rate"]')
-    field(app,'column','rate')
-    shot(app,'traces')
-    rec['chart']=chart_input(app)
-    app.click('[aria-label="Dark theme"]')
-    app.click('[aria-label="Publication preview"]')
+    for name in ['rootHeight','rate']:
+        app.wait(f"""document.querySelector('[aria-label="Include {name}"][aria-checked=true]')""")
     app.wait("document.querySelector('.figure img')?.naturalWidth>0")
     shot(app,'vector')
-    app.click('[aria-label="Interactive result"]')
-    field(app,'count',800)
     svg,pdf,out=d/'test.svg',d/'test.pdf',d/'results.json'
     rec['exports']=export(app,{'Primary output':out,'SVG':svg,'PDF':pdf})
     assert ET.parse(svg).getroot().tag.endswith('svg')
@@ -197,11 +284,14 @@ def controls(app,cli,d,rec):
     for r in results:
         assert len(r['hpd95'])==2 and r['ess']>0
     rec['export_rows']=len(results)
+    app.click('[aria-label="Interactive result"]')
+    counts(app,800,728)
     navigate(app,'Estimates')
     field(app,'column','populationSize')
     shot(app,'estimates')
     navigate(app,'Distributions')
     field(app,'column','rootHeight')
+    rec['chart']=chart_input(app)
     select(app,'select[aria-label="Distribution"]','scatter')
     field(app,'column','rate')
     shot(app,'distribution')
@@ -226,6 +316,7 @@ def controls(app,cli,d,rec):
     navigate(app,'Trees')
     trees=[Path('tests/fixtures/inputs')/n for n in ('part1.trees','part2.trees')]
     drop(*trees)
+    review(app,['trees','trees'])
     field(app,'support','0.6')
     shot(app,'trees')
     select(app,'select[aria-label="Tree analysis"]','treetrace')
@@ -234,29 +325,45 @@ def controls(app,cli,d,rec):
     shot(app,'treetrace')
     rec['treetrace']={'support':.6,'pairs':10}
     navigate(app,'Monitor')
-    field(app,'complete',1000)
-    app.button('Pause')
+    def complete(n):
+        app.wait(f"document.querySelector('#live strong[data-complete]')?.dataset.complete==='{n}'")
+        assert app.eval("document.querySelector('#live strong[data-complete]').title")==str(n)
+    def updates(action):
+        selector='button[aria-label="'+action+' updates"]'
+        app.wait(f"document.querySelector('{selector}:enabled')")
+        app.click(selector)
+        app.wait(f"!document.querySelector('{selector}')")
+    complete(1000)
+    updates('Pause')
     def append(i):
         with first.open('a') as f:
             print(i*1000,67580,-300,3.0,504,.03,sep='\t',file=f,flush=True)
     append(1000)
     time.sleep(1.25)
-    field(app,'complete',1000)
-    app.button('Resume')
-    field(app,'complete',1001)
-    app.button('Pause')
+    complete(1000)
+    updates('Resume')
+    complete(1001)
+    updates('Pause')
     shot(app,'monitor')
     append(1001)
     time.sleep(1.25)
-    field(app,'complete',1001)
+    complete(1001)
     target=d/'snapshot.json'
     rec['snapshot']=export(app,{'Primary output':target})
     assert json.loads(target.read_bytes())['chains'][0]['complete']==1001
+    complete(1002)
+    app.button('Details')
     field(app,'complete',1002)
+    app.button('Live overview')
+    complete(1002)
+    rec['live_counts']=[1000,1000,1001,1001,1002]
     navigate(app,'Settings')
     shot(app,'settings')
     navigate(app,'Traces')
-    field(app,'column','rate')
+    app.wait("document.querySelector('#parameterList [data-column=rate]')")
+    app.click('#parameterList [data-column=rate]')
+    app.wait("document.querySelector('#traceHeading')?.title==='rate'")
+    counts(app,802,728)
     app.do('/window/rect',{'width':800,'height':550})
     app.wait('innerWidth<850')
     app.click('[aria-label="Toggle properties"]')
@@ -274,17 +381,25 @@ def main():
     o=p.parse_args()
     assert __debug__
     o.out.mkdir(parents=True,exist_ok=False)
-    with tempfile.TemporaryDirectory(dir='scratch') as tmp, Native(o.desktop,o.out) as app:
+    with tempfile.TemporaryDirectory(dir='scratch') as tmp, Native(o.desktop,Path(tmp)) as app:
         rec=dict(status='FAIL',desktop_sha256=sha(o.desktop),cli_sha256=sha(o.cli),startup_s=app.startup_s)
         try:
             controls(app,o.cli,Path(tmp),rec)
             rec['status']='PASS'
-        except BaseException:
-            print('at',app.eval("document.querySelector('h1')?.textContent"),
-                  'labels',app.eval("Array.from(document.querySelectorAll('[role=dialog] input'),x=>x.ariaLabel)"))
-            app.shot('failure')
-            raise
+        except BaseException as error:
+            frames=traceback.extract_tb(error.__traceback__)
+            rec['error']=dict(type=type(error).__name__,frames=[[f.name,f.lineno] for f in frames],
+                              condition=next((f.line for f in reversed(frames)
+                                              if Path(f.filename).name=='desktop_controls.py'), ''))
+            classes=['intercepted','not interactable','no such element','stale element','invalid state','not found']
+            rec['error']['detail']=next((c for c in classes if c in str(error)),'')
+            if not app.eval("document.body.innerText.includes('/home/') || !!document.querySelector('[role=dialog]')"):
+                shot(app,'failure')
+            print('FAIL',rec['error'])
+            raise SystemExit(1) from None
         finally:
+            for image in app.folder.glob('*.png'):
+                (o.out/image.name).write_bytes(image.read_bytes())
             write(o.out/'summary.json',rec)
     print('native desktop controls',rec['status'])
 
