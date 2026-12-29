@@ -1,4 +1,5 @@
-import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
+import { memo, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react"
+import { RotateCcw } from "lucide-react"
 import { init, use, type ECharts, type EChartsCoreOption } from "echarts/core"
 import { CustomChart, LineChart, ScatterChart, type CustomSeriesOption } from "echarts/charts"
 import { CanvasRenderer } from "echarts/renderers"
@@ -43,12 +44,36 @@ function columnRects(width: number, color: string): CustomSeriesOption["renderIt
   }
 }
 
-function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: boolean, saved: ChartWindow) {
+// Large differences in parameter units can collapse a density into a
+// vertical line on a shared axis. Stack grids on one bounded canvas so
+// separate axes do not require new Rust requests or extra chart instances.
+function chartGrids(count: number, legend: boolean, height: number) {
+  if (count === 1) return { left: 85, right: 24, top: legend ? 50 : 20, bottom: 69 }
+  const top = legend ? 46 : 17
+  const stride = (height - top - 17) / count
+  return Array.from({ length: count }, (_, i) => ({
+    left: 85,
+    right: 24,
+    top: top + i * stride,
+    height: Math.max(56, stride - 54),
+  }))
+}
+function chartOptions(
+  layers: Layer[],
+  names: string[],
+  dark: boolean,
+  legend: boolean,
+  saved: ChartWindow,
+  columns: string[],
+  height: number,
+) {
   const first = layers[0]
   const scatter = first.kind === "scatter" || first.kind === "bubble"
   const ink = dark ? "#c3d6dc" : "#46636a"
   const line = dark ? "#38545d" : "#d7e5e7"
   const colors = chainPalette(layers.length, dark)
+  const split = columns.length > 1
+  const xAxisIndex = split ? columns.map((_, i) => i) : 0
   const axis = (name: string, labels: string[], horizontal: boolean) => ({
     name,
     type: "value",
@@ -88,36 +113,56 @@ function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: b
       top: 4,
       textStyle: { color: ink },
       pageTextStyle: { color: ink },
+      formatter: (name: string) => (first.chain === 0 ? name.replace(/^Combined · /, "") : name),
     },
-    grid: { left: 85, right: 24, top: legend ? 50 : 20, bottom: 69 },
+    grid: chartGrids(split ? columns.length : 1, legend, height),
     tooltip: {
       trigger: scatter ? "item" : "axis",
       renderMode: "richText",
       confine: true,
       transitionDuration: 0,
     },
-    xAxis: axis(
-      scatter ? names[0] : layers.every((l) => l.column === first.column) ? first.column : "Parameter value",
-      first.x_labels,
-      true,
-    ),
-    yAxis: axis(
-      scatter
-        ? names[1]
-        : first.relative
-          ? "Relative density"
-          : first.kind === "bar"
-            ? "Probability"
-            : "Density",
-      first.y_labels,
-      false,
-    ),
+    xAxis: split
+      ? columns.map((column, i) => ({ ...axis(column, [], true), gridIndex: i }))
+      : axis(
+          scatter
+            ? names[0]
+            : layers.every((l) => l.column === first.column)
+              ? first.column
+              : "Parameter value",
+          first.x_labels,
+          true,
+        ),
+    yAxis: split
+      ? columns.map((_, i) => ({
+          ...axis(first.relative ? "Relative density" : "Density", [], false),
+          splitNumber: 2,
+          gridIndex: i,
+        }))
+      : axis(
+          scatter
+            ? names[1]
+            : first.relative
+              ? "Relative density"
+              : first.kind === "bar"
+                ? "Probability"
+                : "Density",
+          first.y_labels,
+          false,
+        ),
     dataZoom: [
-      { type: "inside", filterMode: "none", xAxisIndex: 0, start: saved.start ?? 0, end: saved.end ?? 100 },
+      {
+        type: "inside",
+        filterMode: "none",
+        xAxisIndex,
+        zoomOnMouseWheel: split ? "ctrl" : true,
+        start: saved.start ?? 0,
+        end: saved.end ?? 100,
+      },
       {
         type: "slider",
         filterMode: "none",
-        xAxisIndex: 0,
+        xAxisIndex,
         height: 14,
         bottom: 4,
         showDetail: false,
@@ -125,7 +170,15 @@ function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: b
       },
     ],
     series: layers.map((layer, i) => {
-      const series = { name: layer.caption, data: layer.samples, clip: true, animation: false }
+      const grid = split ? columns.indexOf(layer.column) : 0
+      const series = {
+        name: layer.caption,
+        data: layer.samples,
+        xAxisIndex: grid,
+        yAxisIndex: grid,
+        clip: true,
+        animation: false,
+      }
       if (layer.kind === "histogram" || layer.kind === "bar") {
         return {
           ...series,
@@ -180,14 +233,20 @@ const CanvasPlot = memo(function CanvasPlot({
   names,
   dark,
   legend,
+  split,
+  chart,
 }: {
   layers: Layer[]
   names: string[]
   dark: boolean
   legend: boolean
+  split: boolean
+  chart: RefObject<ECharts | undefined>
 }) {
   const node = useRef<HTMLDivElement>(null)
-  const chart = useRef<ECharts | undefined>(undefined)
+  const frame = usePanelScroll("distribution-scales", split)
+  const columns = useMemo(() => (split ? [...new Set(layers.map((l) => l.column))] : []), [split, layers])
+  const layout = useRef({ count: 1, legend })
   useLayoutEffect(() => {
     const box = node.current!
     const instance = init(box, undefined, { renderer: "canvas", useDirtyRect: true })
@@ -195,8 +254,11 @@ const CanvasPlot = memo(function CanvasPlot({
     const resize = new ResizeObserver(([entry]) => {
       const width = Math.round(entry.contentRect.width),
         height = Math.round(entry.contentRect.height)
-      if (width && height && (width !== instance.getWidth() || height !== instance.getHeight()))
-        instance.resize({ width, height })
+      const changed = height !== instance.getHeight()
+      if (!width || !height || (!changed && width === instance.getWidth())) return
+      instance.resize({ width, height })
+      if (changed && layout.current.count > 1)
+        instance.setOption({ grid: chartGrids(layout.current.count, layout.current.legend, height) })
     })
     resize.observe(box)
     return () => {
@@ -208,11 +270,12 @@ const CanvasPlot = memo(function CanvasPlot({
   useLayoutEffect(() => {
     const instance = chart.current!
     const type = layers[0].kind === "bubble" || layers[0].kind === "scatter" ? "joint" : "marginal"
-    const identity = JSON.stringify(layers.map((l) => [l.kind, l.caption]))
+    layout.current = { count: Math.max(columns.length, 1), legend }
+    const identity = JSON.stringify([split, layers.map((l) => [l.kind, l.caption])])
     const old = chartWindows.get(type)
     const saved: ChartWindow = old?.identity === identity ? old : { identity }
     chartWindows.set(type, saved)
-    instance.setOption(chartOptions(layers, names, dark, legend, saved), {
+    instance.setOption(chartOptions(layers, names, dark, legend, saved, columns, instance.getHeight()), {
       notMerge: true,
       lazyUpdate: false,
     })
@@ -237,14 +300,23 @@ const CanvasPlot = memo(function CanvasPlot({
       instance.off("datazoom", zoom)
       instance.off("legendselectchanged", select)
     }
-  }, [layers, names, dark, legend])
+  }, [layers, names, dark, legend, columns, split, chart])
   return (
     <div
-      ref={node}
-      className="tracer-canvas"
-      role="img"
-      aria-label={layers.map((l) => l.caption).join(", ")}
-    />
+      className="tracer-plot-frame"
+      ref={frame.ref}
+      onScroll={frame.onScroll}
+      data-separate={split}
+      tabIndex={split ? 0 : undefined}
+    >
+      <div
+        ref={node}
+        className="tracer-canvas"
+        style={{ minHeight: split ? columns.length * 156 + (legend ? 65 : 36) : undefined }}
+        role="img"
+        aria-label={layers.map((l) => l.caption).join(", ")}
+      />
+    </div>
   )
 })
 
@@ -377,7 +449,8 @@ function Correlation({ layer, names }: { layer: Layer; names: string[] }) {
       <table
         className="tracer-matrix"
         aria-label="Correlation matrix"
-        style={{ minWidth: 165 + labels.length * 49, height: labels.length < 7 ? "100%" : undefined }}
+        data-compact={labels.length > 9}
+        style={{ minWidth: 162 + labels.length * (labels.length > 9 ? 39 : 49), height: "100%" }}
       >
         <thead>
           <tr>
@@ -448,6 +521,8 @@ export function TracePanels({
   const display = useApp((s) => s.w.distribution)
   const distribution = ["density", "histogram", "violin", "box"].includes(display) ? display : "density"
   const legend = useTracerUI((s) => s.labels)
+  const separate = useTracerUI((s) => s.separateScales)
+  const chart = useRef<ECharts | undefined>(undefined)
   const matrixLayer = useTracerUI((s) => s.jointLayer)
   const preferredGroup = useTracerUI((s) => s.distributionGroup)
   const tracer = useApp((s) => s.w.compat === "tracer")
@@ -464,6 +539,8 @@ export function TracePanels({
   const bubble = first?.kind === "bubble"
   const frequencies = first?.kind === "bar"
   const intervals = visible.some((l) => l.kind === "box" || l.kind === "violin" || l.kind === "interval")
+  const canSplit = !joint && !intervals && !frequencies && visible.some((l) => l.column !== first.column)
+  const split = canSplit && separate
   const current = visible[matrixLayer] ?? first
   const canvasLayers = useMemo(() => (bubble ? [current] : visible), [bubble, current, visible])
   return (
@@ -529,6 +606,16 @@ export function TracePanels({
               </select>
             </label>
           )}
+          {canSplit && (
+            <label title="Plot each parameter on its own axes while comparing chains on the same scale.">
+              <input
+                type="checkbox"
+                checked={separate}
+                onChange={(e) => setTracerUI({ separateScales: e.target.checked })}
+              />
+              Separate scales
+            </label>
+          )}
           {!joint && !intervals && !frequencies && (
             <label>
               <input
@@ -548,6 +635,16 @@ export function TracePanels({
               />
               Legend
             </label>
+          )}
+          {first && !matrix && !intervals && (
+            <button
+              className="sp-neutral-btn"
+              aria-label="Reset zoom"
+              title="Reset zoom"
+              onClick={() => chart.current?.dispatchAction({ type: "dataZoom", start: 0, end: 100 })}
+            >
+              <RotateCcw className="sp-icon" />
+            </button>
           )}
           {(matrix || bubble) && visible.length > 1 && (
             <select
@@ -572,7 +669,14 @@ export function TracePanels({
       ) : intervals ? (
         <DistributionPlot layers={visible} tracer={tracer} />
       ) : (
-        <CanvasPlot layers={canvasLayers} names={names} dark={dark} legend={legend} />
+        <CanvasPlot
+          chart={chart}
+          split={split}
+          layers={canvasLayers}
+          names={names}
+          dark={dark}
+          legend={legend}
+        />
       )}
       {first && (
         <p className="sp-hint">
@@ -593,7 +697,9 @@ export function TracePanels({
                   : "Each point represents a pair of retained values"
                 : frequencies
                   ? "Discrete probabilities · Scroll to zoom"
-                  : "Scroll to zoom · Select legend entries to isolate layers"}
+                  : split
+                    ? "Separate axes · Drag the slider to zoom all scales together"
+                    : "Scroll to zoom · Select legend entries to isolate layers"}
           {omitted > 0 && (
             <span className="sp-warning"> · {omitted} layers omitted from preview. Select fewer chains.</span>
           )}

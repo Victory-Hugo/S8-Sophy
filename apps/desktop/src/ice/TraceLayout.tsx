@@ -13,6 +13,7 @@ interface Layout {
   overlay: boolean
   showBurn: boolean
   labels: boolean
+  separateScales: boolean
   jointLayer: number
   highlight?: number
   compareEss: boolean
@@ -33,6 +34,7 @@ export const useTracerUI = create<Layout>(() => ({
   overlay: false,
   showBurn: true,
   labels: true,
+  separateScales: false,
   jointLayer: 0,
   compareEss: false,
   sampling: false,
