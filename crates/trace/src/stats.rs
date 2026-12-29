@@ -418,6 +418,7 @@ pub fn marginal(x: &[f64], seed: u64, ctx: &Context) -> Result<Marginal> {
         }
         *value = aicm(&sample);
     }
+    ctx.update("bootstrap", 1000, Some(1000))?;
     let mean = values.iter().sum::<f64>() / 1000.;
     let se = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 999.).sqrt();
     ensure!(

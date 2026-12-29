@@ -264,6 +264,7 @@ pub(crate) struct Frame {
     pub step: i128,
     pub sample_step: i128,
     pub irregular: bool,
+    pub delphy: bool,
     pub raw_first: i128,
     pub raw_last: i128,
 }
@@ -293,17 +294,21 @@ impl Frame {
     }
 }
 
-fn collect_logs(dir: &Path, result: &mut Vec<PathBuf>) -> Result<()> {
+fn collect_logs(dir: &Path, result: &mut Vec<PathBuf>, compat: Compat) -> Result<()> {
     let mut entries = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|p| p.file_name());
     for entry in entries {
         let t = entry.file_type()?;
         if t.is_dir() {
-            collect_logs(&entry.path(), result)?
+            collect_logs(&entry.path(), result, compat)?
         } else if t.is_file()
-            && [".log", ".txt", ".log.gz", ".txt.gz"]
-                .iter()
-                .any(|suffix| entry.file_name().to_string_lossy().ends_with(suffix))
+            && (if compat == Compat::Beastx {
+                &[".log", ".p"][..]
+            } else {
+                &[".log", ".txt", ".p", ".log.gz", ".txt.gz"][..]
+            })
+            .iter()
+            .any(|suffix| entry.file_name().to_string_lossy().ends_with(suffix))
         {
             result.push(entry.path());
         }
@@ -319,7 +324,7 @@ pub(crate) fn paths(r: &Request) -> Result<Vec<PathBuf>> {
                 r.flag("recursive") || r.compat == Compat::Beastx,
                 "directory input requires --recursive"
             );
-            collect_logs(p, &mut paths)?
+            collect_logs(p, &mut paths, r.compat)?
         } else {
             paths.push(p.clone())
         }
@@ -369,6 +374,7 @@ fn load_one(
     let until = r.opt("until-state").map(str::parse::<i128>).transpose()?;
     let mut filters = vec![];
     let mut states: Vec<i128> = vec![];
+    let show = !r.flag("quiet");
     let mut accepted = vec![];
     let mut columns: Vec<Column> = vec![];
     let mut auto = vec![];
@@ -381,8 +387,7 @@ fn load_one(
             return Ok(());
         }
         if row.index == 0 {
-            delphy = names.iter().any(|s| s == "numMuts")
-                && names.iter().any(|s| s == "likelihood_really_logG");
+            delphy = sophy_io::delphy::is_header(names);
         }
         if let Some(prev) = states.last() {
             ensure!(
@@ -466,8 +471,14 @@ fn load_one(
                 );
             }
         }
+        if show && states.len().is_multiple_of(8192) {
+            ctx.update("read rows", states.len() as u64, None)?;
+        }
         Ok(())
     })?;
+    if show {
+        ctx.update("read rows", states.len() as u64, Some(states.len() as u64))?;
+    }
     ensure!(
         !states.is_empty(),
         "chain {chain}: no records before cutoff"
@@ -573,6 +584,7 @@ fn load_one(
         burn,
         step,
         irregular,
+        delphy,
         sample_step: if irregular {
             1
         } else {
@@ -624,12 +636,15 @@ pub(crate) fn load(r: &Request, ctx: &Context) -> Result<Vec<Frame>> {
             }
         }
         frames.push(frame);
+        if !r.flag("quiet") {
+            ctx.update("read traces", frames.len() as u64, Some(paths.len() as u64))?;
+        }
     }
     if r.flag("combined") {
         ensure!(
             frames
                 .iter()
-                .all(|m| m.sample_step == frames[0].sample_step),
+                .all(|m| !m.irregular && m.sample_step == frames[0].sample_step),
             "combined traces require matching steps"
         );
     }

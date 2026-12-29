@@ -169,7 +169,7 @@ fn x_short(r: &Request, f: &Frame, rows: &[Value], w: &mut dyn Write) -> Result<
         }
         writeln!(w, "chainLength")?;
     }
-    write!(w, "{}\t", quote(&f.path.to_string_lossy()))?;
+    write!(w, "{}\t", quote(&f.path.canonicalize()?.to_string_lossy()))?;
     let mut min = f64::MAX;
     for v in rows {
         write!(w, "{}\t", plain(&v["mean"]))?;

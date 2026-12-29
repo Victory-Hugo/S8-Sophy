@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Differential reference runs on synthetic logs only. Run from the repository root."""
+from __future__ import annotations
+import argparse, csv, hashlib, json, math, os, pathlib, random, re, shlex, subprocess, sys
+from datetime import datetime, timezone
+from statistics import mean
+P=pathlib.Path
+FIX=P("tests/fixtures/inputs")
+KEYS="mean mcse sd median hpd95.0 hpd95.1 act ess geometric_mean variance hpd50.0 hpd50.1 min max q1 q3 cpd95.0 cpd95.1".split()
+MODERN="rhat rhat_rank rhat_folded ess_bulk ess_tail ess_mean mcse_mean".split()
+SEED=20261229
+MASK=2**64-1
+
+def digest(path):
+    return hashlib.sha256(P(path).read_bytes()).hexdigest()
+
+def indices(n):
+    state=SEED
+    while True:
+        state=(state+0x9e3779b97f4a7c15)&MASK
+        x=state
+        x=((x^(x>>30))*0xbf58476d1ce4e5b9)&MASK
+        x=((x^(x>>27))*0x94d049bb133111eb)&MASK
+        x^=x>>31
+        if x>=(2**64)%n:
+            yield x%n
+
+def write_tsv(path,header,rows):
+    with open(path,"x",encoding="utf-8",newline="") as f:
+        w=csv.writer(f,delimiter="\t",lineterminator="\n")
+        w.writerow(header)
+        w.writerows(rows)
+
+def make_gui(path):
+    rng=random.Random(SEED)
+    header=("state theta beta rootHeight n0 growthRate skyline.popSize1 skyline.popSize2 "
+            "skyline.groupSize1 skyline.groupSize2 skyride.logPopSize1 skyride.logPopSize2 "
+            "skygrid.logPopSize1 skygrid.logPopSize2 skygrid.cutOff integer category").split()
+    rows=[]
+    for i in range(90):
+        rows.append((i*1000,25+rng.gauss(0,2),5+math.sin(i)*2,8+rng.random(),90+rng.random()*12,
+                     0.01+rng.random()/10,20+rng.random(),50+rng.random(),1,1,3+rng.random(),
+                     3.5+rng.random(),4+rng.random(),4.5+rng.random(),2.0,i%4,['red','blue','green'][i%3]))
+    write_tsv(path,header,rows)
+
+def make_logs(root):
+    rng=random.Random(SEED)
+    paths=[]
+    for n in (4,6,7,12,45,100,297,4097):
+        group=[]
+        for chain in range(3):
+            path=root/f"n{n}-{chain}.log"
+            z=0.0
+            samples=[]
+            for i in range(n):
+                z=.985*z+rng.gauss(0,0.2)
+                samples.append([1000*i,rng.gauss(0,1),float(i%4),(-1.)**i*i,z,
+                              chain*1.5+rng.gauss(0,1),rng.gauss(0,0.5+chain),rng.gauss(0,1)/max(1e-6,rng.random()),(-1)**chain*3+rng.gauss(0,1)])
+            write_tsv(path,["state","normal","tied","negative","ar","shift","scale","heavy","multimodal"],samples)
+            group.append(path)
+        paths.append(group)
+    return paths
+
+def select(x,path):
+    for k in path.split('.'):
+        x=x[int(k)] if k.isdigit() else x[k]
+    return x
+
+class Check:
+    def __init__(self,opts):
+        refs=opts.refs
+        self.exe=opts.exe
+        self.root=opts.output
+        self.root.mkdir(parents=True,exist_ok=False)
+        self.tracer=refs/"releases/lib/tracer.jar"
+        self.x=refs/"releases/BEASTv10.6.0/lib/beast.jar"
+        self.fx=[refs/"releases/app/lib/BEAST.app.jar",refs/"releases/base/lib/BEAST.base.jar"]
+        self.classes=self.root/"classes"
+        self.classes.mkdir()
+        self.jdk=next(refs.glob("jdk-21*/bin"))
+        self.cmds=[]
+        self.failures=[]
+        self.diffs=[]
+        self.observations=[]
+        self.jars={p.name:digest(p) for p in [self.tracer,self.x,*self.fx]}
+    def run(self,tag,args,allow_failure=False):
+        args=list(map(str,args))
+        stdout=self.root/(tag+".out");stderr=self.root/(tag+".err")
+        try:
+            p=subprocess.run(args,capture_output=True,timeout=120,check=False)
+        except subprocess.TimeoutExpired as err:
+            p=subprocess.CompletedProcess(args,124,err.stdout or b"",err.stderr or b"")
+        for file,data in ((stdout,p.stdout),(stderr,p.stderr)):
+            file.write_bytes(data.replace(str(P.cwd()).encode(),b".").replace(str(P.home()).encode(),b"~"))
+        self.cmds.append([tag,shlex.join(args),p.returncode,digest(stdout),digest(stderr)])
+        if p.returncode and not allow_failure:
+            raise RuntimeError(f"{tag} exited {p.returncode}: see {stderr}")
+        return stdout.read_text(encoding="utf-8",errors="replace")
+    def java(self,tag,jars,main,*args,gui=False,allow_failure=False):
+        cp=os.pathsep.join(map(str,[*jars,self.classes]))
+        return self.run(tag,([ "xvfb-run","-a"] if gui else [])+[self.jdk/"java",
+             "-Djava.util.prefs.userRoot="+str(self.root/"preferences"),"-Duser.timezone=UTC","-cp",cp,main,*args],allow_failure)
+    def rust(self,tag,compat,paths,*args):
+        data=self.run(tag,[self.exe,("trace" if compat=="tracer" else "analyse"),"--compat",compat,*args,*paths])
+        return json.loads(data)
+    def compare(self,case,field,actual,reference,exact=False):
+        if reference is None or isinstance(reference,float) and not math.isfinite(reference):
+            err=0 if actual is None else None
+            threshold=0
+        elif isinstance(reference,(str,bool)):
+            err=0 if actual==reference else None
+            threshold=0
+        else:
+            err=None if actual is None else abs(actual-reference)
+            if exact:
+                threshold=0
+            elif field in MODERN+["act","ess","mcse","bootstrap_se","correlation"]:
+                threshold=1e-6*abs(reference) if reference else 1e-10
+            else:
+                threshold=1e-10*max(1,abs(reference))
+        good=err is not None and err<=threshold
+        record=[case,field,actual,reference,err,threshold,"PASS" if good else "FAIL"]
+        self.diffs.append(record)
+        if not good:self.failures.append(record)
+    def api(self):
+        nonzero=self.root/"nonzero.log"
+        write_tsv(nonzero,["state","alpha","beta"],((5000+i*1000,1.0+i%5,7.+math.cos(i)) for i in range(15)))
+        fixed=self.root/"constant.log"
+        write_tsv(fixed,["state","constant","zeros","near","permuted"],((1000*i,5.,0.,3.+1e-8*(i+1),float(i+1)) for i in range(4)))
+        bootstrap=self.root/"bootstrap.tsv"
+        idx=indices(4)
+        bootstrap.write_text(''.join('\t'.join(str(next(idx)) for _ in range(4))+'\n' for _ in range(1000)))
+        for compat,jars in (("tracer",[self.tracer]),("beastx",[self.x]),("beast2",self.fx)):
+            fx=compat=="beast2"
+            checks=[(f,0) for f in sorted(FIX.glob("stats*.log"))]+[(fixed,0),(nonzero,None),(nonzero,10 if fx else 2500),(self.root/"n4097-0.log",0)]
+            for i,(path,burn) in enumerate(checks):
+                tag=f"{compat}-{i}"
+                probe_burn=burn if burn is not None else (10 if fx else -1)
+                marginal=compat=="beastx" and path==FIX/"stats4.log"
+                stdout=self.java(tag,jars,"TraceProbe",compat,path,probe_burn,*([bootstrap] if marginal else []))
+                flags=[] if burn is None else ["--burnin-percent" if fx else "--burnin-states",burn]
+                if marginal:flags.extend(["--marginal","x","--seed",SEED])
+                results=self.rust(tag+"-rust",compat,[path],*flags)
+                rows={r["column"]:r for r in results}
+                for line in stdout.splitlines():
+                    parts=line.split("\t")
+                    if parts[0]=="INPUT":
+                        self.compare(tag,"removed",results[0]["removed"],int(parts[2]),True)
+                        self.compare(tag,"step",results[0]["input_step"],int(parts[3]),True)
+                        self.compare(tag,"max_state",results[0]["raw_last_state"],int(parts[4]),True)
+                    if parts[0]!="RESULT":continue
+                    key=parts[1]
+                    if key=="AICM":
+                        row=rows["x"]["marginal"]
+                        self.compare(tag,"replicates",row["replicates"],int(parts[2]),True)
+                        self.compare(tag,"aicm",row["aicm"],float(parts[3]))
+                        self.compare(tag,"bootstrap_se",row["bootstrap_se"],float(parts[4]))
+                        continue
+                    r=rows[key]
+                    self.compare(tag+"."+key,"count",r["count"],int(parts[2]),True)
+                    for k,value in zip(KEYS,parts[3:]):
+                        self.compare(tag+"."+key,k,select(r,k),float(value))
+    def cli(self):
+        source=self.root/"nonzero.log"
+        for tag,jars,entry,flags,rflags in [
+            ("x-full",[self.x],"dr.app.tools.LogAnalyser",["-burnin","2500"],["--burnin-states","2500"]),
+            ("x-short",[self.x],"dr.app.tools.LogAnalyser",["-short","-stdErr","-hpd","-ess"],["--short","--std-err","--hpd","--ess"]),
+            ("fx-full",self.fx,"beastfx.app.tools.LogAnalyser",["-quiet","-b","10"],["--burnin-percent","10"]),
+            ("fx-one",self.fx,"beastfx.app.tools.LogAnalyser",["-quiet","-oneline","-threads","2","-tag","beta"],["--oneline","--threads","2","--tag","beta"])
+        ]:
+            x=tag.startswith("x")
+            out=self.java(tag,jars,entry,*flags,source)
+            sophy=self.run(tag+"-rust",[self.exe,"analyse","--compat","beastx" if x else "beast2","--format","native",*rflags,source])
+            refrows=out.splitlines()
+            for line in sophy.splitlines():
+                if not line.strip() or line.startswith(" * WARNING"):continue
+                if line in refrows:self.compare(tag,"native",line,line);continue
+                match=next((s for s in refrows if s and line and s.split()[:1]==line.split()[:1]),None)
+                self.compare(tag,"native",line,match or "NO MATCH")
+        err=self.java("fx-short-label",self.fx,"beastfx.app.tools.LogAnalyser","-b",0,FIX/"stats4.log",allow_failure=True)
+        if "StringIndexOutOfBoundsException" in (self.root/"fx-short-label.err").read_text()+err:
+            self.observations.append("BEAST.app full-format label length <4 triggers StringIndexOutOfBoundsException; TraceProbe records pre-format values.")
+        self.java("x-marginal",[self.x],"dr.app.tools.LogAnalyser","-marginal","alpha",source)
+        self.java("x-marginal-missing",[self.x],"dr.app.tools.LogAnalyser","-marginal","missing",source,allow_failure=True)
+        self.java("x-help",[self.x],"dr.app.tools.LogAnalyser","-help")
+        self.java("fx-help",self.fx,"beastfx.app.tools.LogAnalyser","-help")
+    def posterior(self,groups):
+        for i,paths in enumerate(groups):
+            case="posterior-"+str(i)
+            ref=self.run(case,["Rscript","--vanilla","tools/trace_posterior.R",*paths])
+            rows=self.rust(case+"-rust","sophy",paths,"--burnin-samples","0")
+            by_name={r["column"]:r["diagnostics"] for r in rows if r["chain"]==1}
+            for line in ref.splitlines()[1:]:
+                parts=line.split("\t")
+                for metric,v in zip(MODERN,parts[1:]):
+                    self.compare(case+"."+parts[0],metric,by_name[parts[0]][metric],float(v) if v!="NA" else None)
+    def gui(self):
+        log=self.root/"ui.log";make_gui(log)
+        folder=self.root/"ui"
+        self.java("gui",[self.tracer],"tracer.application.TraceDriver","gui",log,0,folder,gui=True)
+        for default in (True,False):
+            name="default" if default else "explicit"
+            rows=self.rust("gui-"+name,"tracer",[log],*([] if default else ["--burnin-states","0"]))
+            with open(folder/(name+".tsv")) as f:
+                ref=list(csv.DictReader(f,delimiter="\t"))
+            for row,t in zip(rows,ref):
+                case="gui-"+name+"."+t["column"]
+                self.compare(case,"column",row["column"],t["column"])
+                if t["type"]!="real":continue
+                self.compare(case,"count",row["count"],int(t["count"]),True)
+                for k in KEYS:
+                    key=k.replace(".0","_low").replace(".1","_high")
+                    self.compare(case,k,select(row,k),float(t[key]))
+        self.compare("gui","reload",digest(folder/"reloaded.tsv"),digest(folder/"explicit.tsv"))
+        self.compare("gui","trace table",digest(folder/"single-3.tsv"),digest(folder/"table.tsv"))
+        with open(folder/"ui.tsv") as f:events=list(csv.DictReader(f,delimiter="\t"))
+        for phase in ("single","paired","multiple","combined","temporal","removed","empty"):
+            self.compare("gui."+phase,"menu",any(e["phase"]==phase and e["kind"]=="menu" for e in events),True)
+        for e in events:
+            if e["kind"]=="export" and e["enabled"]=="false":
+                self.observations.append(f'Tracer {e["phase"]} data-table export: {e["details"]}')
+        raw=(folder/"raw.tsv").read_text().splitlines()
+        if len(raw)!=91:self.observations.append(f"Tracer raw export retained {len(raw)-1} of 90 draws (step 1000).")
+    def execute(self):
+        self.run("compile-x",[self.jdk/"javac","-d",self.classes,"-cp",os.pathsep.join(map(str,[self.x,*self.fx])),"tools/trace_Probe.java"])
+        self.run("compile-ui",[self.jdk/"javac","-d",self.classes,"-cp",self.tracer,"tools/trace_Tracer.java"])
+        groups=make_logs(self.root)
+        self.api()
+        self.cli()
+        self.posterior(groups)
+        self.gui()
+    def save(self):
+        write_tsv(self.root/"commands.tsv",["case","command","exit","stdout_sha256","stderr_sha256"],self.cmds)
+        write_tsv(self.root/"differences.tsv",["case","field","sophy","reference","absolute_error","threshold","status"],self.diffs)
+        summary={"jars":self.jars,"seed":SEED,"posterior":"1.8.1","commands":len(self.cmds),"compared":len(self.diffs),
+             "failed":len(self.failures),"worst_absolute_error":max((row[4] or 0 for row in self.diffs),default=None),
+             "first_differences":self.failures[:12],"observations":self.observations,
+             "inputs":{str(p):digest(p) for p in sorted([*(self.root.glob("*.log")),*(FIX.glob("stats*.log"))])}}
+        (self.root/"summary.json").write_text(json.dumps(summary,indent=2,ensure_ascii=False)+"\n")
+        print("Trace reference comparisons:",len(self.diffs),"failed:",len(self.failures),"evidence:",self.root)
+        for item in self.failures[:8]: print(item)
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refs",type=P,default=P("references"))
+    parser.add_argument("--exe",type=P,default=P("target/release/sophy"))
+    parser.add_argument("--output",type=P,default=P("reports")/datetime.now(timezone.utc).strftime("trace-%Y%m%dT%H%M%S"))
+    checker=Check(parser.parse_args())
+    try: checker.execute()
+    finally:checker.save()
+    sys.exit(int(bool(checker.failures)))
