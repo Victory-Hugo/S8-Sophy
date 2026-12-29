@@ -369,6 +369,33 @@ fn selection(r: &Request, chain: usize, states: &[i128], step: i128) -> Result<(
     Ok((burn, count))
 }
 
+/// Enforce the caller's limit while accumulating partial lines as well as
+/// when growing numeric buffers. This includes decompressed gzip records.
+pub(crate) fn visit(
+    path: &Path,
+    ctx: &Context,
+    limit: u64,
+    mut f: impl FnMut(&[String], sophy_io::LogRecord<'_>) -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        limit >= 4096,
+        "memory budget is too small to read trace headers"
+    );
+    let mut input = sophy_model::reader(path)?;
+    let mut decoder = sophy_io::LogDecoder::with_limit(limit);
+    loop {
+        ctx.check()?;
+        let bytes = input.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+        decoder.push(bytes, &mut f)?;
+        let len = bytes.len();
+        input.consume(len);
+    }
+    decoder.finish_static(f)
+}
+
 fn load_one(
     r: &Request,
     ctx: &Context,
@@ -389,9 +416,10 @@ fn load_one(
     let mut delphy = false;
     let mut irregular = false;
     let paired = r.action == Action::Demography && r.opt("trees").is_some();
+    let overhead = if paired { 41 } else { 25 };
     let mut restarted = false;
     let mut code_bytes = 0usize;
-    sophy_io::visit_log(path, ctx, |names, row| {
+    visit(path, ctx, limit, |names, row| {
         if until.is_some_and(|k| row.state > k) {
             return Ok(());
         }
@@ -455,7 +483,7 @@ fn load_one(
         if states.len() == states.capacity() {
             let next = (states.capacity() * 2).max(4);
             ensure!(
-                (next as u128) * (25 + 8 * columns.len()) as u128 + code_bytes as u128
+                (next as u128) * (overhead + 8 * columns.len()) as u128 + code_bytes as u128
                     <= limit as u128,
                 "memory budget exceeded while reading chain {chain}; select fewer parameters or raise --memory-limit"
             );
@@ -476,7 +504,8 @@ fn load_one(
             if c.codes.len() != before {
                 code_bytes += 2 * row.values[c.index].len() + 128;
                 ensure!(
-                    code_bytes as u64 + (states.capacity() * (25 + 8 * width)) as u64 <= limit,
+                    code_bytes as u64 + (states.capacity() * (overhead + 8 * width)) as u64
+                        <= limit,
                     "category dictionary exceeds memory budget in chain {chain}"
                 );
             }
@@ -556,12 +585,23 @@ fn load_one(
     states.truncate(indices.len());
     for c in &mut columns {
         if c.reread {
+            code_bytes = code_bytes.saturating_sub(c.codes.iter().map(|s| s.len() * 2 + 128).sum());
             c.codes.clear();
             c.code_by_name.clear();
             c.data.clear();
-            sophy_io::visit_log(path, ctx, |_, row| {
+            visit(path, ctx, limit, |_, row| {
                 if row.index < raw_count {
-                    c.append(row.values[c.index], row.line)?
+                    let before = c.codes.len();
+                    c.append(row.values[c.index], row.line)?;
+                    if c.codes.len() != before {
+                        code_bytes += row.values[c.index].len() * 2 + 128;
+                        ensure!(
+                            code_bytes as u64
+                                + (states.capacity() * (overhead + 8 * column_count)) as u64
+                                <= limit,
+                            "reconstructed category dictionary exceeds memory budget"
+                        );
+                    }
                 }
                 Ok(())
             })?;

@@ -190,3 +190,52 @@ fn rejects_missing_and_conflicts() {
     r.options.insert("short".into(), "true".into());
     assert!(run(&r).is_err());
 }
+
+#[test]
+fn exact_projection_and_thread_budget() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = Request {
+        threads: 1,
+        burnin: Some(Burnin::Samples(7)),
+        thin: 2,
+        ..Request::default()
+    };
+    for chain in 0..2 {
+        let path = dir.path().join(format!("chain{chain}.log"));
+        let mut table = String::from(if chain == 0 {
+            "state\talpha\tbeta\tgamma\tgroup\n"
+        } else {
+            "state\tbeta\talpha\tgamma\tgroup\n"
+        });
+        for i in 0..300 {
+            let mut pair = [i + chain, 2 * i + chain];
+            if chain == 1 {
+                pair.reverse()
+            }
+            table.push_str(&format!(
+                "{}\t{}.1\t{}.2\t{}\t{}\n",
+                i * 1000,
+                pair[0],
+                pair[1],
+                i % 10,
+                ["red", "blue"][i % 2]
+            ));
+        }
+        std::fs::write(&path, table)?;
+        r.inputs.push(path);
+    }
+    r.options.insert("combined".into(), "true".into());
+    let standard = run(&r)?;
+    r.threads = 2;
+    assert_eq!(standard, run(&r)?);
+    for n in ["1", "2", "3"] {
+        r.options.insert("column-batch".into(), n.into());
+        assert_eq!(standard, run(&r)?);
+    }
+    r.options.insert("column-batch".into(), "0".into());
+    assert!(run(&r).is_err());
+    r.options.insert("column-batch".into(), "1".into());
+    r.memory_limit = 1 << 10;
+    assert!(run(&r).is_err());
+    Ok(())
+}
