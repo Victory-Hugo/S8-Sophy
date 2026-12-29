@@ -4,6 +4,7 @@ from pathlib import Path
 from collections import Counter,defaultdict
 import argparse,sys,subprocess,re,json,statistics,hashlib,math,tempfile,time,traceback
 import tree_compare
+import io_audit
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()
 def table(p):
@@ -78,16 +79,21 @@ class Check:
             p=t.with_name('chain.log')
             lp=self.root/(name+'.log')
             tp=self.root/(name+'.trees')
-            raw=p.read_bytes();binary=t.read_bytes()
+            # Anchor the statistics, monitor and independent checks to the same bytes,
+            # including when either source continues growing after the snapshot.
+            io_audit.snapshot(p,lp)
+            io_audit.snapshot(t,tp)
+            raw=lp.read_bytes();binary=tp.read_bytes()
             assert raw.endswith(b'\n')
             assert binary.rstrip().endswith(b';')
             open_tree=not binary.rstrip().lower().endswith(b'end;')
-            lp.write_bytes(raw)
-            tp.write_bytes(binary+(b'\nEnd;\n' if open_tree else b''))
+            if open_tree:
+                with tp.open('ab') as closed:
+                    closed.write(b'\nEnd;\n')
             logpaths.append(lp);treepaths.append(tp)
             row=dict(id=name,log_sha=digest(raw),tree_sha=digest(binary),tree_bytes=len(binary),log_bytes=len(raw),closed_snapshot=open_tree)
             out['chains'].append(row)
-            snapshots=self.call('monitor',lp,'--trees',t,'--column','numMuts')
+            snapshots=self.call('monitor',lp,'--trees',tp,'--column','numMuts')
             states,rows,stats=verify_stats(lp,self.call('analyse',lp))
             row.update(stats)
             h,_=table(lp)
@@ -138,8 +144,7 @@ class Check:
         out.update(on_target=len(target),readback=True,verified=True)
     def run(self):
         groups=defaultdict(list)
-        for t in sorted(self.args.root.rglob('chain.trees')):
-            if not t.with_name('chain.log').is_file():continue
+        for _,t in io_audit.pairs(self.args.root):
             words=str(t).lower()
             if 'chry' in words:groups['Y'].append(t)
             elif 'mtdna' in words:groups['MT'].append(t)
@@ -157,7 +162,7 @@ class Check:
         return int(failed)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('--root',type=Path,default=Path.home()/'S6-Delphy-extension')
+    parser.add_argument('--root',type=Path,default=io_audit.SOURCE)
     parser.add_argument('--exe',type=Path,default=Path('target/release/sophy'))
     parser.add_argument('--out',type=Path,default=Path('reports')/f'real-{int(time.time())}.json')
     opt=parser.parse_args()
