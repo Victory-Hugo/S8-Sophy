@@ -1,0 +1,8 @@
+file	release	url	sha256	verification
+Tracer_v1.7.2.tgz	v1.7.2	https://github.com/beast-dev/tracer/releases/download/v1.7.2/Tracer_v1.7.2.tgz	b263e803377a9ae7b377e6637a6734907fb9908265c5451c628286fa87a6d5e2	local SHA-256 only
+BEAST_X_v10.6.0.tgz	v10.6.0	https://github.com/beast-dev/beast-mcmc/releases/download/v10.6.0/BEAST_X_v10.6.0.tgz	9c5f255d7e6184af4b2a066eae3df07dd24e1dc35cb7cd13c8e4b73778526f33	GitHub asset digest
+BEAST.v2.7.7.Linux.x86.tgz	v2.7.7	https://github.com/CompEvol/beast2/releases/download/v2.7.7/BEAST.v2.7.7.Linux.x86.tgz	a866f3e5da4ef890a042f01849e32322aa0a8e16e3e1cb2c59f823de2611781a	local SHA-256 only
+launcher.jar	v2.7.7	https://github.com/CompEvol/beast2/releases/download/v2.7.7/launcher.jar	b68ffa655e4e4db11da4f7c0efa87776e72b4ba21e8a53f9e1333d881ed423e1	local SHA-256 only
+BEAST.app.package.v2.7.8.zip	v2.7.8	https://github.com/CompEvol/beast2/releases/download/v2.7.8/BEAST.app.package.v2.7.8.zip	89088b592e635d47b735d5557d938d8a8d80965a9609466e6f3c42b4aba85001	GitHub asset digest
+BEAST.base.package.v2.7.8.zip	v2.7.8	https://github.com/CompEvol/beast2/releases/download/v2.7.8/BEAST.base.package.v2.7.8.zip	c18e33dd3cbe126050a0881c658c0051495bcee0496384c5157006605b727f46	GitHub asset digest
+jdk.tar.gz	jdk-21.0.13.1+2	https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz	bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e	Adoptium release checksum
