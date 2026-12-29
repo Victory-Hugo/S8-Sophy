@@ -53,26 +53,61 @@ fn fonts(r: &Request, labels: &str) -> Result<usvg::Options<'static>> {
     db.load_font_data(FONT.to_vec());
     let primary = ttf_parser::Face::parse(FONT, 0)
         .map_err(|_| anyhow::anyhow!("invalid bundled chart font"))?;
-    let mut missing: BTreeSet<_> = labels
+    // A single face gives stable font object allocation as well as consistent
+    // line metrics. Fall back by individual glyph only for mixed scripts that
+    // no one installed face covers.
+    let glyphs: BTreeSet<_> = labels
         .chars()
-        .filter(|c| !c.is_whitespace() && primary.glyph_index(*c).is_none())
+        .filter(|c| !c.is_whitespace())
+        .chain('!'..='~')
         .collect();
+    let mut missing: BTreeSet<_> = glyphs
+        .iter()
+        .copied()
+        .filter(|c| primary.glyph_index(*c).is_none())
+        .collect();
+    if missing.is_empty() {
+        return Ok(options);
+    }
     for path in r.opt("plot-font").into_iter().chain([
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
     ]) {
-        if missing.is_empty() {
-            break;
-        }
         if Some(path) != r.opt("plot-font") && !Path::new(path).is_file() {
             continue;
         }
+        ensure!(
+            std::fs::metadata(path)
+                .context("cannot open chart font")?
+                .len()
+                <= r.memory_limit,
+            "chart font exceeds memory budget"
+        );
         let data = std::fs::read(path).context("cannot open chart font")?;
         let face =
             ttf_parser::Face::parse(&data, 0).map_err(|_| anyhow::anyhow!("invalid chart font"))?;
+        if !missing.iter().any(|&c| face.glyph_index(c).is_some()) {
+            continue;
+        }
         missing.retain(|&ch| face.glyph_index(ch).is_none());
+        let single = glyphs.iter().all(|&c| face.glyph_index(c).is_some());
+        let index = db.faces().count();
         db.load_font_data(data);
+        if single {
+            let family = db
+                .faces()
+                .nth(index)
+                .and_then(|font| font.families.first())
+                .context("chart font has no family name")?
+                .0
+                .clone();
+            options.font_family = family;
+            return Ok(options);
+        }
+        if missing.is_empty() {
+            break;
+        }
     }
     if let Some(&ch) = missing.first() {
         anyhow::bail!(
@@ -302,7 +337,7 @@ impl<'a> Pane<'a> {
                     if origin == 0 {
                         "Original state".into()
                     } else {
-                        format!("Original state − {origin}")
+                        format!("Original state - {origin}")
                     },
                     "Value".into(),
                 )
@@ -716,7 +751,7 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
         .map(str::to_owned)
         .unwrap_or_else(|| title_case(panel));
     let mut all = title.clone();
-    all.push_str(" · × −");
+    all.push_str(" · ×");
     for l in layers {
         all.push_str(&l.label);
         for name in l.x_labels.iter().chain(&l.y_labels) {
@@ -782,8 +817,9 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
         "plot exceeds a 14,400-point page, select fewer parameters or use shorter labels"
     );
     let mut svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><title>{}</title><rect width="100%" height="100%" fill="white"/><g font-family="Noto Sans" fill="#19384e">"##,
-        xml(&title)
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><title>{}</title><rect width="100%" height="100%" fill="white"/><g font-family="{}" fill="#19384e">"##,
+        xml(&title),
+        xml(&options.font_family)
     );
     text(&mut svg, 32., 36., "start", 22., &title);
     text(
@@ -876,10 +912,10 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
             pdfa: true,
             ..Default::default()
         };
-        Some(
-            svg2pdf::to_pdf(&tree, conversion, svg2pdf::PageOptions::default())
-                .map_err(|e| anyhow::anyhow!("vector PDF export failed: {e:?}"))?,
-        )
+        let mut pdf = svg2pdf::to_pdf(&tree, conversion, svg2pdf::PageOptions::default())
+            .map_err(|e| anyhow::anyhow!("vector PDF export failed: {e:?}"))?;
+        super::pdf::stable_resources(&mut pdf)?;
+        Some(pdf)
     } else {
         None
     };
