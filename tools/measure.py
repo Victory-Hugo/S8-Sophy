@@ -93,7 +93,7 @@ def warm(paths):
                 pass
 
 
-def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600):
+def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600, stdin=sp.DEVNULL):
     """Measure one child; keep command and logs even if it fails or times out."""
     if cache=='warm':
         warm(paths)
@@ -177,7 +177,7 @@ def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600
     with output.open('xb') as out, errors.open('xb') as err:
         start=time.monotonic_ns()
         child=sp.Popen(['/usr/bin/time','-q','-f','%M','-o',rss_log,'--',*argv],stdout=out,stderr=err,
-                       stdin=sp.DEVNULL,env=env,start_new_session=True)
+                       stdin=stdin,env=env,start_new_session=True)
         observer=threading.Thread(target=observe,args=(child,),daemon=True)
         observer.start()
         try:

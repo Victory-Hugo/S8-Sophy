@@ -15,3 +15,8 @@ sophy-tree.workspace = true
 tempfile.workspace = true
 rayon.workspace = true
 sha2 = "0.10"
+
+# Offline QA only. This verifier has no dependency on Sophy's input parser.
+[[example]]
+name = "stream_witness"
+path = "../../tools/stream_witness.rs"
