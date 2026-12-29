@@ -2,14 +2,25 @@
 """Differential reference runs on synthetic logs only. Run from the repository root."""
 from __future__ import annotations
 import argparse, csv, hashlib, json, math, os, pathlib, random, re, shlex, subprocess, sys, zipfile
+from collections import Counter
 from datetime import datetime, timezone
 from statistics import mean
+from xml.etree import ElementTree as ET
 P=pathlib.Path
 FIX=P("tests/fixtures/inputs")
 KEYS="mean mcse sd median hpd95.0 hpd95.1 act ess geometric_mean variance hpd50.0 hpd50.1 min max q1 q3 cpd95.0 cpd95.1".split()
 MODERN="rhat rhat_rank rhat_folded ess_bulk ess_tail ess_mean mcse_mean".split()
 SEED=20261229
 MASK=2**64-1
+PANEL_LABELS={
+    "kde":("Kernel density","Value","Density"),
+    "histogram":("Histogram","Value","Density"),
+    "violin":("Violin","Parameter or group","Value"),
+    "bar":("Bar","category","Probability"),
+    "trace":("Trace","Original state","Value"),
+    "scatter":("Scatter","theta","beta"),
+    "bubble":("Bubble","integer","category"),
+}
 
 def digest(path):
     return hashlib.sha256(P(path).read_bytes()).hexdigest()
@@ -427,10 +438,32 @@ class Check:
                     a,b=map(float,pair)
                     exact=sum(i%4==a and i%3==b for i in range(90))
                     self.compare(f"{tag}.{i}","frequency",int(row["count"]),exact,True)
-            self.run(tag+"-fonts",["pdffonts",self.root/(tag+".pdf")])
-            extracted=self.run(tag+"-text",["pdftotext",self.root/(tag+".pdf"),"-"])
+            # Keep both the default scientific title and the original Sophy text
+            # probe. A brand name alone cannot prove that axis labels survived.
+            title,x,y=PANEL_LABELS[panel]
+            self.panel_text(tag,tag,title,x,y)
+            named=tag+"-titled"
+            named_title="Sophy · "+title
+            named_flags=["--burnin-states","0","--panel",panel,"--title",named_title,
+                         "--svg",self.root/(named+".svg"),"--pdf",self.root/(named+".pdf")]
+            for c in columns:named_flags+=["--column",c]
+            self.rust(named,"tracer",[log],*named_flags)
+            extracted=self.panel_text(tag,named,named_title,x,y)
             self.compare(tag,"extractable text","Sophy" in extracted,True)
         self.joint_chains(log)
+    def panel_text(self,tag,stem,title,x,y):
+        pdf=self.root/(stem+".pdf")
+        svg=ET.parse(self.root/(stem+".svg"))
+        labels=[node.text for node in svg.findall(".//{*}text")]
+        fonts=self.run(stem+"-fonts",["pdffonts",pdf]).splitlines()[2:]
+        text=self.run(stem+"-text",["pdftotext",pdf,"-"])
+        self.compare(tag,stem+" title",svg.findtext("{*}title"),title)
+        self.compare(tag,stem+" axis labels",all(s in labels for s in (title,x,y)),True)
+        self.compare(tag,stem+" PDF labels",all(s in text.splitlines() for s in (title,x,y)),True)
+        self.compare(tag,stem+" embedded unicode",bool(fonts) and
+                     all(line.split()[-5:-2]==["yes"]*3 for line in fonts),True)
+        self.compare(tag,stem+" PDF words",Counter(text.split())==Counter(" ".join(labels).split()),True)
+        return text
     def joint_chains(self,log):
         grid=self.run("jar-correlation",[self.jdk/"javap","-classpath",self.tracer,"-p","-c","dr.app.gui.chart.CorrelationPlot"])
         self.compare("jar-correlation","uses release covariance","dr/stats/DiscreteStatistics.covariance" in grid,True)

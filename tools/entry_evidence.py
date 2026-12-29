@@ -695,7 +695,8 @@ class Audit:
             observed = {(v["y_label"], v["x_label"]) if kind == "bubble" else (v["x_label"], ""): int(v["count"])
                         for v in values}
             require(observed == counts, f"category names or frequencies differ {kind}")
-        return {"reference": sources, "candidate": self.file(data), "rows": len(pairs)}
+        charts=[self.file(root/(stem+ext)) for stem in (tag,tag+"-titled") for ext in (".svg",".pdf")]
+        return {"reference": sources, "candidate": self.file(data), "rows": len(pairs), "charts":charts}
 
     @cache
     def trace_difference(self, tag):
@@ -1037,7 +1038,8 @@ class Audit:
             result["comparisons"].append(self.trace_difference(tag))
             cmds.update(k for k in (tag, tag + "-rust") if k in cmd_index)
             if tag.startswith("panel-"):
-                cmds.update({tag + "-fonts", tag + "-text", "gui"})
+                cmds.update({tag + "-fonts", tag + "-text", "gui", tag + "-titled",
+                             tag + "-titled-fonts", tag + "-titled-text"})
         if "fx-short-label" in cmds:
             require("StringIndexOutOfBoundsException" in (trace / "fx-short-label.err").read_text()
                     + (trace / "fx-short-label.out").read_text(), "short-label exception not reproduced")

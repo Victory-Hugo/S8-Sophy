@@ -142,7 +142,7 @@ def upstream(head):
     tree=read(ORACLE/'tree-ref/totals.json')
     trees=read(ORACLE/'tree-ref/cases.json')
     ess=read(ORACLE/'ess-ref/cases.json')
-    require(not trace['failed'] and not history['failed'] and trace['compared']>=40803
+    require(not trace['failed'] and not history['failed'] and trace['compared']>=40873
             and history['comparisons']>=13019,'statistical references')
     require(len(io['verified'])>=118 and not io['mismatches'] and decimal['verified'],'IO comparisons')
     require(tree['PASS']==len(trees)>=127 and all(x['comparison']['status']=='PASS' for x in trees),'tree comparisons')
