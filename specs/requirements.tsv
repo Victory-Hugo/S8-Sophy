@@ -1,0 +1,98 @@
+id	module	requirement
+CORE-01	CORE	单个 Rust 可执行程序和共享核心库
+CORE-02	CORE	可重放请求、格式与口径独立、互斥项校验
+CORE-03	CORE	结构化进度、取消、资源上限及临时文件治理
+CORE-04	CORE	机器可读输出、单位、缺失原因及退出码
+CORE-05	CORE	线程数和内存预算改变时结果稳定
+CORE-06	CORE	原子写入及输入文件保护
+IO-01	IO	多格式日志、数值、分类、时间及缺失值
+IO-02	IO	精确大状态号、来源、重启和步长变化
+IO-03	IO	有根 Newick、NEXUS、多块和 Translate
+IO-04	IO	嵌套注释、标签引号、节点及边属性无损回写
+IO-05	IO	大文件有界流式处理、gzip 及标准流
+IO-06	IO	Delphy 两类表头与扩展列
+IO-07	IO	Delphy 年份、相对高度、闰年、枝长和突变注释
+IO-08	IO	日志与树按链、分段和原始状态匹配
+IO-09	IO	截断、格式错误和冲突定位
+COMBINE-01	COMBINE	X 与 FX 的日志及树输入与完整回读
+COMBINE-02	COMBINE	逐文件烧入的状态、记录数、比例和取整
+COMBINE-03	COMBINE	按状态重采样与按记录抽稀
+COMBINE-04	COMBINE	重编号和状态反查
+COMBINE-05	COMBINE	列重排、标签重映射与不兼容输入
+COMBINE-06	COMBINE	X 注释剥离和时间缩放
+COMBINE-07	COMBINE	数字格式转换及未变更字段保真
+COMBINE-08	COMBINE	FX 粒子目录与多文件批处理
+COMBINE-09	COMBINE	预览、每链覆盖及合并前后核对
+ANALYSE-01	ANALYSE	X 与 FX 原版批量选项、短表、单行与完整报告
+ANALYSE-02	ANALYSE	独立烧入默认、非零起点与采样步长
+ANALYSE-03	ANALYSE	基本统计、范围、分位数和几何均值
+ANALYSE-04	ANALYSE	标准差、方差、均值标准误和常量行为
+ANALYSE-05	ANALYSE	中位数、50% 与 95% HPD 和并列
+ANALYSE-06	ANALYSE	自协方差、ACT、ESS 和滞后截断
+ANALYSE-07	ANALYSE	X 边际分析、AICM 与重采样标准误
+ANALYSE-08	ANALYSE	缺列、重排、异步批处理和稳定列序
+TRACE-01	TRACE	Tracer 实际发行包独立对照
+TRACE-02	TRACE	导入、移除、重载、组合、逐链烧入及多链比较
+TRACE-03	TRACE	实数、整数、分类及时间类型转换
+TRACE-04	TRACE	条件后验、多条件与联动刷新
+TRACE-05	TRACE	估计值、频数和区间图
+TRACE-06	TRACE	离散众数、概率、可信集和补集
+TRACE-07	TRACE	密度、直方图、小提琴、箱线和离散柱图
+TRACE-08	TRACE	连续联合散点、离散气泡和分组分布
+TRACE-09	TRACE	多列相关矩阵与配对索引
+TRACE-10	TRACE	原始轨迹、烧入显隐、坐标、样式与预览抽样
+TRACE-11	TRACE	自相关图、配对数与截断位置
+TRACE-12	TRACE	面板数据、表格、原始轨迹、PDF 与 SVG 导出
+DEMOGRAPHY-01	DEMOGRAPHY	16 种参数化选项逐一验证
+DEMOGRAPHY-02	DEMOGRAPHY	Bayesian Skyline 的重建与区间
+DEMOGRAPHY-03	DEMOGRAPHY	GMRF Skyride
+DEMOGRAPHY-04	DEMOGRAPHY	SkyGrid
+DEMOGRAPHY-05	DEMOGRAPHY	Lineages Through Time
+DEMOGRAPHY-06	DEMOGRAPHY	Temporal Analysis 与时间密度叠加
+DEMOGRAPHY-07	DEMOGRAPHY	日期、范围、分箱、根高、时间方向及配树
+DEMOGRAPHY-08	DEMOGRAPHY	逐格导出、手动映射与图形验证
+DIAGNOSTICS-01	DIAGNOSTICS	逐链、组合与跨链指标分开
+DIAGNOSTICS-02	DIAGNOSTICS	秩归一化和折叠分裂 R̂
+DIAGNOSTICS-03	DIAGNOSTICS	Bulk ESS、Tail ESS 和 MCSE
+DIAGNOSTICS-04	DIAGNOSTICS	不等长、单链、常量及重尾异常
+DIAGNOSTICS-05	DIAGNOSTICS	按状态截取诊断和真实耗时 ESS 每小时
+ANNOTATE-01	ANNOTATE	X 与 FX 默认值、服务选择及阈值
+ANNOTATE-02	ANNOTATE	MCC 与并列决策
+ANNOTATE-03	ANNOTATE	MSCC
+ANNOTATE-04	ANNOTATE	HIPSTR
+ANNOTATE-05	ANNOTATE	MrHIPSTR
+ANNOTATE-06	ANNOTATE	多数规则共识树
+ANNOTATE-07	ANNOTATE	用户目标与未出现分支
+ANNOTATE-08	ANNOTATE	保留、均值和中位数高度
+ANNOTATE-09	ANNOTATE	全部样本的共同祖先高度
+ANNOTATE-10	ANNOTATE	多水平 HPD、最小计数、KDE 与边界
+ANNOTATE-11	ANNOTATE	二维 HPD、关闭开关及多片等高线
+ANNOTATE-12	ANNOTATE	离散性状、整数、连续量、布尔、向量与缺失
+ANNOTATE-13	ANNOTATE	异时采样、采样祖先、负枝长和多分叉
+ANNOTATE-14	ANNOTATE	注释字段、完整头、分支报告与重读
+ANNOTATE-15	ANNOTATE	参考树和逐树全部距离
+ANNOTATE-16	ANNOTATE	低内存、外排、并行合并及碰撞复核
+TREETRACE-01	TREETRACE	RF 两种定义和三点手算
+TREETRACE-02	TREETRACE	Fréchet 相关、ACT、ESS 与退化
+TREETRACE-03	TREETRACE	分块全配对、可选矩阵和完整链间配对
+TREETRACE-04	TREETRACE	链间分支差异、距离分布及回查
+MONITOR-01	MONITOR	完整记录增量读取与任意字节分块
+MONITOR-02	MONITOR	异步、截断、替换、重启与链隔离
+MONITOR-03	MONITOR	百分比烧入更新与离线逐帧相等
+MONITOR-04	MONITOR	暂停跟随、截止点、快照与重放
+MONITOR-05	MONITOR	无终端 JSON 行输出及空闲不重扫
+TUI-01	TUI	全部分析和导出入口与 CLI 的对等性
+TUI-02	TUI	筛选、搜索、缩放、帮助与等价命令
+TUI-03	TUI	窄屏、窗口变化、异常与终端恢复
+TUI-04	TUI	后台取消、请求错序和有界队列
+TUI-05	TUI	真实 PTY 连续至少 100 次焦点切换 P95 不超过 100 毫秒
+QA-01	QA	原始发行包、源码、依赖、许可与版本证据
+QA-02	QA	首批十九行预期及额外独立回归
+QA-03	QA	随机性质测试、解析器模糊测试与深树
+QA-04	QA	完整发行版差异测试和独立科学计算
+QA-05	QA	本地 chrY 既有输出的匿名集成验证
+QA-06	QA	本地 mtDNA 既有输出的匿名集成验证
+QA-07	QA	耗尽资源、取消、并发一致性与长期监控
+QA-08	QA	Linux 干净构建与断开验证依赖的运行测试
+QA-09	QA	跨平台构建配置、发行包、文档与复现入口
+QA-10	QA	功能覆盖复审、性能复审与候选提交核对

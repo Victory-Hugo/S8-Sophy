@@ -1,2 +1,5 @@
-# S8-Sophy
-Sophy (Summaries of Phylogenies): Scalable posterior analysis for Bayesian phylogenetics
+# Sophy v0.0.1
+
+**Sophy: scalable posterior analysis for Bayesian phylogenetics**  
+**S**ummaries **o**f **Phy**logenies
+

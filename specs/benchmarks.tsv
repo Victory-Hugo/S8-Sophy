@@ -1,0 +1,10 @@
+case	workload	reference	min_speedup	max_rss_ratio	min_trials
+trace-tracer	trace	tracer	10	0.40	5
+analyse-beastx	analyse	beastx	10	0.40	5
+analyse-beast2	analyse	beast2	10	0.40	5
+combine-log-beastx	combine-log	beastx	3	0.10	5
+combine-log-beast2	combine-log	beast2	3	0.10	5
+combine-tree-beastx	combine-tree	beastx	3	0.10	5
+combine-tree-beast2	combine-tree	beast2	3	0.10	5
+annotate-beastx	annotate	beastx	10	0.30	5
+annotate-beast2	annotate	beast2	10	0.30	5

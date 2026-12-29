@@ -1,0 +1,21 @@
+stats4.log
+X  median=2.00000; HPD=[1.00000,100.000]
+FX median=3.00000; HPD=[1.00000,3.00000]
+stats4-shuffled.log
+X  median=2.00000; HPD=[1.00000,100.000]
+FX median=3.00000; HPD=[1.00000,3.00000]
+stats10.log
+X  median=5.00000; HPD=[1.00000,100.000]
+FX median=6.00000; HPD=[1.00000,9.00000]
+stats20.log
+X  median=10.0000; HPD=[1.00000,19.0000]
+FX median=11.0000; HPD=[1.00000,19.0000]
+burn15.log
+X  removed=2 retained=13
+FX removed=1 retained=14
+burn100.log
+X  removed=10 retained=90
+FX removed=10 retained=90
+burn10005.log
+X  removed=1001 retained=9004
+FX removed=1000 retained=9005

@@ -1,0 +1,6 @@
+id	version	repo	commit	release
+tracer	1.7.2	beast-dev/tracer	317428c64bd6f59f0dde5456edf5a8824b32f3bc	https://github.com/beast-dev/tracer/releases/tag/v1.7.2
+beastx	10.6.0	beast-dev/beast-mcmc	8691cf47e94334cb0548aed45da269955d78422c	https://github.com/beast-dev/beast-mcmc/releases/tag/v10.6.0
+beast2-base	2.7.8	CompEvol/beast2	a40b83d4076119321e465b62df556afcd33385ff	https://github.com/CompEvol/beast2/releases/tag/v2.7.8
+beast2-app	2.7.8	CompEvol/BeastFX	37c7cf073f2d64617cddca42f6897c65db6c2c19	https://github.com/CompEvol/beast2/releases/tag/v2.7.8
+delphy	source	broadinstitute/delphy	806e4fdc98e044217a001d3bc8c70bbd28538146	https://github.com/broadinstitute/delphy/blob/806e4fdc98e044217a001d3bc8c70bbd28538146/core/beasty_output.cpp

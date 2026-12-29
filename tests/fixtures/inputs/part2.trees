@@ -1,0 +1,6 @@
+#NEXUS
+Begin trees;
+Translate 1 C, 2 D, 3 A, 4 B;
+tree STATE_3000 = [&R] ((4:3,3:3):2,(2:2,1:2):3);
+tree STATE_4000 = [&R] ((4:1,2:1):4,(3:1,1:1):4);
+End;

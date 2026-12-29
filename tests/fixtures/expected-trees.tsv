@@ -1,0 +1,6 @@
+clade	count	total	support	mean_height_when_present	mean_mrca_all_trees	on_mcc
+AB	3	5	0.6	2.0	3.2	1
+CD	3	5	0.6	2.0	3.2	1
+AC	2	5	0.4	1.0	3.4	0
+BD	2	5	0.4	1.0	3.4	0
+ABCD	5	5	1	5	5	1

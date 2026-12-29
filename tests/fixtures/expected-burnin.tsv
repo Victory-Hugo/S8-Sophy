@@ -1,0 +1,7 @@
+input	profile	burnin_percent	input_count	removed_count	retained_count	first_source_state
+burn15.log	X	10	15	2	13	2000
+burn15.log	FX	10	15	1	14	1000
+burn100.log	X	10	100	10	90	10000
+burn100.log	FX	10	100	10	90	10000
+burn10005.log	X	10	10005	1001	9004	1001000
+burn10005.log	FX	10	10005	1000	9005	1000000
