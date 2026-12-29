@@ -105,7 +105,86 @@ def repaint(items, suite):
     return result
 
 
-def verify(folder):
+def press_record(trial, repetitions):
+    events = trial['events']
+    assert [e['row'] for e in events] == [1, 2, 3, 4]*repetitions
+    assert all(e['oldTitle'] for e in events)
+    out = dict(name=trial['name'], cpu_percent=trial['cpu'])
+    for phase in ('hover', 'press', 'release'):
+        key = phase + '_area'
+        sizes = [max((rect[2]*rect[3] for rect in e[phase]), default=0) for e in events]
+        assert stats(sizes) == trial[key]
+        out[key] = trial[key]
+    for key in ('press_ms', 'release_ms'):
+        actual = stats(e[key] for e in events)
+        assert actual == trial[key]
+        out[key] = actual
+    return out
+
+
+def capture_record(trial):
+    out = press_record(trial, 1)
+    assert [e['row'] for e in trial['fast']] == [1, 2, 3, 4]*2
+    out['click_ms'] = stats(e['highlight_ms'] for e in trial['fast'])
+    out['ready_ms'] = stats(max(e['highlight_ms'], e['result_ms']) for e in trial['fast'])
+    idle = trial['unchanged']
+    assert len(idle) == 5 and all(item['up'] for item in idle)
+    out['repeat_clicks'] = dict(raf1_ms=stats(e['raf1'] for e in idle),
+                                paints=sum(bool(e['release']) for e in idle),
+                                outside_list_mutations=sum(e['changes'] for e in idle))
+    return out
+
+
+def transfer_record(trial):
+    dest = trial['name']
+    expected = [['gotpointercapture', 'list', True], ['lostpointercapture', 'list', False]]
+    if dest == 'none':
+        expected = [['transferred', True]] + expected
+    elif dest != 'list':
+        expected = [['gotpointercapture', dest, False], ['transferred', True],
+                    ['lostpointercapture', dest, True]] + expected
+    assert trial['capture'] == expected, 'capture hand-off changed'
+    return dict(name=dest, cpu_percent=trial['cpu'], opens=trial['opens'],
+                capture=trial['capture'], **drag(trial['drag']))
+
+
+def stage_record(trial):
+    events = trial['samples']
+    assert [e['row'] for e in events] == [1, 2, 3, 4]*2
+    for key in ('highlight_ms', 'result_ms'):
+        assert stats(e[key] for e in events) == trial[key]
+    return dict(page=trial['page'], scheduled_ms=trial['scheduled_ms'],
+                observed_ms=stats(e['event_delay'][0] for e in events),
+                cpu_percent=trial['cpu'], highlight_ms=trial['highlight_ms'],
+                ready_ms=stats(max(e['highlight_ms'], e['result_ms']) for e in events))
+
+
+def pointer_trials(read, check_input):
+    report, drivers = {}, {}
+    sequence = ('list', 'origin', 'row', 'none', 'origin', 'list')
+    for name in ('focus', 'capture', 'transfer', 'staging'):
+        data = read(f'focus/ui-{name}.json')
+        check_input(data)
+        assert data['peak'] < 2400 * 2**20
+        for key in ('driver', 'benchmark', 'probe'):
+            assert drivers.setdefault(key, data[key]) == data[key]
+        trials = data['trials']
+        if name == 'focus':
+            assert len(trials) == len({r['name'] for r in trials}) == 19
+            rows = [press_record(trial, 2) for trial in trials]
+        elif name == 'staging':
+            assert [(t['page'], t['scheduled_ms']) for t in trials] == [
+                (page, delay) for page in ('estimates', 'trace') for delay in (0, 4, 8, 12, 16, 24, 36, 55, 0)]
+            rows = [stage_record(t) for t in trials]
+        else:
+            assert tuple(t['name'] for t in trials) == sequence
+            verify = capture_record if name == 'capture' else transfer_record
+            rows = [verify(t) for t in trials]
+        report[name] = dict(cpu_percent=data['cpu_during'], trials=rows)
+    return report
+
+
+def verify(folder, *, pointer=False):
     hashes = {}
     drivers = {}
 
@@ -150,6 +229,8 @@ def verify(folder):
         for field in ('benchmark', 'probe'):
             assert drivers.setdefault(field, data[field]) == data[field]
         result[suite] = repaint(data['trials'], suite)
+    if pointer:
+        result['pointer'] = pointer_trials(read, check_input)
     return result
 
 
@@ -158,5 +239,6 @@ if __name__ == '__main__':
         raise RuntimeError('Assertions must be enabled')
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--pointer', action='store_true', help='also validate four pointer capture trials')
     args = parser.parse_args()
-    print(json.dumps(verify(args.folder), indent=2, allow_nan=False))
+    print(json.dumps(verify(args.folder, pointer=args.pointer), indent=2, allow_nan=False))
