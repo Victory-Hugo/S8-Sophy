@@ -31,14 +31,17 @@ python3 tools/tree_ess_compare.py --sophy target/release/sophy \
 
 `tree_reference.py` 只下载指定提交的 `tree_ess/src`、Cargo 清单和许可文本，对目录树与每个文件复核 Git 对象摘要。在项目专用目录内用锁定依赖构建。已有经核验的参考二进制可直接作为 `--delphy` 参数使用。
 
-`tree_validation.py` 通过 `--only` 接受正则表达式，例如 `--only '^(X-CA|FX-LOW-SHORT)$'` 适合缩小复现范围。正式覆盖须运行完整集合。每个用例的 `cases.json` 记录包含以下内容。
+`tree_validation.py` 通过 `--only` 接受正则表达式，例如 `--only '^(X-CA|FX-LOW-SHORT)$'` 适合缩小复现范围。正式覆盖须运行完整集合。差异驱动在开始时检查上游入口清单、矩阵和测试程序之间的双向覆盖。每个入口都需给出实际默认值、CLI、TUI、前提、边界、输出和证据。每个用例都须至少映射一个入口。`cases.json` 记录包含以下内容。
 
 - `id` 对应用例，`discovery_ids` 是入口清单中的关联编号。
 - `inputs` 给出输入和独立目标、参考或版本文件，`input_sha256` 固定内容。`sophy_argv` 与 `argv` 均省去可执行程序名，保留输出参数。`output` 为主输出，`auxiliary` 为附加产物。退出或无输入这类上游界面动作没有数值重放命令。
 - `reference` 和 `sophy` 各自记录实际命令、退出状态、超时标记、标准输出和标准错误。`comparison` 记录双方树摘要、叶和分支集合差异、字段计数、最大误差和首批差异。`retained` 和 `effective` 记录筛选与最终配置。
-- `release_entry` 为 `DIRECT` 时，数值直接来自该上游入口。若为 `REPRODUCED_UPSTREAM_EXCEPTION`，程序必须先复现指定版本的原始错误，再用另一个明确记录的等价入口产生数值参照。`independent_release` 记录第二条命令及等价依据。这些情况不能计作该入口直接生成了树。
+- `release_entry` 为 `DIRECT` 时，数值直接来自该上游入口。若为 `REPRODUCED_UPSTREAM_EXCEPTION`，程序必须先复现指定版本的原始错误，再使用明确记录的等价入口或独立枚举产生数值参照。`independent_release` 记录第二条命令及等价依据。这些情况不能计作该入口直接生成了树。
+- `UNREGISTERED_RELEASE_SPELLING` 记录源代码或帮助中提到、实际参数表未注册的拼写。程序先断言原版拒绝该键，再用同版本实际开放的等价参数验证结果。它和原版计算异常分别计数。
 - `REPRODUCED_RANDOM_SPLIT_TIE` 对应 X 的 HIPSTR 与 MrHIPSTR 原版平分行为。保留原始无种子调用，再用 `tools/tree_tie.java` 向同一发行包的 `MathUtils` 传入六个固定种子，其他参数不变。`seeded_releases` 保存全部进程记录，`observed_release_outcomes` 保存每次的拓扑和输出摘要。每次结果均要通过完整枚举核验。只有实际出现了两种并列最优解，且 Sophy 选中首项并与相应的原版树全字段一致时才通过。
 - TUI 重放使用同一组输入和配置，所有主输出与附加输出改用新路径。应对照导出的原树、表、状态和字段，另存终端操作日志。原版图形驱动只负责上游验证。
+
+矩阵中的相对证据根目录由运行者指定。例如将上游输出设为 `<bench>/tree-ref`，将终端重放设为 `<bench>/pty`。按 `case_ids` 分别查找 `tree-ref/cases.json` 的 `id` 和 `pty/<case_id>/case.json` 的 `status`。前者的 `reference.stdout` 与 `reference.stderr` 指向原版控件、日志及输出，`comparison` 保存实际比对。后者的 `outputs` 给出 `cli`、`core`、`tui` 各自文件名与摘要，非数值检查则见 `scope`。如需逐个检查，另有 `tree-ref/<case_id>/result.json` 和每项的原始日志。矩阵索引提供重放方式，只有实际产生的状态记录才能作为验收结果。
 
 `tools/tree_gui.java` 启动实际发行包主类，读取真实控件默认值、候选列表和联动状态，再切换选项、触发文件选择与 Run 或 Quit。Swing 输入另走拖放路径。JavaFX 同时检查文本输入和实际打开、保存对话框。每例在独立的虚拟显示运行，禁止显示服务监听 TCP。完成依据包括控件动作、原版日志和独立语义比较。
 
@@ -64,13 +67,18 @@ python3 tools/tree_ess_compare.py --sophy target/release/sophy \
 
 | 入口 | 核验方式和处理 |
 |---|---|
+| X CLI 双烧入 | `X-BURN-BOTH-TREES`、`X-BURN-BOTH-STATES` 分别让树数和状态门槛更严格，核对原始索引、状态、最终保留数及全部输出字段 |
+| X CLI `-limitCount` | 参数说明写 1，实际命令行从 0 初始化，GUI 也传 0。核对 `X-DEFAULT` 和 `X-LIMIT-COUNT-ZERO` 的最终设置 |
+| X 未注册拼写 | 帮助示例的 `-tf` 对应实际 `-tt`，实现中的 `-limit` 对应 `-limitFrequency`，`-heights mrca` 对应 `-heights ca`。`-forceDiscrete` 的声明已注释，X 默认整数分类仍然启用 |
+| X GUI 严格半数 | `X-GUI-HALF` 用 AB 与 CD、AC 与 BD 各一棵。X 以大于等于 0.5 收集共识候选，种子 1 时 `BiClade.getChildClades()` 返回空指针并中断。测试逐一枚举这四个互斥分支，核对每叶在两棵树上的完整路径，独立写出 `enumerated.tree` 作为严格多数的四叉树参照 |
 | X CLI `-hpdIntervals` | 10.6.0 解析器声明该键后读取了另一个键，实际仍用 0.95。`X-HPD-CLI` 固定实际行为，`X-GUI-TREES` 与 `X-GUI-KDE` 验证显式多水平区间 |
 | X CLI 的 `-kdeCount` 和 `-kdeLimit` | `AnnotateHeightsAction` 用前者判断曲线样本数下限，曲线为 101 点。后者用于未公开的 KDE 区间。按 9、10、11、99、100、101、199、200、201 分别核查。GUI 的曲线门槛是 200 |
 | X 二维默认 | `X-2D-DEFAULT` 核查命令行常量 80 导致的省略，`X-2D` 显式指定 0.80 并检查多片轮廓 |
 | X 可信度 | 原始报告所谓 1.0 的一行实际执行严格大于 1.0。`target_credibility` 分开保存原定义和恰等于 1 的计数 |
-| X CA 并行 | 原版默认线程池对 `all.trees` 同样的五棵树可出现 `ConcurrentModificationException`，堆栈进入 `CladeSystem.collectCladeHeightsByClade`。用 `-type mcc -heights ca` 复现。数值参照固定 `-threads 1`，保留默认和指定多线程的独立用例 |
+| X CA 并行 | 原版默认线程池对 `all.trees` 同样的五棵树可出现 `ConcurrentModificationException`，堆栈进入 `CladeSystem.collectCladeHeightsByClade`。用 `-type mcc -heights ca` 复现。命令行数值参照固定 `-threads 1`，保留默认和指定多线程的独立用例。`X-GUI-CA` 直接验证共同祖先入口。`X-GUI-KDE` 若在同一位置复现并发异常，保留异常日志，再逐棵验证 201 棵树的每个后代集合都一致、烧入后仍有 200 棵，以同一 GUI 和相同 HPD 设置的条件均值等价复核完整曲线。此时每次观察的条件高度都等于共同祖先高度 |
 | X 两项距离 | 原版 Branch Score 遗漏部分排序后的末尾分支，Clade Height 使用哈希桶遍历找到的第一个包含分支。兼容模式保留该顺序语义，Sophy 科学模式取完整并集与真正的 MRCA。两套值独立断言 |
 | FX `-lowMem true` | `FX-LOW-SHORT` 用原始单行翻译表复现 `MemoryFriendlyTreeSet` 异常。随后保持所有树记录和编号映射不变，仅按分行形式提供翻译表，重新调用同一发行版 |
+| FX GUI 输入校正 | `FX-GUI-NEGATIVE` 确认负百分比改为零。`FX-GUI-MALFORMED` 确认不可解析字符回到 10% 和 0.0。Sophy 明确输入对应的有效值，非法数值本身会被拒绝 |
 | FX GUI 用户目标 | `FX-GUI-TARGET` 在原生文件选择器指定目标。`TAGui` 没有设置用户树服务读取的 `targetInput`，原版报告未指定目标。另一参照使用相同文件和 keep 定高调用 FX CLI |
 | FX 服务与参数 | 布尔量显式跟 `true` 或 `false`。`-version_file` 后用 `-file` 划分输入列表。`--version-file` 只按 XML 中正确的服务类型和 provider 类名允许内置实现，不执行任意类 |
 

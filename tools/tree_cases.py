@@ -117,7 +117,10 @@ def case_list(files, refs):
     add("X-CA", "-type mcc -heights ca", "--topology mcc --heights ca")
     add("X-CA-ALIAS", "-t mcc -ca", "--topology mcc --heights ca")
     add("X-BURN-STATES", "-type mcc -burnin 2000", "--topology mcc --burnin-states 2000")
-    add("X-BURN-TREES", "-type mcc -burninTrees 2", "--topology mcc --burnin-samples 2")
+    add("X-BURN-TREES", "-type mcc -burninTrees 2", "--topology mcc --burnin-trees 2")
+    add("X-BURN-BOTH-TREES","-type mcc -b 1000 -bt 3","--topology mcc --burnin-states 1000 --burnin-trees 3")
+    add("X-BURN-BOTH-STATES","-type mcc -b 3000 -bt 1","--topology mcc --burnin-states 3000 --burnin-trees 1")
+    add("X-LIMIT-COUNT-ZERO","-t mcc -lc 0","--topology mcc --limit-count 0","traits")
     add("X-LIMIT-FREQUENCY", "-t mcc -lf 0.7", "--topology mcc --limit-frequency 0.7")
     add("X-LIMIT-COUNT", "-t mcc -lc 4", "--topology mcc --limit-count 4")
     add("X-HPD-CLI", "-type mcc -hpdIntervals 0.5,0.95,0.99", "--topology mcc --hpd-intervals 0.95",
@@ -128,6 +131,7 @@ def case_list(files, refs):
     add("X-KDE-COUNT", "-t mcc -kc 3", "--topology mcc --kde-count 3", "n9")
     add("X-KDE-LIMIT", "-t mcc -kl 500", "--topology mcc --kde-limit 500", "n100")
     add("X-2D", "-t mcc -hpd2D 0.80", "--topology mcc --hpd2d 0.80", "two-d")
+    add("X-2D-MULTI", "-t mcc -hpd2D 0.50,0.80", "--topology mcc --hpd2d 0.50,0.80", "two-d")
     add("X-2D-DEFAULT", "-t mcc", "--topology mcc", "two-d")
     add("X-THREADS", "-t mcc -nt 2", "--topology mcc --threads 2", "count")
     add("X-HEADER", "-t mcc -nx", "--topology mcc --nexus-header")
@@ -139,6 +143,13 @@ def case_list(files, refs):
     add("X-TARGET", ["-tt",t], ["--target",t], extra=[t])
     add("X-TARGET-CA", ["-target",t,"-heights","ca"], ["--target",t,"--heights","ca"], extra=[t])
     add("X-DISABLED", "-ccd0", "--topology CCD0", kind="reject")
+    add("X-DISABLED-MIN", "-minCount 1", "--min-count 1", kind="reject")
+    add("X-DISABLED-ESS", "-ess", "--ess", kind="reject")
+    add("X-DISABLED-KDE", "-kdeIntervals 0.95", "--kde-intervals 0.95", kind="reject")
+    add("X-DISABLED-FORCE", "-type mcc -forceDiscrete", "--topology mcc --force-discrete", "traits",kind="inactive")
+    add("X-LEGACY-LIMIT", "-type mcc -limit 0.7", "--topology mcc --limit-frequency 0.7",kind="inactive")
+    add("X-HELP-TF", ["-tf",t], ["--target",t],extra=[t],kind="inactive")
+    add("X-HEIGHT-MRCA", "-type mcc -heights mrca", "--topology mcc --heights mrca",kind="inactive")
     add("X-MRC", "-type mrc", "--topology mrc", kind="reject")
     add("X-STDOUT", "-type mcc", "--topology mcc", kind="stdout")
 
@@ -175,6 +186,11 @@ def case_list(files, refs):
     add("FX-NOSA", "-noSA true", "--no-sa", "sa")
     add("FX-DESCRIPTION", ["-topology","Maximum sum of clade credibilities","-height","Median heights"],
         ["--topology","Maximum sum of clade credibilities","--heights","Median heights"])
+    add("FX-DESCRIPTION-MCC", ["-topology","Maximum clade credibility tree","-height","Mean heights"],
+        ["--topology","Maximum clade credibility tree","--heights","Mean heights"])
+    add("FX-DESCRIPTION-TARGET", ["-topology","User target tree","-target",t,"-height","Keep target heights"],
+        ["--topology","User target tree","--target",t,"--heights","Keep target heights"],extra=[t])
+    add("FX-DESCRIPTION-CA", ["-height","Common Ancestor heights"],["--heights","Common Ancestor heights"])
     add("FX-UNKNOWN", "-topology CCD1", "--topology CCD1", kind="reject")
     version = refs/"beast2-app/version.xml"
     add("FX-VERSION", ["-version_file",version,"-file"], ["--version-file",version], extra=[version])
@@ -183,10 +199,14 @@ def case_list(files, refs):
     add("X-GUI-DEFAULT","drop=true","--topology hipstr --heights mean",gui=True)
     add("X-GUI-TREES","topology=mrhipstr height=median hpd=1 burn=2 trees=true limit=0.3",
         "--topology mrhipstr --heights median --hpd-intervals 0.95,0.99 --burnin-samples 2 --limit-frequency 0.3", "count",gui=True)
+    add("X-GUI-CA","topology=mcc height=ca","--topology mcc --heights ca", "target",gui=True)
     add("X-GUI-KDE","topology=mcc height=ca hpd=2 burn=1000 kde=true",
         "--topology mcc --heights ca --hpd-intervals 0.5,0.95,0.99 --kde-count 200 --kde-limit 100 --burnin-states 1000", "n201",gui=True)
     add("X-GUI-TARGET",["topology=target",f"target={t}"],["--target",t],extra=[t],gui=True)
     add("X-GUI-MAJORITY","topology=majority","--topology majority",gui=True)
+    add("X-GUI-HALF","topology=majority seed=1","--topology majority","tie",gui=True)
+    add("X-GUI-EMPTY-TARGET","empty=true topology=target",[],kind="empty",gui=True)
+    add("X-GUI-EMPTY-OUTPUT","nooutput=true",[],kind="empty",gui=True)
     add("X-GUI-EMPTY","empty=true",[],kind="empty",gui=True)
     add("X-GUI-QUIT","quit=true",[],kind="quit",gui=True)
     add("FX-GUI-DEFAULT",[],[], "count",gui=True)
@@ -194,6 +214,8 @@ def case_list(files, refs):
         "--topology mscc --heights median --burnin-percent 20 --limit-frequency 0.3 --low-memory", "count",gui=True)
     add("FX-GUI-MEAN","height=mean","--heights mean",gui=True)
     add("FX-GUI-TARGET",["topology=target","height=keep",f"target={t}","pick=true"],["--target",t,"--heights","keep"],extra=[t],gui=True)
+    add("FX-GUI-NEGATIVE","burn=-2","--burnin-percent 0","count",gui=True)
+    add("FX-GUI-MALFORMED","burn=bad limit=bad","--burnin-percent 10 --limit-frequency 0","count",gui=True)
     add("FX-GUI-INVALID","burn=100","--burnin-percent 100",kind="reject",gui=True)
     add("FX-GUI-QUIT","quit=true",[],kind="quit",gui=True)
     return cases

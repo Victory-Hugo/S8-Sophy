@@ -123,6 +123,20 @@ def compare_tree(case, ref_path, candidate, meta, upstream_log, folder):
         for path in [ref_path,candidate]:
             check({"".join(k) for k in read(path.read_text()) if len(k)>1}==expected,"input-order tie break")
         result["first_tied_winner"]=True
+    if case.id.startswith("X-BURN-BOTH"):
+        chain=meta["chains"][0]
+        check(chain["first_index"]==3 and chain["retained"]==2 and chain["first"]["state"]==3000,
+              "intersection of tree and state thresholds differs")
+        result["retained_from_index"]=3
+    if case.id in ("X-DEFAULT","X-LIMIT-COUNT-ZERO"):
+        check(meta["settings"]["min_count"]==0,"effective X count threshold differs from code")
+    if case.id=="X-2D-MULTI":
+        for path in [ref_path,candidate]:
+            fields=read(path.read_text())[("A","B")]["node"]
+            for percent in (50,80):
+                check(fields[f"loc_{percent}%HPD_modality"]>=2,"missing joint contour at explicit level")
+    if case.id in ("FX-GUI-NEGATIVE","FX-GUI-MALFORMED"):
+        check(meta["samples"]==(20 if case.id.endswith("NEGATIVE") else 18),"GUI adjusted burn-in")
     if case.id == "X-METRICS":
         result["distance_table"]=compare_metrics(folder/"upstream.tsv",folder/"sophy.tsv")
     if case.id == "X-REFERENCE":
@@ -209,6 +223,41 @@ def split_tie(case, record, folder, meta):
     return result
 
 
+def majority_half(case, record, folder, meta, logs):
+    check("FIXED_FINGERPRINT_SEED\t1" in logs and "Finding majority-rule consensus tree" in logs and
+          "BiClade.getChildClades()" in logs and "is null" in logs and "RESULT\tcomplete=false" in logs,
+          "did not reproduce the X majority-at-half GUI exception")
+    check(not (folder/"upstream.tree").exists(), "unexpected output from failed X consensus")
+    # Derive the expected tree from both raw samples. Each proper internal
+    # clade occurs exactly once. Each leaf's path length is the sum of all
+    # edge lengths of clades containing it, including the singleton edge.
+    raw=case.input.read_text()
+    head=raw[:raw.index("tree STATE_")]
+    trees=[read(head+line+"\nEnd;") for line in raw.splitlines() if line.startswith("tree STATE_")]
+    check(len(trees)==meta["samples"]==2,"expected the two-tree majority example")
+    tips=sorted(k[0] for k in trees[0] if len(k)==1)
+    counts=Counter(k for t in trees for k in t if 1<len(k)<len(tips))
+    check(len(tips)==4 and len(counts)==4 and all(2*n==len(trees) for n in counts.values()),
+          "input no longer has four incompatible half-frequency clades")
+    leaves=[]
+    for tip in tips:
+        paths=[sum(v["length"] for k,v in t.items() if tip in k) for t in trees]
+        check(paths==[5.0,5.0], "unexpected source leaf distance")
+        leaves.append(f"{tip}:{sum(paths)/len(paths)}")
+    oracle=folder/"enumerated.tree"
+    oracle.write_text("("+",".join(leaves)+")[&posterior=1.0];\n")
+    result=compare(oracle,folder/"sophy.tree",limit=1e-12)
+    result["release_entry"]="REPRODUCED_UPSTREAM_EXCEPTION"
+    result["numeric_oracle"]="independent enumeration of strict-majority clades and both root-to-tip lengths"
+    result["enumerated_reference"]=str(oracle)
+    result["half_frequency_clades"]=len(counts)
+    result["summary_sha256"]=sha(folder/"summary.json")
+    result["posterior_samples"]=meta["samples"]
+    record["retained"]=meta["chains"]
+    record["effective"]=meta["settings"]
+    return result
+
+
 def evaluate(case, record, folder):
     source = record["reference"]
     logs=diagnostics(source)
@@ -220,9 +269,10 @@ def evaluate(case, record, folder):
               "GUI quit did not finish without output")
         return {"status":"PASS","check":"quit"}
     if case.kind=="empty":
-        check("No input file specified" in logs and not (folder/"upstream.tree").exists(),
-              "missing input was not rejected")
-        return {"status":"PASS","check":"empty-input"}
+        which={"X-GUI-EMPTY-TARGET":"target","X-GUI-EMPTY-OUTPUT":"output"}.get(case.id,"input")
+        check(f"No {which} file specified" in logs and not (folder/"upstream.tree").exists(),
+              f"missing {which} was not rejected")
+        return {"status":"PASS","check":"empty-"+which}
     rust=record["sophy"]
     check(not rust["timeout"],"Sophy invocation timed out")
     output=folder/"sophy.tree"
@@ -244,12 +294,30 @@ def evaluate(case, record, folder):
         ref_path.write_text(match[0]+"\n")
     check(rust["returncode"]==0 and output.is_file(),"Sophy did not produce a tree")
     meta=json.loads((folder/"summary.json").read_text())
+    if case.id=="X-GUI-HALF":
+        return majority_half(case,record,folder,meta,logs)
     indirect = record.get("independent_release")
     if indirect is not None:
         # The original exception and its exact preconditions are part of
         # the regression. A missing or different diagnostic must still fail.
         check(not ref_path.exists(),"unexpected output from defective release entry")
-        if case.id=="FX-LOW-SHORT":
+        if case.kind=="inactive":
+            check("Usage: treeannotator" in logs and source["returncode"]!=0,
+                  "unregistered spelling unexpectedly accepted by release")
+        elif case.id=="X-GUI-KDE":
+            check("ConcurrentModificationException" in logs and "RESULT\tcomplete=false" in logs,
+                  "did not reproduce X GUI parallel CA race")
+            # This particular posterior has identical descendant sets in
+            # every retained tree. Its CA and conditional height vectors
+            # coincide observation by observation, including tie order.
+            raw=case.input.read_text()
+            head=raw[:raw.index("tree STATE_")]
+            trees=[read(head+line+"\nEnd;") for line in raw.splitlines() if line.startswith("tree STATE_")]
+            check(len(trees)==201 and meta["samples"]==200 and all(t.keys()==trees[0].keys() for t in trees),
+                  "CA-to-mean secondary oracle requires identical clade membership and equal sample counts")
+            check("RESULT\tcomplete=true" in diagnostics(indirect),
+                  "parallel CA secondary GUI run did not complete")
+        elif case.id=="FX-LOW-SHORT":
             check("NoSuchElementException" in logs and "MemoryFriendlyTreeSet.getIndexedTranslationMapOrigin" in logs,
                   "did not reproduce compact Translate defect")
             prior=Path(case.input).read_text()
@@ -279,6 +347,8 @@ def evaluate(case, record, folder):
             else compare_tree(case,ref_path,output,meta,logs,folder))
     result["summary_sha256"]=sha(folder/"summary.json")
     result["posterior_samples"]=meta["samples"]
+    if case.kind=="inactive":
+        result["release_entry"]="UNREGISTERED_RELEASE_SPELLING"
     result.setdefault("release_entry","REPRODUCED_UPSTREAM_EXCEPTION" if indirect else "DIRECT")
     if indirect:
         result["numeric_oracle"]=indirect["basis"]
@@ -304,10 +374,19 @@ class Runner:
                 for key in row["case_ids"].split(","):
                     self.ids[key].append(row["id"])
         known={case.id for case in self.cases}
-        check(len(known)==len(self.cases) and not self.ids.keys()-known, "case matrix and script are out of sync")
+        check(len(known)==len(self.cases) and self.ids.keys()==known, "case matrix and script are out of sync")
+        with Path("docs/tree-discovery.tsv").open() as f:
+            discovery=list(csv.DictReader(f,delimiter="\t"))
+        with Path("docs/tree-matrix.tsv").open() as f:
+            matrix=list(csv.DictReader(f,delimiter="\t"))
+        check(len(discovery)==len(matrix)==len({r["id"] for r in discovery}) and
+              {r["id"]:r["entry"] for r in discovery}=={r["id"]:r["original_entry"] for r in matrix},
+              "tree discovery and option matrix differ")
+        check(all(row[k] for row in matrix for k in ("tui","prerequisites","boundaries","evidence")),
+              "missing TUI, prerequisite, boundary or evidence mapping")
         files=[self.sophy,self.xjar,self.refs/"launcher.jar",self.refs/"beast2-app/version.xml",
                Path("tools/tree_cases.py"),Path("tools/tree_compare.py"),Path("tools/tree_validation.py"),
-               Path("tools/tree_gui.java"),Path("tools/tree_tie.java"),Path("docs/tree-matrix.tsv"),Path("tests/fixtures/inputs/all.trees")]
+               Path("tools/tree_gui.java"),Path("tools/tree_tie.java"),Path("docs/tree-discovery.tsv"),Path("docs/tree-matrix.tsv"),Path("tests/fixtures/inputs/all.trees")]
         for path in self.fxjars[1:]:
             files += sorted(path.parent.glob("*.jar"))
         manifest={"sha256": {relative(p):sha(p) for p in files}}
@@ -360,6 +439,21 @@ class Runner:
                 root=folder/("seed-"+seed)
                 record["seeded_releases"][seed]=run(
                     [*seeded,seed,*upstream,case.input,root.with_suffix(".tree")],root)
+        if case.id=="X-GUI-KDE" and not (folder/"upstream.tree").exists() and "ConcurrentModificationException" in diagnostics(source):
+            alternate=["height=mean" if v=="height=ca" else "output="+str(folder/"verified-release.tree")
+                       if str(v).startswith("output=") else v for v in cmd]
+            rerun=run(alternate,folder/"secondary")
+            record["independent_release"]={**rerun,"equivalent_input":str(case.input),
+                "basis":"same X GUI, same posterior and levels, CA equals conditional heights on every verified fixed branch"}
+        if case.kind=="inactive":
+            alternate={"X-DISABLED-FORCE":["-type","mcc"],
+                       "X-LEGACY-LIMIT":["-type","mcc","-limitFrequency","0.7"],
+                       "X-HEIGHT-MRCA":["-type","mcc","-heights","ca"],
+                       "X-HELP-TF":["-tt",*case.extra]}[case.id]
+            basis="same unmodified X release with the registered option spelling or built-in integer treatment"
+            rerun=run([*java,"-cp",cp,command,"-threads","1",*alternate,case.input,
+                       folder/"verified-release.tree"],folder/"secondary")
+            record["independent_release"]={**rerun,"basis":basis,"equivalent_input":str(case.input)}
         if case.id in ("FX-GUI-TARGET","FX-LOW-SHORT") and not (folder/"upstream.tree").exists():
             command="beastfx.app.treeannotator.TreeAnnotator"
             equivalent=case.input
@@ -415,6 +509,10 @@ class Runner:
         totals=Counter(r["comparison"]["status"] for r in records)
         totals["reproduced_upstream_exceptions"]=sum(
             r["comparison"].get("release_entry")=="REPRODUCED_UPSTREAM_EXCEPTION" for r in records)
+        totals["random_split_ties"]=sum(
+            r["comparison"].get("release_entry")=="REPRODUCED_RANDOM_SPLIT_TIE" for r in records)
+        totals["unregistered_spellings"]=sum(
+            r["comparison"].get("release_entry")=="UNREGISTERED_RELEASE_SPELLING" for r in records)
         save(self.out/"totals.json",totals)
         print(json.dumps(totals),flush=True)
         return int(bool(totals["FAIL"]))
