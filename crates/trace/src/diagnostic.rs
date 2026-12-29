@@ -153,8 +153,8 @@ pub fn diagnostics(chains: &[&[f64]], common_prefix: bool) -> Diagnostics {
         Some("at least two chains required")
     } else if !common_prefix && chains.iter().any(|s| s.len() != n) {
         Some("unequal chain lengths; request a common prefix")
-    } else if n < 6 {
-        Some("need at least six retained draws per chain")
+    } else if n < 4 {
+        Some("need at least four retained draws per chain")
     } else if chains.iter().any(|s| s[..n].iter().any(|x| !x.is_finite())) {
         Some("non-finite draw")
     } else if chains.iter().all(|s| constant(&s[..n])) {

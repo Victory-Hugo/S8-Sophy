@@ -73,6 +73,9 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
        "raw_first_state":integer(frame.raw_first),"raw_last_state":integer(frame.raw_last),"segment":1,
        "step_states":if frame.irregular {Value::Null}else{integer(frame.sample_step)},"act_unit":if frame.irregular{"retained_draws"}else{"states"}
     });
+    if frame.delphy {
+        row["delphy_meaning"] = serde_json::to_value(sophy_io::delphy::meaning(&col.name))?;
+    }
     if values.is_empty() {
         row["warnings"] = json!(["no finite observations"]);
         return Ok(row);
@@ -96,13 +99,6 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
             row["warnings"].as_array_mut().unwrap().push(json!(
                 "ACT uses nominal sample step on retained observations"
             ))
-        }
-        if r.opt("marginal") == Some(&col.name) {
-            row["marginal"] = serde_json::to_value(marginal(
-                &values,
-                r.opt("seed").unwrap_or("20261229").parse()?,
-                ctx,
-            )?)?;
         }
         if let Some(runtime) = r.opt("runtime-seconds") {
             let secs: Vec<f64> = runtime
@@ -259,6 +255,28 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
             .map(|&(f, c)| parameter(r, ctx, f, c))
             .collect::<Result<Vec<_>>>()?;
         rows.extend(results);
+        if !r.flag("quiet") {
+            ctx.update(
+                "parameter summaries",
+                rows.len() as u64,
+                Some(tasks.len() as u64),
+            )?;
+        }
+    }
+    if let Some(name) = r.opt("marginal") {
+        let mut progress = ctx.clone();
+        if r.flag("quiet") {
+            progress.progress = None
+        }
+        for ((f, c), row) in tasks.iter().zip(&mut rows) {
+            if c.name == name {
+                row["marginal"] = serde_json::to_value(marginal(
+                    &c.clean(f.start),
+                    r.opt("seed").unwrap_or("20261229").parse()?,
+                    &progress,
+                )?)?;
+            }
+        }
     }
     if !r.flag("independent") {
         let ncols = frames[0].columns.len();
@@ -307,6 +325,9 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
             }
             if r.flag("combined") {
                 rows.push(combine_parameter(r, ctx, frames, k)?)
+            }
+            if !r.flag("quiet") && frames.len() > 1 {
+                ctx.update("chain diagnostics", (k + 1) as u64, Some(ncols as u64))?;
             }
         }
     }
