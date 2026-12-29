@@ -73,6 +73,12 @@ impl Catalog {
         }
     }
 
+    pub(crate) fn tip(&self, name: &str) -> Result<Id> {
+        self.name_to_id
+            .get(name)
+            .copied()
+            .context("unexpected leaf; posterior and target taxon sets differ")
+    }
     fn init(&mut self, t: &Tree) -> Result<()> {
         self.names = t
             .nodes
@@ -130,10 +136,7 @@ impl Catalog {
         let mut kids = Vec::<Id>::with_capacity(2);
         for (i, node) in t.nodes.iter().enumerate() {
             let id = if node.children.is_empty() {
-                let id = *self
-                    .name_to_id
-                    .get(&node.label)
-                    .context("unexpected leaf; posterior and target taxon sets differ")?;
+                let id = self.tip(&node.label)?;
                 ensure!(layout.tips[id as usize] == usize::MAX, "duplicate leaf");
                 layout.tips[id as usize] = i;
                 first[i] = i;
@@ -292,7 +295,7 @@ pub(crate) struct Layout {
     pub depths: Vec<usize>,
 }
 impl Layout {
-    fn shape(t: &Tree, n: usize) -> Result<Self> {
+    pub(crate) fn shape(t: &Tree, n: usize) -> Result<Self> {
         let len = t.nodes.len();
         let mut parent = vec![usize::MAX; len];
         let mut heights = vec![0.; len];

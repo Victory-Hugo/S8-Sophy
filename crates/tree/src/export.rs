@@ -180,7 +180,9 @@ struct Row<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     clade: Option<Vec<&'a str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    children: Option<&'a [Id]>,
+    children: Option<Vec<Id>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taxon: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sampled_ancestor: Option<&'a str>,
     count: usize,
@@ -235,23 +237,37 @@ impl Export<'_> {
         let ann = self.annotations;
         let compact = self.opt.compact;
         let n = self.plan.count;
-        cat.internal().filter_map(move |id| {
+        cat.ids().filter_map(move |id| {
             let item = &cat[id];
             let i = ann.at(id);
-            if item.count == 0 && i.is_none() {
+            if !compact && item.leaf() || item.count == 0 && i.is_none() {
                 return None;
             }
             Some(Row {
                 id,
                 clade: (!compact).then(|| cat.labels(id)),
-                children: compact.then_some(item.children.as_ref()),
+                children: (compact && !item.leaf()).then(|| match i {
+                    Some(index) => self.target.tree.nodes[index]
+                        .children
+                        .iter()
+                        .map(|&child| self.target.layout.ids[child])
+                        .collect(),
+                    None => item.children.to_vec(),
+                }),
+                taxon: item.leaf().then(|| cat.names[id as usize].as_str()),
                 sampled_ancestor: (item.ancestor != NONE)
                     .then(|| cat.names[item.ancestor as usize].as_str()),
                 count: item.count,
                 total: n,
                 support: item.supports(n),
                 mean: item.mean(),
-                ca: ann.common.as_ref().map(|s| s[id as usize]),
+                ca: if self.opt.fixed {
+                    item.mean()
+                } else if self.opt.heights == Heights::Ca && i.is_some() {
+                    i.map(|j| self.target.layout.heights[j])
+                } else {
+                    ann.common.as_ref().map(|s| s[id as usize])
+                },
                 on_target: i.is_some(),
                 on_mcc: self.opt.topology == Topology::Mcc && i.is_some(),
                 height: i.map(|k| self.target.layout.heights[k]),
@@ -272,7 +288,9 @@ impl Export<'_> {
                 w,
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 r.id,
-                if let Some(names) = r.clade {
+                if let Some(name) = r.taxon {
+                    serde_json::to_string(name)?
+                } else if let Some(names) = r.clade {
                     serde_json::to_string(&names)?
                 } else {
                     serde_json::to_string(&r.children)?

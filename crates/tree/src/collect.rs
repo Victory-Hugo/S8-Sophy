@@ -2,6 +2,7 @@
 //! clades, including all their draws. Under memory pressure later batches
 //! replay the immutable input instead of thinning or sketching order statistics.
 use crate::clades::{Catalog, Id, Lca, NONE};
+use crate::matching::Matcher;
 use crate::options::{Heights, Settings};
 use crate::selection::Plan;
 use crate::topology::Target;
@@ -47,7 +48,7 @@ fn batches(plan: &Plan<'_>, cat: &Catalog, target: &Target, opt: &Settings) -> R
     for (k, &id) in target.layout.ids.iter().enumerate() {
         let count = cat[id].count as u64;
         let mut estimate = 512 + count * if opt.compat == Compat::Beastx { 24 } else { 32 };
-        if opt.heights == Heights::Ca {
+        if opt.heights == Heights::Ca && !opt.fixed {
             estimate += plan.count as u64 * 8;
         }
         if opt.kde {
@@ -88,8 +89,11 @@ pub(crate) fn collect(
         positions[id as usize] = i as Id;
     }
     let mut values = Vec::with_capacity(node_count);
-    let need_ca = opt.heights == Heights::Ca;
-    let report_all = plan.req.format != Format::Native || plan.req.opt("clade-report").is_some();
+    let need_ca = opt.heights == Heights::Ca && !opt.fixed;
+    let report_all = !opt.compact
+        && !opt.fixed
+        && (plan.req.format != Format::Native || plan.req.opt("clade-report").is_some());
+    let matcher = Matcher::new(cat, target, opt.sampled_ancestors);
     let mut common = report_all.then(|| vec![0.; cat.entries.len()]);
     let partitions = batches(plan, cat, target, opt)?;
     let max_batch_bytes = partitions.iter().map(|b| b.estimated).max().unwrap_or(0);
@@ -106,17 +110,19 @@ pub(crate) fn collect(
         let start = batch.nodes.start;
         let all = report_all && pass == 0;
         plan.visit_kind("Collect target clade attributes", true, |_, tree| {
-            let layout = cat.map(&tree, false)?;
-            ensure!(
-                positions.len() == cat.entries.len(),
-                "tree input changed during annotation"
-            );
+            let layout = matcher.map(cat, target, &tree, opt.fixed)?;
             if schema.is_none() {
                 schema = Some(Schema::first(&tree)?);
             }
             let schema = schema.as_ref().unwrap();
             for (i, &id) in layout.ids.iter().enumerate() {
+                if id == NONE {
+                    continue;
+                }
                 let k = positions[id as usize] as usize;
+                if opt.fixed && pass == 0 {
+                    cat.entries[id as usize].total_height += layout.heights[i];
+                }
                 if batch.nodes.contains(&k) {
                     draws[k - start].observe(
                         &tree.nodes[i],

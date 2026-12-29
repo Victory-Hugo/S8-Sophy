@@ -422,7 +422,11 @@ impl Observations {
             } else {
                 0
             }),
-            ca: Vec::with_capacity(if opt.heights == Heights::Ca { n } else { 0 }),
+            ca: Vec::with_capacity(if opt.heights == Heights::Ca && !opt.fixed {
+                n
+            } else {
+                0
+            }),
             keep_traits: keep,
             total: n,
             cap: count,
@@ -480,6 +484,15 @@ impl Observations {
                 Heights::Median => height = d.median,
                 _ => {}
             }
+            if opt.fixed && opt.heights == Heights::Ca {
+                // Every MRCA is that same matched node. Sort its heights only once.
+                height = d.mean;
+                if opt.compat == Compat::Beastx {
+                    heights(&d, "height", fields, opt, 3e-8, true)?;
+                } else {
+                    heights(&d, "CAheight", fields, opt, 1e-10, true)?;
+                }
+            }
             if opt.compat == Compat::Beastx {
                 if opt.heights != Heights::Ca {
                     heights(&d, "height", fields, opt, 3e-8, true)?;
@@ -498,7 +511,7 @@ impl Observations {
                 .warnings
                 .push("not observed in posterior, retaining target height".into());
         }
-        if opt.heights == Heights::Ca {
+        if opt.heights == Heights::Ca && !opt.fixed {
             ensure!(self.ca.len() == self.total, "MRCA sample count mismatch");
             let d = Distribution::sort(&mut self.ca)?;
             height = d.mean;

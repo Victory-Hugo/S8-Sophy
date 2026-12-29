@@ -85,9 +85,14 @@ pub const SPECS: &[Spec] = &[
         "Summarize integer traits as categorical",
     ),
     Spec::new(
+        "fixed-topology",
+        "",
+        "Verify every retained topology against the first tree (or target) and stream its samples",
+    ),
+    Spec::new(
         "low-memory",
         "",
-        "Partition summaries and re-read input with exact statistics",
+        "Partition exact node samples under the memory and temporary space limits",
     ),
     Spec::new(
         "nexus-header",
@@ -174,6 +179,7 @@ pub(crate) struct Settings {
     pub bivariate: Vec<f64>,
     pub sampled_ancestors: bool,
     pub discrete: bool,
+    pub fixed: bool,
     pub low_memory: bool,
     pub full_header: bool,
     pub compact: bool,
@@ -377,6 +383,7 @@ impl Settings {
             },
             sampled_ancestors: fx && !r.flag("no-sa"),
             discrete: r.flag("force-discrete"),
+            fixed: r.flag("fixed-topology"),
             low_memory: r.flag("low-memory"),
             full_header: fx || r.flag("nexus-header"),
             compact: r.flag("compact-clades"),

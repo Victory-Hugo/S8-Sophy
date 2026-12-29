@@ -17,6 +17,7 @@ pub(crate) struct Chain {
     pub chain: usize,
     pub total: usize,
     pub retained: usize,
+    pub first_index: usize,
     pub first: Option<Source>,
     pub last: Option<Source>,
     pub burnin: Burnin,
@@ -92,6 +93,7 @@ impl<'a> Plan<'a> {
                 chain,
                 total,
                 retained,
+                first_index: total - eligible,
                 first: None,
                 last: None,
                 burnin,
@@ -109,6 +111,30 @@ impl<'a> Plan<'a> {
         })
     }
 
+    /// Locate a retained ordinal without reinterpreting states, percent burn-in or thinning.
+    pub fn at(&mut self, mut index: usize) -> Result<(Source, Tree)> {
+        for (chain, path) in self.chains.iter().zip(&self.req.inputs) {
+            if index >= chain.retained {
+                index -= chain.retained;
+                continue;
+            }
+            let index = chain.first_index + index * self.req.thin;
+            self.passes += 1;
+            self.ctx.update("Read selected tree", 0, Some(1))?;
+            let tree = newick::read_at(path, self.ctx, index, self.req.memory_limit / 4)
+                .with_context(|| format!("chain {}, tree {}", chain.chain, index + 1))?;
+            self.ctx.update("Read selected tree", 1, Some(1))?;
+            return Ok((
+                Source {
+                    chain: chain.chain,
+                    index,
+                    state: tree.state,
+                },
+                tree,
+            ));
+        }
+        anyhow::bail!("selected tree is outside the retained sample")
+    }
     pub fn visit(&mut self, stage: &str, f: impl FnMut(Source, Tree) -> Result<()>) -> Result<()> {
         self.visit_kind(stage, false, f)
     }
@@ -152,7 +178,11 @@ impl<'a> Plan<'a> {
                 }
                 Ok(())
             };
-            let threads = self.req.threads.min(chain.total.div_ceil(2).max(1));
+            let threads = if self.req.flag("fixed-topology") {
+                1
+            } else {
+                self.req.threads.min(chain.total.div_ceil(2).max(1))
+            };
             let budget = self.req.memory_limit / 4;
             let n = if attributes {
                 newick::visit_parallel(p, self.ctx, threads, budget, resolve)
