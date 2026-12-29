@@ -59,7 +59,7 @@ printf '%s\n' '{"op":"catalog"}' | target/release/sophy worker --stdio
 
 ## 解读主结果
 
-主结果沿用各命令的数组或对象结构。使用请求的 `action` 选择 `result-v1.schema.json#/$defs/命令名`，例如 `#/$defs/treetrace`。顶层 `anyOf` 接受七种动作的合法结果。`analyse` 和 `trace` 的统计行结构相同，不能只凭输出推断命令。下面的 Python 片段从本地模式选择某个动作，校验已读取的完整结果。
+主结果沿用各命令的数组或对象结构。使用请求的 `action` 选择 `result-v1.schema.json#/$defs/命令名`，例如 `#/$defs/treetrace`。顶层 `anyOf` 接受七种动作的合法结果。`analyse` 和普通 `trace` 的统计行结构相同，不能只凭输出推断命令。下面的 Python 片段从本地模式选择某个动作，校验已读取的完整结果。
 
 ```python
 import json
@@ -76,10 +76,11 @@ def validate_result(action, value):
 ```
 
 - `analyse` 和 `trace` 返回统计行数组。链编号从 1 开始，`combined=true` 的合并统计行用 0。`raw`、`removed`、`retained` 和 `count` 依次表示原始行数、烧入移除行数、选择后行数和该列有效值数。`first_index` 与 `last_index` 从 0 开始。`act_unit` 给出自相关时间单位。步长变化时请查看 `irregular`、`input_step` 和 `step_states`。`state_origin` 是轨迹图横坐标减去的原始状态基准。统计计算使用完整保留序列，`preview` 可缩减点数。
+- `trace --workspace --column x` 返回 `workspaceRows`。每行保留统计值并附上带精确状态字符串的分段轨迹和密度，首行的 `workspace.summary` 汇总多链，`diagnostics` 记录跨链诊断的采用范围。零保留或缺列时明确返回空值和原因。独立的 `trace --workspace-index` 返回 `workspaceIndex` 参数列表和各链经典 ESS 之和。两者只支持 JSON。示例、算法和传输上限见[参数轨迹工作区](../trace-workspace.md)。
 - `combine` 启用 `"preview":"true"` 且格式为 `json` 时返回逐链摘要。直接合并会写日志或树数据流。即使选择 `--format json` 也要显式启用预览才能把主输出当作 JSON 读取。
 - `annotate` 通常按分支返回数组，`clade` 存后代标签。紧凑格式使用 `taxon` 或 `children` 和分支 `id`。`height` 和 `length` 在不属于目标树的分支上可为空。`attributes` 和 `edge_attributes` 按输入属性名扩展。`treetrace` 返回一个对象，`chains` 记录链内诊断，`between` 记录链间计数，`clades` 记录分支频率。两个树命令的服务查询返回服务类型、名称、实现名组成的三元组数组。
 - `demography` 每条链、每个模型分别报告时间网格、单位、输入映射和 `points`。常规网格的空点没有均值和分位数。`time-density` 用 `mean` 表示概率密度，空区间的密度为 0，`median`、`lower` 和 `upper` 均为 `null`。
-- `monitor` 每帧含 `chains`、`parameters` 和 `cutoffs`。使用 `--follow` 时按换行分帧，每行独立校验。`generation` 标记帧次序。`observed_seconds` 是当前监控进程的已运行时间。`elapsed_seconds` 是用户给出的保留样本时长，缺失时 `ess_per_hour` 为空。跟踪输入异常请检查单链 `status`、`error` 和 `pairing`。
+- `monitor` 每帧含 `chains`、`parameters` 和 `cutoffs`。使用 `--follow` 时按换行分帧，每行独立校验。`generation` 标记帧次序。`observed_seconds` 是当前监控进程的已运行时间。`elapsed_seconds` 是用户给出的保留样本时长，缺失时 `ess_per_hour` 为空。跟踪输入异常请检查单链 `status`、`error` 和 `pairing`。指定 `--curve-points N` 时，选择末状态最大的保留链，从其中抽取最多 N 个实际诊断截止状态，包含最后的保留状态。每个截止点使用相应完整前缀。N 的范围为 1 到 512，与 `--curve-every` 互斥。
 
 ### 空值与精度
 
@@ -111,4 +112,4 @@ target/release/sophy analyse --format json --burnin-samples 0 --missing error do
 python3 tools/check_schemas.py --exe target/release/sophy --out reports/evidence/schema
 ```
 
-检查程序会核对模式、实际选项表、全部示例、配置迁移、CLI 覆盖、冻结快照、异常退出、缺失原因和多个刻意破坏的结果。每次重放比较完整 JSON，只忽略监控的 `observed_seconds`。`summary.json` 保存输入与程序 SHA-256、逐命令参数、退出码、输出摘要和各项计数。进度事件数可能受调度影响。模式只约束结构与可表达的局部条件，不能单独证明统计值、计数总和、拓扑对应关系或数值精度正确。
+检查程序会核对模式、实际选项表、全部示例、配置迁移、CLI 覆盖、冻结快照、工作区及其索引的一致性、监控截止范围、异常退出、缺失原因和多个刻意破坏的结果。每次重放比较完整 JSON，只忽略监控的 `observed_seconds`。`summary.json` 保存输入与程序 SHA-256、逐命令参数、退出码、输出摘要和各项计数。进度事件数可能受调度影响。模式只约束结构与可表达的局部条件，不能单独证明统计值、计数总和、拓扑对应关系或数值精度正确。
