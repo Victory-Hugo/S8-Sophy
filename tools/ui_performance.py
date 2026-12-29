@@ -19,7 +19,7 @@ import subprocess as sp
 import tempfile
 import time
 
-from desktop_real import Native, configure, exact, io_audit, launch, sha
+from desktop_real import Native, configure, exact, inspector, io_audit, launch, select as choose, sha
 from ui_performance_x11 import Display, FileWatch, cgroup, reference
 
 
@@ -260,7 +260,16 @@ class Sophy:
         if app.eval("document.querySelector('#detail').getAttribute('aria-expanded')") != 'true':
             app.click('#detail')
         app.wait("document.querySelector('#analysis').dataset.detail==='open'")
-        configure(app, 'sophy', 'samples', str(args.burn))
+        if args.burn:
+            configure(app, 'sophy', 'samples', str(args.burn))
+        else:
+            # Selecting samples already sets zero. Clearing an unchanged
+            # controlled input and typing zero again can race React's redraw.
+            inspector(app, True)
+            choose(app, 'select[aria-label="Compatibility"]', 'sophy')
+            choose(app, '[data-testid=inspector] select[aria-label="Burn-in unit"]', 'samples')
+            app.wait("document.querySelector('[data-testid=burn-in]')?.value==='0'")
+            inspector(app, False)
         app.wait(f"""document.querySelectorAll('#rows tr').length==={self.chains} &&
             JSON.stringify([...document.querySelectorAll('#rows tr [data-field=retained]')]
              .map(e=>Number(e.dataset.value)))===JSON.stringify({json.dumps(counts)}) &&
