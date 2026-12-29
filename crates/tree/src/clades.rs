@@ -120,6 +120,9 @@ impl Catalog {
     /// Index one tree in postorder. User target and reference trees are
     /// indexed with `sample=false` and cannot affect posterior counts.
     pub fn map(&mut self, t: &Tree, sample: bool) -> Result<Layout> {
+        self.index(t, sample, true)
+    }
+    pub fn index(&mut self, t: &Tree, sample: bool, measure: bool) -> Result<Layout> {
         ensure!(!t.nodes.is_empty(), "empty tree");
         self.max_nodes = self.max_nodes.max(t.nodes.len());
         ensure!(
@@ -130,7 +133,19 @@ impl Catalog {
         if self.names.is_empty() {
             self.init(t)?;
         }
-        let mut layout = Layout::shape(t, self.names.len())?;
+        let mut layout = if measure {
+            Layout::shape(t, self.names.len())?
+        } else {
+            // Selection without a minority-clade report only needs exact
+            // memberships. Heights are computed on the annotation pass.
+            Layout {
+                tips: vec![usize::MAX; self.names.len()],
+                ids: vec![NONE; t.nodes.len()],
+                heights: vec![],
+                parent: vec![],
+                depths: vec![],
+            }
+        };
         let mut hashes = vec![0u64; t.nodes.len()];
         let mut first = vec![0usize; t.nodes.len()];
         let mut kids = Vec::<Id>::with_capacity(2);
@@ -227,7 +242,9 @@ impl Catalog {
             if sample {
                 let clade = &mut self.entries[id as usize];
                 clade.count += 1;
-                clade.total_height += layout.heights[i];
+                if measure {
+                    clade.total_height += layout.heights[i];
+                }
             }
         }
         ensure!(

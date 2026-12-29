@@ -366,6 +366,25 @@ impl Traits {
         seen: usize,
     ) -> Result<()> {
         for raw in attrs {
+            // The common case is a single numeric attribute with the same
+            // key across draws. An exact prefix match lets us reuse that
+            // series without re-tokenizing the key and searching two maps.
+            if self.0.len() == 1
+                && let Some(mut entry) = self.0.first_entry()
+                && matches!(entry.get(), Series::Numbers { .. })
+                && let Some(text) = raw
+                    .strip_prefix("[&")
+                    .and_then(|s| s.strip_prefix(entry.key().as_str()))
+                    .and_then(|s| s.strip_prefix('='))
+                    .and_then(|s| s.strip_suffix(']'))
+                && !text.as_bytes().contains(&b',')
+            {
+                let value = text.trim();
+                if !matches!(value, "" | "?" | "NA" | "NaN" | "null") {
+                    entry.get_mut().push(value, seen, opts.compat)?;
+                }
+                continue;
+            }
             fields(raw, |k, x| {
                 if matches!(x, "" | "?" | "NA" | "NaN" | "null") {
                     return Ok(());
@@ -373,15 +392,18 @@ impl Traits {
                 if opts.compat != Compat::Sophy && !known.contains(k) {
                     return Ok(());
                 }
-                if !self.0.contains_key(k) {
-                    let series = if seen > 1 && opts.compat == Compat::Beast2 {
+                if let Some(existing) = self.0.get_mut(k) {
+                    existing.push(x, seen, opts.compat)
+                } else {
+                    let mut series = if seen > 1 && opts.compat == Compat::Beast2 {
                         Series::Skip
                     } else {
                         Series::start(x, cap, opts)
                     };
+                    series.push(x, seen, opts.compat)?;
                     self.0.insert(k.to_string(), series);
+                    Ok(())
                 }
-                self.0.get_mut(k).unwrap().push(x, seen, opts.compat)
             })?;
         }
         Ok(())

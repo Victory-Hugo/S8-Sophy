@@ -72,7 +72,7 @@ pub(crate) fn run(plan: &mut Plan<'_>, opt: &mut Settings, w: &mut dyn Write) ->
     let mut groups: Vec<Vec<Sample>> = (0..plan.chains.len()).map(|_| Vec::new()).collect();
     let mut bytes = 0u64;
     plan.visit("Index rooted splits", |source, t| {
-        let layout = cat.map(&t, true)?;
+        let layout = cat.index(&t, true, false)?;
         let splits = layout.splits(cat.names.len());
         bytes += 64 + splits.capacity() as u64 * 4;
         ensure!(

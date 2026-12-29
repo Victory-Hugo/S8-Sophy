@@ -238,8 +238,9 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
     let mut spill = false;
     let mut first_size = None;
     let mut identical = true;
+    let measure = req.format != sophy_model::Format::Native || req.opt("clade-report").is_some();
     let counted = plan.visit("Count exact clades", |src, t| {
-        let layout = cat.map(&t, true)?;
+        let layout = cat.index(&t, true, measure)?;
         root = layout.root();
         // A valid tree cannot repeat a descendant set. Hence equal node
         // counts and no new exact IDs prove equality of every rooted clade.
@@ -316,7 +317,7 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
             } else {
                 let mut chosen = None;
                 plan.visit("Score candidate trees", |src, t| {
-                    let layout = cat.map(&t, false)?;
+                    let layout = cat.index(&t, false, false)?;
                     ensure!(
                         cat.entries.len() == weight.len(),
                         "tree input changed during scoring"
