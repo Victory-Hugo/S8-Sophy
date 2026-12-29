@@ -5,6 +5,8 @@ use ratatui::{
     widgets::{Axis, Block, Chart, Dataset, GraphType, Paragraph, Wrap},
 };
 use sophy_model::Action;
+const BLUE: Color = Color::Rgb(40, 165, 253);
+const VIOLET: Color = Color::Rgb(189, 167, 255);
 const TEAL: Color = Color::Rgb(68, 218, 193);
 const MUTED: Color = Color::Rgb(142, 163, 187);
 const GOLD: Color = Color::Rgb(250, 190, 96);
@@ -64,6 +66,14 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
         return;
     }
     let wide = area.width >= 85;
+    f.render_widget(
+        Block::default().style(
+            Style::new()
+                .bg(Color::Rgb(13, 23, 36))
+                .fg(Color::Rgb(220, 230, 245)),
+        ),
+        area,
+    );
     let [title, nav, main, footer, hint] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -79,8 +89,8 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
         .unwrap_or_else(|| "default".into());
     f.render_widget(
         Paragraph::new(Line::from(vec![
-            " Sophy ".fg(NAVY).bg(TEAL).bold(),
-            format!("  {}   ", r.action).bold(),
+            " ╭─┬ Sophy ".fg(NAVY).bg(TEAL).bold(),
+            format!("  {}   ", r.action).fg(VIOLET).bold(),
             r.compat.to_string().fg(GOLD),
             format!("   burn {burn}   {} inputs", r.inputs.len()).fg(MUTED),
         ]))
@@ -118,7 +128,8 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
         Tab::Command => f.render_widget(
             Paragraph::new(form::command(r))
                 .wrap(Wrap { trim: false })
-                .block(box_title("Replay · POSIX shell")),
+                .block(box_title("Replay · POSIX shell"))
+                .scroll((app.scroll as u16, 0)),
             main,
         ),
         Tab::Settings => {
@@ -191,7 +202,17 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
             let mut body = vec![];
             for (i, line) in lines.into_iter().enumerate().skip(start).take(n) {
                 let style = if i == app.scroll {
-                    Style::new().bg(NAVY).fg(TEAL)
+                    Style::new().bold().bg(NAVY).fg(TEAL)
+                } else if app.tab == Tab::Raw {
+                    Style::new()
+                } else if i == 0 {
+                    Style::new().fg(VIOLET).bold()
+                } else if line.contains("restarted") || line.contains("failed") {
+                    Style::new().fg(Color::LightRed)
+                } else if line.contains("ESS") || line.contains("waiting") {
+                    Style::new().fg(GOLD)
+                } else if i % 2 == 1 {
+                    Style::new().fg(Color::Rgb(165, 210, 244))
                 } else {
                     Style::new()
                 };
@@ -206,6 +227,25 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
             }
             if body.is_empty() && app.view.text.is_empty() {
                 body.push("".into());
+                if wide && n >= 13 && r.inputs.is_empty() {
+                    body.extend([
+                        Line::from(vec![
+                            "      ╭───●  ".fg(BLUE),
+                            "Summaries of Phylogenies".fg(TEAL).bold(),
+                        ]),
+                        Line::from(vec![
+                            "   ───┤    ".fg(BLUE),
+                            "  Posterior analysis  /  v0.0.1".fg(MUTED),
+                        ]),
+                        Line::from(vec!["      ╰─┬─●".fg(VIOLET)]),
+                        Line::from(vec![
+                            "        ╰─●".fg(VIOLET),
+                            "  ← →  Choose a task     Tab  Configure it".fg(GOLD),
+                        ]),
+                        Line::from(""),
+                    ]);
+                }
+
                 body.push(
                     "  Open a chain with i or edit inputs in Tab."
                         .fg(TEAL)
@@ -231,7 +271,30 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
     } else {
         GOLD
     };
-    f.render_widget(Paragraph::new(format!(" {}", app.status)).fg(color), footer);
+    if app.running && app.view.live.is_none() && !app.paused {
+        let m = &app.meter;
+        let width = footer.width as usize;
+        let label = m.label(width);
+        let stage = &m.event.stage;
+        let bars = width.saturating_sub(stage.len() + label.len() + 6).min(40);
+        let active = m.ratio().map_or(0, |v| (v * bars as f64).floor() as usize);
+        let mut line = vec![format!(" {stage}  ").fg(TEAL).bold()];
+        if let Some(_fraction) = m.ratio() {
+            line.push("━".repeat(active).fg(BLUE));
+            line.push("━".repeat(bars - active).fg(Color::DarkGray));
+        } else if bars > 0 {
+            let i = (m.elapsed().as_millis() / 125) as usize % bars;
+            line.extend([
+                "━".repeat(i).fg(Color::DarkGray),
+                "━".fg(BLUE),
+                "━".repeat(bars - i - 1).fg(Color::DarkGray),
+            ]);
+        }
+        line.push(format!("  {label}").fg(MUTED));
+        f.render_widget(Line::from(line), footer);
+    } else {
+        f.render_widget(Paragraph::new(format!(" {}", app.status)).fg(color), footer);
+    }
     if let Some((k, s)) = &app.editing {
         let prefix = format!(" {k} › ");
         let room = hint.width.saturating_sub(prefix.len() as u16 + 1) as usize;
@@ -243,6 +306,30 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
         f.set_cursor_position((line.width().min(hint.width as usize - 1) as u16, hint.y));
         f.render_widget(line.bg(NAVY), hint);
     } else {
-        f.render_widget(Paragraph::new(if wide{" Enter run   Tab fields   c compat   b burn   t raw   e save   x export   ? help   q quit"}else{" Tab edit   ? help   q quit"}).bg(NAVY).fg(MUTED),hint);
+        let items = if wide {
+            vec![
+                ("Enter", "run"),
+                ("Tab", "fields"),
+                ("c", "compat"),
+                ("b", "burn"),
+                ("t", "raw"),
+                ("e", "save"),
+                ("x", "export"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]
+        } else {
+            vec![("Tab", "edit"), ("?", "help"), ("q", "quit")]
+        };
+        let spans = items
+            .into_iter()
+            .flat_map(|(key, label)| {
+                [
+                    format!(" {key} ").fg(TEAL).bold(),
+                    format!("{label} ").fg(MUTED),
+                ]
+            })
+            .collect::<Vec<_>>();
+        f.render_widget(Paragraph::new(Line::from(spans)).bg(NAVY), hint);
     }
 }

@@ -4,8 +4,38 @@ use serde_json::Value;
 use sophy_model::{Action, Request};
 use std::io::{self, IsTerminal, Write};
 
+static COLOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+pub fn init() {
+    let mut args = std::env::args_os().skip(1);
+    let mut enabled = std::env::var_os("NO_COLOR").is_none_or(|x| x.is_empty());
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
+        let v = if arg == "--color" {
+            args.next().and_then(|v| v.into_string().ok())
+        } else {
+            arg.to_str()
+                .and_then(|s| s.strip_prefix("--color="))
+                .map(str::to_owned)
+        };
+        match v.as_deref() {
+            Some("always") => enabled = true,
+            Some("never") => enabled = false,
+            _ => {}
+        }
+    }
+    let _ = COLOR.set(enabled && std::env::var("TERM").as_deref() != Ok("dumb"));
+}
 pub fn styled() -> bool {
-    std::env::var_os("NO_COLOR").is_none() && std::env::var("TERM").as_deref() != Ok("dumb")
+    COLOR.get().copied().unwrap_or(false)
+}
+pub fn choice() -> clap::ColorChoice {
+    if styled() && std::io::stdout().is_terminal() {
+        clap::ColorChoice::Always
+    } else {
+        clap::ColorChoice::Never
+    }
 }
 pub fn styles() -> Styles {
     Styles::styled()
@@ -92,10 +122,19 @@ fn summary(r: &Request, rows: &[Value], out: &mut dyn Write) -> io::Result<()> {
         color(&r.action.to_string(), "1;97"),
         color("·", "90"),
         color(&r.compat.to_string(), "95"),
-        color(&format!("{} inputs", r.inputs.len()), "90")
+        color(
+            &format!(
+                "{} input{}",
+                r.inputs.len(),
+                if r.inputs.len() == 1 { "" } else { "s" }
+            ),
+            "90"
+        )
     )?;
     writeln!(out, "  {rule}")?;
-    let heading = if tree {
+    let heading = if width < 70 && !tree {
+        "chain  parameter and summary"
+    } else if tree {
         "clade                    count    support       mean        CA"
     } else {
         "chain  parameter             n         mean       median        ESS"

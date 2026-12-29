@@ -1,5 +1,6 @@
 mod aliases;
 mod display;
+mod progress;
 use anyhow::{Context as _, Result, ensure};
 use clap::{Arg, ArgAction, Command};
 use sophy_model::*;
@@ -10,8 +11,9 @@ use std::{
 fn command() -> Command {
     let mut cmd = Command::new("sophy")
         .styles(display::styles())
-.color(if display::styled(){clap::ColorChoice::Auto}else{clap::ColorChoice::Never})
+.color(display::choice())
 .after_help("Quick start\n  sophy tui chain.log\n  sophy analyse --burnin-percent 10 chain.log\n  sophy annotate --topology mcc posterior.trees")
+.arg(Arg::new("color").long("color").global(true).value_parser(["auto","always","never"]).help("Terminal colour policy. Explicit always overrides NO_COLOR on a TTY"))
 .version(env!("CARGO_PKG_VERSION"))
         .about("Summaries of Phylogenies · trace and tree analysis")
         .subcommand(
@@ -62,8 +64,12 @@ fn command() -> Command {
             .arg(
                 Arg::new("progress")
                     .long("progress")
-                    .action(ArgAction::SetTrue)
-                    .help("Send JSON progress to stderr"),
+                    .num_args(0..=1)
+                    .require_equals(true)
+                    .default_missing_value("bar")
+                    .default_value("auto")
+                    .value_parser(["bar", "json", "off", "auto"])
+                    .help("Stage progress on stderr. Use --progress=json for events"),
             )
             .arg(
                 Arg::new("column")
@@ -114,6 +120,7 @@ fn command() -> Command {
     cmd
 }
 fn start() -> Result<()> {
+    display::init();
     let matches = command().get_matches_from(aliases::normalize(std::env::args_os().collect()));
     let (name, m) = matches.subcommand().unwrap();
     if name == "completion" {
@@ -180,7 +187,7 @@ fn start() -> Result<()> {
         }
     }
     if tui {
-        return sophy_tui::run(r, arg("save-config"));
+        return sophy_tui::run_colored(r, arg("save-config"), display::styled());
     }
     for s in sophy_service::specs(r.action) {
         if m.value_source(s.name) == Some(clap::parser::ValueSource::CommandLine) {
@@ -199,19 +206,17 @@ fn start() -> Result<()> {
         atomic(p.as_ref(), |w| Ok(serde_json::to_writer_pretty(w, &r)?))?
     }
     let mut c = Context::default();
-    if m.get_flag("progress") {
-        let (tx, rx) = std::sync::mpsc::sync_channel(8);
-        c.progress = Some(tx);
-        std::thread::spawn(move || {
-            for event in rx {
-                if let Ok(line) = serde_json::to_string(&event) {
-                    eprintln!("{line}");
-                }
-            }
-        });
-    }
-    let token = c.clone();
-    ctrlc::set_handler(move || token.cancel())?;
+    let stop = c.cancelled.clone();
+    ctrlc::set_handler(move || stop.store(true, std::sync::atomic::Ordering::Relaxed))?;
+    let reporter = progress::Reporter::begin(
+        if r.flag("quiet") {
+            "off"
+        } else {
+            arg("progress").unwrap()
+        },
+        &mut c,
+        r.inputs.len(),
+    );
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let mut source = std::io::stdin().lock();
     let human = std::io::stdout().is_terminal()
@@ -228,6 +233,15 @@ fn start() -> Result<()> {
     } else {
         sophy_service::run_with_input(&r, &c, &mut source, &mut out)
     };
+    if let Some(rep) = reporter {
+        rep.finish(if task.is_ok() {
+            "complete"
+        } else if c.check().is_err() {
+            "cancelled"
+        } else {
+            "failed"
+        })
+    }
     if let Err(err) = task {
         if r.output.is_none() {
             eprintln!("sophy: output may be partial");

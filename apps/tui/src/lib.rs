@@ -1,5 +1,6 @@
 //! Keyboard workspace. Analysis and file observation happen on the service worker.
 mod form;
+pub mod progress;
 mod result;
 mod ui;
 use anyhow::{Result, ensure};
@@ -35,6 +36,7 @@ enum Tab {
     Help,
 }
 struct App {
+    meter: progress::Meter,
     r: Request,
     save: String,
     worker: Worker,
@@ -54,6 +56,7 @@ struct App {
 impl App {
     fn new(r: Request, save: Option<&str>) -> Result<Self> {
         Ok(Self {
+            meter: Default::default(),
             r,
             save: save.unwrap_or("sophy.json").into(),
             worker: Worker::spawn()?,
@@ -108,6 +111,7 @@ impl App {
             );
         }
         sophy_service::validate(&task)?;
+        self.meter = Default::default();
         let id = self.worker.start(task, !export);
         self.running = true;
         self.status = format!("Computing · request {id}");
@@ -145,7 +149,13 @@ impl App {
         if self.running
             && let Some(p) = self.worker.progress()
         {
-            self.status = format!("{} · {}", p.stage, p.done);
+            self.meter.set(p);
+        }
+        if self.running
+            && self.view.live.is_none()
+            && self.meter.last.elapsed() >= Duration::from_millis(125)
+        {
+            self.meter.last = std::time::Instant::now();
             return Ok(true);
         }
         Ok(false)
@@ -198,7 +208,11 @@ impl App {
             let n = form::fields(&self.r).len();
             self.focus = (self.focus as isize + delta).rem_euclid(n as isize) as usize;
         } else {
-            let n = self.lines().len();
+            let n = if matches!(self.tab, Tab::Help | Tab::Command) {
+                100
+            } else {
+                self.lines().len()
+            };
             self.scroll = self
                 .scroll
                 .saturating_add_signed(delta)
@@ -422,6 +436,18 @@ impl App {
     }
 }
 pub fn run(r: Request, save: Option<&str>) -> Result<()> {
+    run_colored(
+        r,
+        save,
+        std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+    )
+}
+pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
+    use std::io::IsTerminal;
+    ensure!(
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        "tui requires a terminal on stdin and stdout"
+    );
     let mut app = App::new(r, save)?;
     enable_raw_mode()?;
     let _guard = Screen;
@@ -446,7 +472,15 @@ pub fn run(r: Request, save: Option<&str>) -> Result<()> {
             }
         }
         if dirty {
-            terminal.draw(|f| ui::draw(f, &app))?;
+            terminal.draw(|f| {
+                ui::draw(f, &app);
+                if !colors {
+                    for cell in &mut f.buffer_mut().content {
+                        cell.fg = ratatui::style::Color::Reset;
+                        cell.bg = ratatui::style::Color::Reset;
+                    }
+                }
+            })?;
             dirty = false;
         }
         if event::poll(Duration::from_millis(if app.running { 16 } else { 150 }))? {
