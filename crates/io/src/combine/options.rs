@@ -379,6 +379,11 @@ impl<'a> Options<'a> {
         }
         let paths = expand(r)?;
         ensure!(
+            r.chain_burnin.keys().all(|&n| n > 0 && n <= paths.len()),
+            "chain number outside the expanded input list (1..={})",
+            paths.len()
+        );
+        ensure!(
             !lossless || paths.len() == 1,
             "--lossless requires one file"
         );
@@ -436,5 +441,32 @@ impl<'a> Options<'a> {
             } else {
                 Burnin::Percent(10)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn burnin_limits_apply_after_directory_expansion() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        for i in 0..2 {
+            let chain = root.path().join(format!("chain_s{i}"));
+            fs::create_dir(&chain)?;
+            fs::write(chain.join("chain.log"), "state\tx\n0\t1\n")?;
+        }
+        let mut r = Request {
+            action: sophy_model::Action::Combine,
+            inputs: vec![root.path().to_path_buf()],
+            options: [("discover".to_owned(), "true".to_owned())].into(),
+            ..Default::default()
+        };
+        r.chain_burnin.insert(2, Burnin::Samples(0));
+        let opt = Options::new(&r)?;
+        assert_eq!(opt.paths.len(), 2);
+        assert_eq!(opt.burn(2), Burnin::Samples(0));
+        r.chain_burnin.insert(3, Burnin::Samples(0));
+        assert!(Options::new(&r).is_err());
+        Ok(())
     }
 }

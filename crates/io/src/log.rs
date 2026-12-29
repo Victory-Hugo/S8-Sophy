@@ -172,7 +172,7 @@ fn quoted<'a>(mut s: &'a str, sep: Delimiter) -> Result<Vec<std::borrow::Cow<'a,
 }
 
 fn with_fields<T>(s: &str, sep: Delimiter, f: impl FnOnce(&[&str]) -> Result<T>) -> Result<T> {
-    if s.contains(['"', '\'']) {
+    if memchr::memchr2(b'"', b'\'', s.as_bytes()).is_some() {
         let decoded = quoted(s, sep)?;
         let values: Vec<&str> = decoded.iter().map(|v| v.as_ref()).collect();
         return f(&values);
@@ -202,7 +202,18 @@ fn with_fields<T>(s: &str, sep: Delimiter, f: impl FnOnce(&[&str]) -> Result<T>)
     }
     match sep {
         Delimiter::White => collect(s.split_ascii_whitespace(), f),
-        Delimiter::Byte(ch) => collect(s.split(ch as char), f),
+        Delimiter::Byte(ch) => {
+            // Every separator is ASCII, so both slice endpoints are valid UTF-8.
+            let mut from = 0;
+            let iter = memchr::memchr_iter(ch, s.as_bytes())
+                .chain(std::iter::once(s.len()))
+                .map(|end| {
+                    let field = &s[from..end];
+                    from = end + 1;
+                    field
+                });
+            collect(iter, f)
+        }
     }
 }
 

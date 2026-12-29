@@ -3,6 +3,7 @@
 mod lexer;
 mod parallel;
 use anyhow::{Context as _, Result, bail, ensure};
+pub(crate) use lexer::StatementLimit;
 use lexer::{Cursor, Statements};
 pub use parallel::{visit_parallel, visit_topologies};
 use sophy_model::{Context, reader};
@@ -312,6 +313,8 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
     };
     let mut stack = Vec::new();
     let mut roots = Vec::new();
+    // Only a depth counter is needed when checking syntax and emitting spans.
+    let mut depth = 0;
     let mut leaves = 0;
     let mut pending = Vec::<String>::new();
     let mut close = false;
@@ -333,7 +336,10 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 c.spaces();
             }
             if c.take(b'(') {
-                stack.push((roots.len(), std::mem::take(&mut pending)));
+                depth += 1;
+                if BUILD {
+                    stack.push((roots.len(), std::mem::take(&mut pending)));
+                }
                 continue;
             }
             node.node_attrs = std::mem::take(&mut pending);
@@ -347,12 +353,14 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
             token(start, c.pos, Token::Leaf(id))?;
             leaves += 1;
         } else {
-            let (start, comments) = stack.pop().context("unexpected ')'")?;
-            node.node_attrs = comments;
+            ensure!(depth > 0, "unexpected ')'");
+            depth -= 1;
             if BUILD {
+                let (start, comments) = stack.pop().context("unexpected ')'")?;
+                node.node_attrs = comments;
                 node.children = roots[start..].to_vec();
+                roots.truncate(start);
             }
-            roots.truncate(start);
             c.spaces();
             if !matches!(c.peek(), Some(b':' | b'[' | b',' | b')' | b';')) {
                 let text = c.word()?;
@@ -404,8 +412,8 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 c.spaces();
             }
         }
-        roots.push(nodes.len());
         if BUILD {
+            roots.push(nodes.len());
             nodes.push(node);
         }
         if c.take(b';') {
@@ -414,14 +422,14 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
         close = c.take(b')');
         if !close {
             ensure!(
-                !stack.is_empty() && c.take(b','),
+                depth > 0 && c.take(b','),
                 "expected ',' or ')' at byte {}",
                 c.pos
             )
         }
     }
     ensure!(
-        stack.is_empty() && roots.len() == 1 && c.eof(),
+        depth == 0 && (!BUILD || roots.len() == 1) && c.eof(),
         "unbalanced tree"
     );
     taxa.check()?;
@@ -508,14 +516,25 @@ impl Decoder {
             f(decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?)
         })
     }
-    pub fn finish(&self) -> Result<()> {
+    /// Validate a read-only snapshot ending at a complete statement. Returns
+    /// true only when the one missing terminator is the closing trees block.
+    /// Incomplete quotes, comments and tree bodies always produce an error.
+    pub fn finish_snapshot(&self) -> Result<bool> {
         self.stmts.finish()?;
+        ensure!(self.doc.count != 0, "no trees");
         ensure!(
-            self.doc.block.is_empty(),
+            self.doc.block.is_empty() || self.doc.block == "trees",
             "unclosed NEXUS block at byte {}",
             self.offset()
         );
-        ensure!(self.doc.count != 0, "no trees");
+        Ok(!self.doc.block.is_empty())
+    }
+    pub fn finish(&self) -> Result<()> {
+        ensure!(
+            !self.finish_snapshot()?,
+            "unclosed NEXUS block at byte {}",
+            self.offset()
+        );
         Ok(())
     }
 }

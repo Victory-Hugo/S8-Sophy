@@ -4,6 +4,16 @@
 use anyhow::{Context as _, Result, bail, ensure};
 use std::borrow::Cow;
 
+/// A caller using a smaller per-worker budget can retry on the coordinator.
+#[derive(Debug)]
+pub(crate) struct StatementLimit;
+impl std::fmt::Display for StatementLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("tree statement exceeds memory budget")
+    }
+}
+impl std::error::Error for StatementLimit {}
+
 #[derive(Debug, Default)]
 pub(super) struct Statements {
     pending: Vec<u8>,
@@ -137,7 +147,7 @@ impl Statements {
             }
             let line = &bytes[start..i];
             let size = self.pending.len() + line.len();
-            ensure!(size as u64 <= limit, "tree statement exceeds memory budget");
+            ensure!(size as u64 <= limit, StatementLimit);
             let statement = if self.pending.is_empty() {
                 line
             } else {
@@ -160,7 +170,7 @@ impl Statements {
         }
         ensure!(
             (self.pending.len() + bytes.len() - start) as u64 <= limit,
-            "tree statement exceeds memory budget"
+            StatementLimit
         );
         self.pending.extend_from_slice(&bytes[start..]);
         Ok(false)

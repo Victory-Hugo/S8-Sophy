@@ -342,3 +342,120 @@ fn fx_particle_count_without_directory_is_ignored() -> Result<()> {
     assert!(summary.contains("ignores the particle count"));
     Ok(())
 }
+
+#[test]
+fn indexed_trees_match_serial_and_unsafe_rows_never_escape_validation() -> Result<()> {
+    use std::io::Write;
+    let dir = tempdir()?;
+    let paths: Vec<_> = (0..4)
+        .map(|i| dir.path().join(format!("{i}.trees")))
+        .collect();
+    let source = |chain: usize| {
+        let translation = if chain == 2 { "1 B,2 A" } else { "1 A,2 B" };
+        let mut text = format!("#NEXUS\nBegin trees; Translate {translation};\n");
+        for i in 0..70 {
+            let label = if chain == 3 { "A" } else { "1" };
+            let pad = if chain == 0 && i == 67 {
+                // Forces both reader-buffer crossing and a coordinator retry
+                // when each index worker receives only a one MiB share.
+                "p".repeat((1 << 20) + 32)
+            } else {
+                format!("c{chain}-{i}")
+            };
+            text += &format!(
+                "[before {i}] tree STATE_{} [&lnP=-{i}] = [&R] ({label}[&info='{pad};x']:0,2:[&mutations={{X,0}}]1e-10)[&a={{{{1}},{{2}}}}];\n",
+                i * 1000
+            );
+        }
+        text + "End;\n"
+    };
+    for (k, p) in paths.iter().enumerate() {
+        if k == 1 {
+            let mut gz =
+                flate2::write::GzEncoder::new(fs::File::create(p)?, flate2::Compression::fast());
+            gz.write_all(source(k).as_bytes())?;
+            gz.finish()?;
+        } else {
+            fs::write(p, source(k))?;
+        }
+    }
+    let mut r = with(
+        req(&paths.iter().map(PathBuf::as_path).collect::<Vec<_>>()),
+        &[("renumber", "true")],
+    );
+    r.burnin = Some(Burnin::Percent(10));
+    r.thin = 2;
+    for profile in [Compat::Sophy, Compat::Beast2, Compat::Beastx] {
+        r.compat = profile;
+        let mut expected = None;
+        for (workers, bytes) in [(1, 32 << 20), (4, 64 << 20), (4, 16 << 20)] {
+            r.threads = workers;
+            r.memory_limit = bytes;
+            let map = dir.path().join(format!("m-{profile}-{workers}-{bytes}"));
+            r.options
+                .insert("audit".into(), map.to_str().unwrap().into());
+            let (tx, rx) = std::sync::mpsc::sync_channel(512);
+            let context = Context {
+                progress: Some(tx),
+                ..Default::default()
+            };
+            let mut bytes = vec![];
+            run(&r, &context, &mut bytes)?;
+            let events: Vec<_> = rx.try_iter().map(|e| (e.stage, e.done, e.total)).collect();
+            for stage in ["index records", "combine records"] {
+                let messages: Vec<_> = events.iter().filter(|(name, _, _)| name == stage).collect();
+                assert!(messages.windows(2).all(|win| win[0].1 <= win[1].1));
+                assert_eq!(messages.last().unwrap().2, Some(280));
+            }
+            let result = (bytes, fs::read(map)?);
+            if let Some(reference) = &expected {
+                assert_eq!(&result, reference)
+            } else {
+                assert_eq!(
+                    newick::parse(std::str::from_utf8(&result.0)?)?.len(),
+                    4 * 32
+                );
+                expected = Some(result)
+            }
+        }
+    }
+    r.options.remove("audit");
+    r.memory_limit = 64 << 20;
+    let broken = source(0).replacen("2:[&mutations", "1:[&mutations", 1);
+    fs::write(&paths[0], broken)?;
+    for workers in [1, 4] {
+        r.threads = workers;
+        let error = execute(&r).unwrap_err();
+        assert!(format!("{error:#}").contains("duplicate leaf"));
+    }
+    Ok(())
+}
+
+#[test]
+fn validated_index_checks_file_identity_before_second_pass() -> Result<()> {
+    struct ReplaceOnWrite(PathBuf);
+    impl std::io::Write for ReplaceOnWrite {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if !self.0.as_os_str().is_empty() {
+                fs::write(&self.0, b"changed")?;
+                self.0.clear();
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let dir = tempdir()?;
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let data = "#NEXUS\nBegin trees; Translate 1 A,2 B;tree STATE_0=(1:0,2:1);End;";
+    fs::write(&a, data)?;
+    fs::write(&b, data)?;
+    let mut request = req(&[&a, &b]);
+    request.threads = 2;
+    request.burnin = Some(Burnin::Percent(10));
+    let error = run(&request, &Context::default(), &mut ReplaceOnWrite(b)).unwrap_err();
+    assert!(format!("{error:#}").contains("changed between passes"));
+    Ok(())
+}

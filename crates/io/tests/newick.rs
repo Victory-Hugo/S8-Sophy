@@ -190,3 +190,21 @@ fn logical_seek_retains_translation_and_stops_early() -> Result<()> {
     assert!(read_at(&p, &Context::default(), 2, 65536).is_err());
     Ok(())
 }
+
+#[test]
+fn snapshot_distinguishes_open_block_from_partial_record() -> anyhow::Result<()> {
+    let start = "#NEXUS\nBegin trees; tree STATE_0=(A:0,B:1);\n";
+    for (tail, expected) in [
+        ("", Some(true)),
+        ("End;", Some(false)),
+        ("tree STATE_1=(A:", None),
+        ("[&unclosed", None),
+        ("'partial", None),
+    ] {
+        let mut decoder = sophy_io::newick::Decoder::default();
+        decoder.push(format!("{start}{tail}").as_bytes(), |_| Ok(()))?;
+        assert_eq!(decoder.finish_snapshot().ok(), expected);
+        assert_eq!(decoder.finish().is_ok(), expected == Some(false));
+    }
+    Ok(())
+}
