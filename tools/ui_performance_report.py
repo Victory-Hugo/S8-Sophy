@@ -134,6 +134,87 @@ def sweeps(paths):
     return result
 
 
+def bundle(folder):
+    """Validate all profiles against each other without QA reruns or source logs."""
+    apps = ('before', 'tracer', 'after')
+    jobs = [f'ui-{app}-{axis}-{burn}' for app in apps for axis in ('raw', 'index') for burn in (740, 0)]
+    jobs += [f'ui-{app}-single-0' for app in apps] + [f'ui-{app}-segments-0' for app in ('before', 'after')]
+    paths = [folder / (name + '.json') for name in jobs]
+    timings = summarise(paths)
+    assert len(timings) == len(jobs)
+    hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+
+    def extra(name):
+        path = folder / (name + '.json')
+        payload = path.read_bytes()
+        hashes[path.name] = hashlib.sha256(payload).hexdigest()
+        return json.loads(payload)
+
+    baselines = {}
+    targets = {}
+    for path in paths:
+        timing = json.loads(path.read_bytes())
+        app = timing['app']
+        info = timing['input']
+        if app != 'tracer' and info['axis'] == 'raw' and info['retained'] == 8827:
+            baselines[app] = timing
+        if app != 'after':
+            continue
+        profile = {}
+        for name in ('estimates', 'trace'):
+            clicks = timing[name]['events']
+            profile[name] = dict(
+                highlighted_under_16_ms=sum(evt['highlight_ms'] < 16 for evt in clicks),
+                max_highlight_ms=max(evt['highlight_ms'] for evt in clicks),
+                result_p95_under_50_ms=stats(evt['result_ms'] for evt in clicks)['p95'] < 50)
+        for page in ('tabs', 'tools'):
+            profile[page + '_p95_under_100_ms'] = stats(
+                evt['page_ms'] for evt in timing[page]['events'])['p95'] < 100
+        drag = timing['drag']
+        profile.update(visible_changes_s=drag['changes_per_second'],
+                       opens_before_release=drag['before_release_opens'],
+                       calls_before_release=drag['during_drag_commands'])
+        targets[path.stem] = profile
+
+    reference = baselines['after']
+    numerics = extra('ui-values')
+    assert numerics['source_sha256'] == reference['input']['source_sha256']
+    assert numerics['columns'] == 77
+    assert [g['removed_per_file'] for g in numerics['groups']] == [740, 0]
+    for group in numerics['groups']:
+        assert group['widths'] == [4, 512]
+        assert group['validated_points'] >= group['nonempty_pixel_bins'] > 0
+        assert group['old_numeric_fields'] > 0 and group['cross_width_numeric_fields'] > 0
+    sweep_paths = []
+    for app in ('before', 'after'):
+        baseline = baselines[app]
+        assert numerics[app + '_sha256'] == baseline['client']['cli_sha256']
+        sweep = extra('ui-sweep-' + app)
+        sweep_paths.append(folder / ('ui-sweep-' + app + '.json'))
+        for key in ('desktop_sha256', 'cli_sha256'):
+            assert sweep[key] == baseline['client'][key]
+        assert all(g['source_sha256'] == numerics['source_sha256'] for g in sweep['groups'])
+    endurance_path = folder / 'ui-after-raw-740-400-0.json'
+    memory = extra(endurance_path.stem)
+    pressed = extra('ui-pressed')
+    for supplement in (memory, pressed):
+        assert supplement['input'] == reference['input']
+        for key in ('desktop_sha256', 'cli_sha256', 'summaries_sha256'):
+            assert supplement['client'][key] == reference['client'][key]
+    press = {}
+    for name in ('estimates', 'trace'):
+        phase = pressed['groups'][name]
+        assert [evt['row'] for evt in phase['events']] == [1, 2, 3, 4]*5
+        assert min(evt['actual_hold_ms'] for evt in phase['events']) >= 160
+        press[name] = dict()
+        for field in ('highlight_ms', 'result_ms', 'actual_hold_ms'):
+            actual = stats(evt[field] for evt in phase['events'])
+            assert actual == phase[field]
+            press[name][field] = actual
+    return dict(timings=timings, diagnostics=targets, press=press, endurance=endurance(endurance_path),
+                cli=numerics['groups'], columns=sweeps(sweep_paths), reports_sha256=hashes)
+
+
 if __name__ == '__main__':
     if not __debug__:
         raise RuntimeError('Assertions must be enabled')
@@ -142,8 +223,12 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--endurance', action='store_true', help='one 400-click report')
     mode.add_argument('--sweeps', action='store_true', help='two full GUI column sweeps')
+    mode.add_argument('--bundle', action='store_true', help='single directory of full reports')
     args = parser.parse_args()
-    if args.endurance:
+    if args.bundle:
+        assert len(args.reports) == 1
+        result = bundle(args.reports[0])
+    elif args.endurance:
         assert len(args.reports) == 1
         result = endurance(args.reports[0])
     elif args.sweeps:
