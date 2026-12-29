@@ -735,7 +735,8 @@ impl<'a> Pane<'a> {
             .max(y.len() as f64 * 38.)
             .max(widths.text(&ylabel, 13.) + 24.)
             .max(widths.text(&xlabel, 13.) + 24.)
-            .max(xticks.len().saturating_sub(1) as f64 * (widest_tick + 12.));
+            .max(xticks.len().saturating_sub(1) as f64 * (widest_tick + 12.))
+            .ceil();
         // Leave one full tick-width of breathing room between neighboring
         // labels. Never rotate by a diagonal angle or shorten a parameter ID.
         let extra = if (widest_label + 12.) * x.len() as f64 > w {
@@ -1287,10 +1288,12 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
     let mut chart_w = 0f64;
     for pane in &mut panes {
         let v = &mut pane.view;
-        v.top = y;
-        v.left += chart_x;
+        // Integral pane coordinates keep the PDF backend from rounding the
+        // two ends of an axis differently when converting to f32 points.
+        v.top = f64::ceil(y);
+        v.left = (v.left + chart_x).ceil();
         chart_w = chart_w.max(v.left + v.w + pane.right_margin);
-        y += v.h + pane.extra + 61.;
+        y = v.top + v.h + pane.extra + 61.;
     }
     let width = (chart_w + if legend == "right" { legend_w } else { 0. })
         .max(legend_w + 40.)
