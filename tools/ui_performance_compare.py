@@ -70,6 +70,21 @@ def compare(earlier, later):
                 overview=[overview(first), overview(second)], measurements=comparison)
 
 
+def pooled(folder, names):
+    """Aggregate the actual clicks in the six primary conditions, never a mean of percentiles."""
+    reports = [json.loads((folder / (name + '.json')).read_bytes()) for name in names]
+    clicks = [event for report in reports for pane in ('estimates', 'trace') for event in report[pane]['events']]
+    assert len(clicks) == 1200
+    values = [event['highlight_ms'] for event in clicks]
+    out = dict(selection(clicks), highlight_ms=stats(values),
+               highlights_at_or_over_16_ms=sum(value >= 16 for value in values))
+    for page in ('tabs', 'tools'):
+        times = [e['page_ms'] for report in reports for e in report[page]['events']]
+        assert len(times) == 120
+        out[page] = dict(page_ms=stats(times), under_100_ms=sum(value < 100 for value in times))
+    return out
+
+
 def sha(path):
     digest = hashlib.sha256()
     with path.open('rb') as stream:
@@ -136,10 +151,13 @@ if __name__ == '__main__':
     parser.add_argument('--windows', type=Path, help='native functional test directory')
     parser.add_argument('--release-bin', type=Path, help='directory containing all four tested executables')
     parser.add_argument('--repeat', type=Path, help='an additional unchanged 8,827-sample measurement')
+    parser.add_argument('--pooled', action='store_true', help='include click-level totals for all six conditions')
     args = parser.parse_args()
     if bool(args.windows) != bool(args.release_bin):
         parser.error('--windows and --release-bin must be specified together')
     result = compare(args.earlier, args.later)
+    if args.pooled:
+        result['pooled'] = [pooled(folder, result['measurements']) for folder in (args.earlier, args.later)]
     if args.windows:
         result['windows'] = windows_release(args.later, args.windows, args.release_bin)
         native = result['binaries'][1]
