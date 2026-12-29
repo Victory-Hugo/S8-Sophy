@@ -20,13 +20,13 @@ UP-X-COMB-CLI-STEP	LogCombiner -resample S / frequency guard	首个正状态作�
 UP-X-COMB-CLI-NUMBER	LogCombiner INPUT... OUTPUT / numbering	关闭连续重编号	sophy combine --compat beastx a.log b.log	combine / beastx / Settings / inputs	从 0 开始，链内按原差，跨文件采用抽稀间隔或首个正状态	X-pair,X-default,X-single
 UP-X-COMB-CLI-RENUMBER	LogCombiner -renumber	关闭	sophy combine --compat beastx --renumber	combine / beastx / Settings / renumber	先筛选，后从零按单位步长连续编号	X-renumber,X-resample-unit,X-paired-tree,X-single
 UP-X-COMB-CLI-N	LogCombiner -n	-renumber 的短选项	sophy combine --compat beastx -n	combine / beastx / Settings / renumber	连续重编号，不消耗后续数值参数	X-alias-n,X-tree-resample
-UP-X-COMB-CLI-DECIMAL	LogCombiner -decimal	关闭	sophy combine --compat beastx --decimal	combine / beastx / Settings / decimal	按 X 数字词法转换带小数点的数，最多 12 位小数	X-decimal,X-scale-decimal
+UP-X-COMB-CLI-DECIMAL	LogCombiner -decimal	关闭	sophy combine --compat beastx --decimal	combine / beastx / Settings / decimal	按 X 数字词法转换带小数点的数，最多 12 位小数	X-decimal,X-scale-decimal,X-precision,X-precision-both
 UP-X-COMB-CLI-D	LogCombiner -d	-decimal 的短选项	sophy combine --compat beastx -d	combine / beastx / Settings / decimal	小数格式等价于 -decimal	X-alias-d,X-scale-decimal
 UP-X-COMB-CLI-TREED	LogCombiner -trees -decimal	关闭	sophy combine --compat beastx --trees --decimal	combine / beastx / Settings / trees, decimal	重写枝长为小数，保留节点与树级属性	X-tree-decimal,X-strip-decimal
 UP-X-COMB-CLI-STRIP	LogCombiner -trees -strip	保留注释	sophy combine --compat beastx --trees --strip	combine / beastx / Settings / trees, strip	剥离枝与节点属性，保留等号前的树级属性和有根标记	X-strip,X-strip-decimal
-UP-X-COMB-CLI-SCALE	LogCombiner -scale F	不缩放，F 为正有限数	sophy combine --compat beastx --scale 2	combine / beastx / Settings / scale	clock.rate 与 skyline.popSize 前缀列除以 F，treeModel.rootHeight 乘以 F	X-scale,X-scale-decimal,X-scale-zero,X-unsafe-exponent
+UP-X-COMB-CLI-SCALE	LogCombiner -scale F	不缩放，F 为正有限数	sophy combine --compat beastx --scale 2	combine / beastx / Settings / scale	clock.rate 与 skyline.popSize 前缀列除以 F，treeModel.rootHeight 乘以 F	X-scale,X-scale-decimal,X-scale-zero,X-unsafe-exponent,X-precision-scale,X-precision-both
 UP-X-COMB-CLI-S	LogCombiner -s F	-scale 的短选项	sophy combine --compat beastx -s 2	combine / beastx / Settings / scale	按列名匹配时间换算，其他列不变	X-alias-s,X-scale-decimal
-UP-X-COMB-CLI-SCALED	LogCombiner -scale F -decimal	先按列匹配	sophy combine --compat beastx --scale 2 --decimal	combine / beastx / Settings / scale, decimal	同时启用时只对匹配的列作数字转换	X-scale-decimal,X-decimal,X-scale
+UP-X-COMB-CLI-SCALED	LogCombiner -scale F -decimal	先按列匹配	sophy combine --compat beastx --scale 2 --decimal	combine / beastx / Settings / scale, decimal	同时启用时只对匹配的列作数字转换	X-scale-decimal,X-decimal,X-scale,X-precision-both
 UP-X-COMB-CLI-SCALET	LogCombiner -trees -scale F	未调用 rescaleTree	sophy combine --compat beastx --trees --scale 2	combine / beastx / Settings / trees, scale	该版本树枝长原样保留，预览提示	X-tree-scale,X-tree
 UP-X-COMB-CLI-HELP	LogCombiner -help	打印参数说明	sophy combine --compat beastx --help	combine / beastx / ?	显示选项，不生成数据	X-help,X-unknown
 UP-X-COMB-CLI-H	LogCombiner -h	-help 的短选项	sophy combine --compat beastx -h	combine / beastx / ?	显示帮助并退出	X-short-help,X-unknown
@@ -64,7 +64,7 @@ UP-FX-COMB-CLI-CONFLICT	LogCombiner -resample S | -includeEvery K	最多选一�
 UP-FX-COMB-CLI-NUMBER	LogCombiner -log INPUT / interval	原步长，首个输出状态为 0	sophy combine --compat beast2 a.log --mapping selected.tsv	combine / beast2 / Settings / mapping	由首对过烧入状态推断输出间隔，重复状态默认拒绝	FX-default,FX-repeat,FX-single
 UP-FX-COMB-CLI-RENUMBER	LogCombiner -renumber	关闭	sophy combine --compat beast2 --renumber	combine / beast2 / Settings / renumber	按状态重采样仍先筛选，再从 0 连续编号	FX-renumber,FX-resample-unit,FX-tree-resample
 UP-FX-COMB-CLI-RENUMBER-EVERY	LogCombiner -includeEvery K -renumber	步长已预设为 1	sophy combine --compat beast2 --include-every 2 --renumber	combine / beast2 / Settings / include-every, renumber	该组合阻止 includeEvery 周期初始化，保留全部过烧入记录	FX-every-unit,FX-every
-UP-FX-COMB-CLI-DECIMAL	LogCombiner -decimal	关闭	sophy combine --compat beast2 --decimal	combine / beast2 / Settings / decimal	日志中小数点位置大于 0 的单元转最多 12 位小数	FX-decimal,FX-default
+UP-FX-COMB-CLI-DECIMAL	LogCombiner -decimal	关闭	sophy combine --compat beast2 --decimal	combine / beast2 / Settings / decimal	日志中小数点位置大于 0 的单元转最多 12 位小数	FX-decimal,FX-default,FX-precision
 UP-FX-COMB-CLI-TREED	LogCombiner -decimal -log INPUT.trees	树只替换名称	sophy combine --compat beast2 --trees --decimal	combine / beast2 / Settings / trees, decimal	树的数字词法保留，预览提示该选项无效	FX-tree-decimal,FX-tree
 UP-FX-COMB-CLI-OUT	LogCombiner -o OUTPUT	缺省标准输出	sophy combine --compat beast2 -o out.log	combine / beast2 / Settings / output	指定路径写完整原生日志，现有路径拒绝覆盖	FX-pair,FX-stdout,FX-missing
 UP-FX-COMB-CLI-STDOUT	LogCombiner -log INPUT / stdout	无 -o 时输出到标准流	sophy combine --compat beast2 a.log	combine / beast2 / Settings / output	数据与诊断分流，并验证 Sophy 管道输入等价	FX-stdout,FX-pipe

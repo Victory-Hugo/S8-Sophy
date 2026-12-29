@@ -1,3 +1,4 @@
+mod compat;
 use super::options::Options;
 use anyhow::{Result, ensure};
 use sophy_model::Compat;
@@ -16,14 +17,13 @@ fn trim(mut s: String) -> String {
 }
 /// Java #.############ and #.############E0, using ties-to-even formatting.
 pub(super) fn formatted(value: f64, decimal: bool) -> String {
-    if decimal {
-        return trim(format!("{value:.12}"));
+    if !value.is_finite() {
+        value.to_string()
+    } else if decimal {
+        compat::decimal(value)
+    } else {
+        compat::scientific(value)
     }
-    let s = format!("{value:.12E}");
-    if let Some((mantissa, power)) = s.split_once('E') {
-        return format!("{}E{power}", trim(mantissa.to_owned()));
-    }
-    s
 }
 #[derive(Debug, Copy, Clone)]
 pub(super) enum Transform {

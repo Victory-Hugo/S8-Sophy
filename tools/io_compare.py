@@ -21,7 +21,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
-from io_cases import CASES
+from io_cases import CASES, PRECISION
 from io_oracle import check_membership,read_log,read_trees,require
 
 ROOT=Path.cwd()
@@ -66,6 +66,9 @@ def fixtures(folder):
     numeric="state\tclock.rate\tskyline.popSize1\ttreeModel.rootHeight\tuntouched\tsource_id\n"
     numeric+="".join(f"{i*1000}\t1.250E-3\t-4.0\t2.0\t1.23E-4\t{i}\n" for i in range(1,8))
     (folder/"source.log").write_text("# synthetic decimal control\n"+numeric)
+    (folder/"precision.log").write_text(
+        "state\tclock.rate\tsource_id\n"+
+        "".join(f"{i*1000}\t{value}\t{i}\n" for i,value in enumerate(PRECISION)))
     (folder/"exponent.log").write_text("state\tclock.rate\tx\n0\t1.0e-3\t0\n1000\t1.0E+3\t1\n")
     (folder/"other15.log").write_text("state\tx\n"+"".join(f"{i*1000}\t{i+1000}.0\n" for i in range(15)))
     (folder/"single.log").write_text("state\tx\n0\t12.0\n")
