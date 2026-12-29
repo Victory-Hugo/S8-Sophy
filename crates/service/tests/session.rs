@@ -268,3 +268,112 @@ fn live_state_markers_history_and_tree_matches_are_exact_on_the_wire() -> Result
     }
     Ok(())
 }
+
+fn open_workspace(session: &mut Session, task: &Value) -> Result<(Value, Value)> {
+    let id = session.call(json!({"op":"start","mode":"preview","task":task}))?["id"].clone();
+    wait(session, &id, "ready")?;
+    let data = session.call(json!({"op":"page","id":id,"index":0}))?["data"].clone();
+    assert!(data[0]["workspace"].is_object());
+    Ok((id, data))
+}
+
+#[test]
+fn workspace_table_publication_matches_normal_trace_and_keeps_cli_contract() -> Result<()> {
+    use sophy_model::{Context, Format, Request};
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("in.log");
+    fs::write(
+        &p,
+        "state\tx\ty\n0\t1\t9\n1\t2\t8\n2\t3\t7\n3\t4\t6\n4\t5\t5\n",
+    )?;
+    let task = json!({"action":"trace","inputs":[p],"columns":["x"],"threads":1,
+        "burnin":{"samples":1},"options":{"workspace":"true","panel":"trace","preview-width":"32"}});
+    for format in [Format::Tsv, Format::Native] {
+        let mut ordinary = Request::decode_config(task.clone())?;
+        ordinary.format = format;
+        let err = sophy_service::validate(&ordinary).unwrap_err();
+        assert!(format!("{err:#}").contains("workspace requires trace JSON"));
+        ordinary.options.remove("workspace");
+        let mut expected = Vec::new();
+        sophy_service::run(&ordinary, &Context::default(), &mut expected)?;
+        assert!(!expected.is_empty());
+
+        let mut session = Session::new()?;
+        let (id, _) = open_workspace(&mut session, &task)?;
+        let output = d.path().join(format!("{format:?}.txt"));
+        let export =
+            session.call(json!({"op":"publish","id":id,"format":format,"output":output}))?;
+        wait(&mut session, &export["id"], "written")?;
+        assert_eq!(fs::read(output)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn workspace_publication_keeps_json_and_renders_the_same_formal_svg() -> Result<()> {
+    use sophy_model::{Context, Request};
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("in.log");
+    fs::write(&p, "state\tx\n0\t1\n1\t2\n2\t3\n3\t4\n4\t1\n")?;
+    let task = json!({"action":"trace","inputs":[p],"columns":["x"],"threads":1,
+        "burnin":{"samples":0},"options":{"workspace":"true","panel":"trace","preview-width":"32"}});
+    let output = d.path().join("published.json");
+    let svg = d.path().join("trace.svg");
+    let mut session = Session::new()?;
+    let (id, shown) = open_workspace(&mut session, &task)?;
+    let export = session.call(
+        json!({"op":"publish","id":id,"format":"json","output":output,"extras":{"svg":svg}}),
+    )?;
+    wait(&mut session, &export["id"], "written")?;
+    let written: Value = serde_json::from_slice(&fs::read(output)?)?;
+    assert_eq!(written, shown);
+    let image = fs::read_to_string(svg)?;
+    assert!(image.contains("<svg") && image.contains("</svg>"));
+    let reference = d.path().join("reference.svg");
+    let mut direct = Request::decode_config(task.clone())?;
+    direct
+        .options
+        .insert("svg".into(), reference.to_string_lossy().into_owned());
+    sophy_service::run(&direct, &Context::default(), &mut std::io::sink())?;
+    assert_eq!(image, fs::read_to_string(reference)?);
+    Ok(())
+}
+
+#[test]
+fn changed_workspace_inputs_reject_rerenders_but_preserve_original_json() -> Result<()> {
+    for (format, aux) in [
+        ("tsv", false),
+        ("native", false),
+        ("json", true),
+        ("json", false),
+    ] {
+        let d = tempfile::tempdir()?;
+        let p = d.path().join("in.log");
+        let output = d.path().join("export");
+        let svg = d.path().join("trace.svg");
+        fs::write(&p, "state\tx\n0\t1\n1\t2\n2\t3\n3\t4\n")?;
+        let task = json!({"action":"trace","inputs":[p],"columns":["x"],"threads":1,
+            "burnin":{"samples":0},"options":{"workspace":"true","panel":"trace","preview-width":"32"}});
+        let mut session = Session::new()?;
+        let (id, shown) = open_workspace(&mut session, &task)?;
+        fs::write(&p, "state\tx\n0\t6\n1\t7\n2\t8\n3\t9\n4\t10\n")?;
+        let extras = if aux { json!({"svg":svg}) } else { json!({}) };
+        let export = session.call(
+            json!({"op":"publish","id":id,"format":format,"output":output,"extras":extras}),
+        )?;
+        if format == "json" && !aux {
+            wait(&mut session, &export["id"], "written")?;
+            assert_eq!(serde_json::from_slice::<Value>(&fs::read(output)?)?, shown);
+        } else {
+            let failed = wait(&mut session, &export["id"], "failed")?;
+            assert!(
+                failed["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("changed since preview")
+            );
+            assert!(!output.exists() && !svg.exists());
+        }
+    }
+    Ok(())
+}
