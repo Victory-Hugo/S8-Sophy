@@ -179,7 +179,7 @@ class TreeGui {
         if(!flag("quit")&&!flag("empty")){
             if(opt.containsKey("target"))swingFile(d,0,opt.get("target"));
             if(flag("drop"))dropInput(d,opt.get("input"));else swingFile(d,1,opt.get("input"));
-            swingFile(d,2,opt.get("output"));
+            if(!flag("nooutput"))swingFile(d,2,opt.get("output"));
         }
         awt(()->{
             String action=flag("quit")?"Quit":"Run";
@@ -329,6 +329,11 @@ class TreeGui {
             for(int i=1;i<args.length;i++){
                 String[] v=args[i].split("=",2);opt.put(v[0],v[1]);
             }
+            if(!fx&&opt.containsKey("seed")){
+                long seed=Long.parseLong(opt.get("seed"));
+                Class.forName("dr.math.MathUtils").getMethod("setSeed",long.class).invoke(null,seed);
+                log("FIXED_FINGERPRINT_SEED\t"+seed);
+            }
             Path output=Path.of(opt.get("output"));
             check(!Files.exists(output),"test output already exists");
             if(!fx){keys=new Robot();keys.setAutoDelay(24);}
@@ -348,6 +353,7 @@ class TreeGui {
                 Thread.sleep(90);
                 status=console(fx);
                 if(status.contains("Finished - Quit")||status.contains("No input file specified")||
+                    status.contains("No output file specified")||status.contains("No target file specified")||
                     status.contains("No user target tree specified")||status.contains("should be less than 100"))break;
                 if(Files.exists(output)&&Files.readString(output).trim().toLowerCase().endsWith("end;"))break;
             }

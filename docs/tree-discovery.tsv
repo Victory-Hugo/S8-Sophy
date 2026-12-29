@@ -24,7 +24,7 @@ UP-X-TREE-REFERENCE	beastx-annotate	CLI --reference/-rt	beastx@8691cf47e94334cb0
 UP-X-TREE-METRICS	beastx-annotate	CLI --metrics/-tm	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L744	以注释后目标为基准输出八个距离及状态
 UP-X-TREE-CREDIBILITY	beastx-annotate	CLI stderr	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L662	报告目标内部节点可信度及阈值计数
 UP-X-TREE-TRAITS	beastx-annotate	CLI 注释阶段	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/AnnotateAction.java#L1	整数、浮点、布尔、离散、向量及缺失
-UP-X-TREE-DISABLED	beastx-annotate	CLI 注释掉的标志	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1046	CCD0、分支 ESS、KDE 区间及 forceDiscrete 未公开
+UP-X-TREE-DISABLED	beastx-annotate	CLI 已注释 -ccd0	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1046	CCD0 分支扩展未公开，和 FX 的第三方服务分开登记
 UP-X-TREE-GUI-BURN	beastx-annotate	GUI 两组烧入输入	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L72	单选启用对应输入并禁用另一组
 UP-X-TREE-GUI-LIMIT	beastx-annotate	GUI Posterior probability limit	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L104	验证概率下限及字段省略
 UP-X-TREE-GUI-TOPOLOGY	beastx-annotate	GUI Target tree type	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L109	切换 HIPSTR、MrHIPSTR、MCC 和用户树
@@ -64,3 +64,14 @@ UP-FX-TREE-GUI-LOW	beast2-annotate	GUI Low memory	beast2-app@37c7cf073f2d64617cd
 UP-FX-TREE-GUI-TARGET	beast2-annotate	GUI Target Tree File	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L132	用户目标模式启用按钮，核查路径传递
 UP-FX-TREE-GUI-FILES	beast2-annotate	GUI Input Tree File、Output File	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L107	可编辑路径和原生打开保存选择器
 UP-FX-TREE-GUI-ACTION	beast2-annotate	GUI Run、Quit	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TAGui.java#L77	运行、拒绝无效百分比和退出
+UP-X-TREE-STDOUT	beastx-annotate	CLI input 不指定输出	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1214	区分标准输出的树和进度信息
+UP-X-TREE-BURN-JOINT	beastx-annotate	CLI -burnin 与 -burninTrees 同时设置	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L350	分别测试状态和树数门槛更严格的情况
+UP-X-TREE-DISABLED-MIN	beastx-annotate	CLI 已注释 -minCount/-mc	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1047	CCD0 扩展的最小计数不等于注释过滤的 limitCount
+UP-X-TREE-DISABLED-ESS	beastx-annotate	CLI 已注释 -ess	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1068	原分支参数 ESS 开关不可用，与拓扑 ESS 分开
+UP-X-TREE-DISABLED-KDE	beastx-annotate	CLI 已注释 -kdeIntervals/-ki	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1054	不能用高度 KDE 曲线冒充 KDE 区间
+UP-X-TREE-DISABLED-FORCE	beastx-annotate	CLI 已注释 -forceDiscrete	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1066	声明被注释但默认处理启用
+UP-X-TREE-LEGACY-LIMIT	beastx-annotate	CLI 旧键 -limit	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1152	校验实际注册的频率过滤入口
+UP-X-TREE-HELP-TF	beastx-annotate	CLI 示例中的 -tf	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L885	区分帮助示例与实际识别的 -tt
+UP-X-TREE-HEIGHT-MRCA	beastx-annotate	CLI 实现分支 heights mrca	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1098	比较已注册的 ca 和未注册的 mrca 拼写
+UP-FX-TREE-GUI-PARSE	beast2-annotate	GUI 非数值百分比和概率	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L140	显式复现控制器的解析失败后取值
+UP-FX-TREE-GUI-NEGATIVE	beast2-annotate	GUI 负烧入百分比	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TAGui.java#L95	复现负烧入调整，Sophy 直接输入负值则拒绝

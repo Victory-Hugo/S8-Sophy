@@ -1,66 +1,77 @@
-id	original_entry	default	sophy_cli	output	case_ids
-UP-X-TREE-DEFAULT	CLI input [output]	HIPSTR、均值、零烧入	--compat beastx --format native	NEXUS 或标准输出	X-DEFAULT
-UP-X-TREE-HELP	CLI --help/-h	关闭	annotate --help	帮助	X-HELP
-UP-X-TREE-HIPSTR	CLI --type/-t hipstr	是	--topology hipstr	重建树	X-HIPSTR,X-HIPSTR-OPT,X-HIPSTR-OPT-REVERSE,X-HIPSTR-NOVEL,X-HIPSTR-TIE,X-HIPSTR-REVERSE
-UP-X-TREE-MRHIPSTR	CLI --type/-t mrhipstr	否	--topology mrhipstr	重建树	X-MRHIPSTR,X-MRHIPSTR-OPT,X-MRHIPSTR-OPT-REVERSE,X-MRHIPSTR-NOVEL,X-MRHIPSTR-TIE,X-MRHIPSTR-REVERSE
-UP-X-TREE-MCC	CLI --type/-t mcc	否	--topology mcc	样本树及评分	X-MCC,X-TIE,X-REVERSE,X-MCC-OPT,X-MCC-OPT-REVERSE
-UP-X-TREE-TARGET	CLI --target/-tt	未设	--target FILE	目标树及独有分支	X-TARGET
-UP-X-TREE-MEAN	CLI --heights/-nh mean	是	--heights mean	枝长及条件高度	X-MCC
-UP-X-TREE-MEDIAN	CLI --heights/-nh median	否	--heights median	枝长及条件高度	X-MEDIAN
-UP-X-TREE-CA	CLI --heights ca 或 --mrcaHeights/-ca	否	--heights ca	共同祖先高度	X-CA,X-CA-ALIAS
-UP-X-TREE-BURN-STATES	CLI --burnin/-b	0	--burnin-states N	源状态与保留数	X-BURN-STATES
-UP-X-TREE-BURN-TREES	CLI --burninTrees/-bt	0	--burnin-samples N	保留数	X-BURN-TREES
-UP-X-TREE-LIMIT-FREQUENCY	CLI --limitFrequency/-lf	0.0	--limit-frequency P	字段存在性	X-LIMIT-FREQUENCY
-UP-X-TREE-LIMIT-COUNT	CLI --limitCount/-lc	1	--limit-count N	字段存在性	X-LIMIT-COUNT
-UP-X-TREE-HPD-INTERVALS	CLI --hpdIntervals/-hi	0.95	--hpd-intervals LIST	最短区间	X-HPD-CLI,X-GUI-KDE
-UP-X-TREE-HPD-LIMIT	CLI --hpdLimit/-hl	10	--hpd-limit N	高度 HPD	X-N9,X-N10,X-N11,X-HPD-LIMIT
-UP-X-TREE-KDE	CLI --kde/-k	关	--kde	高度 KDE	X-N99,X-N100,X-N101
-UP-X-TREE-KDE-COUNT	CLI --kdeCount/-kc	100	--kde-count N	曲线及门槛	X-KDE-COUNT
-UP-X-TREE-KDE-LIMIT	CLI --kdeLimit/-kl	200	--kde-limit N	高度 KDE	X-N199,X-N200,X-N201,X-KDE-LIMIT
-UP-X-TREE-HPD2D	CLI --hpd2D	CLI 80，GUI 0.80	--hpd2d LIST	模态数及坐标	X-2D,X-2D-DEFAULT
-UP-X-TREE-THREADS	CLI --threads/-nt	自动	--threads N	一致性	X-THREADS
-UP-X-TREE-HEADER	CLI --nexusHeader/-nx	关	--nexus-header	翻译表与树	X-HEADER
-UP-X-TREE-REFERENCE	CLI --reference/-rt	无	--reference FILE --tree-summary JSON	目标、参考及共同计数	X-REFERENCE
-UP-X-TREE-METRICS	CLI --metrics/-tm	无	--metrics TSV	逐树距离表	X-METRICS
-UP-X-TREE-CREDIBILITY	CLI stderr	启用	--tree-summary JSON --clade-report TSV	分支可信度及汇总	X-CREDIBILITY
-UP-X-TREE-TRAITS	CLI 注释阶段	整数作离散	--compat beastx	NEXUS 节点字段	X-TRAITS
-UP-X-TREE-DISABLED	CLI 注释掉的标志	不可用	外部算法明确拒绝	入口边界	X-DISABLED
-UP-X-TREE-GUI-BURN	GUI 两组烧入输入	状态、0	--burnin-states N 或 --burnin-samples N	保留数	X-GUI-DEFAULT,X-GUI-TREES
-UP-X-TREE-GUI-LIMIT	GUI Posterior probability limit	0.0	--limit-frequency P	属性	X-GUI-TREES
-UP-X-TREE-GUI-TOPOLOGY	GUI Target tree type	HIPSTR	--topology METHOD	重建树或目标树	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE,X-GUI-TARGET
-UP-X-TREE-GUI-MAJORITY	GUI Majority-rule consensus tree	不可从 CLI --type mrc 进入	--compat sophy --topology majority	严格多数共识树	X-GUI-MAJORITY,X-MRC
-UP-X-TREE-GUI-HEIGHTS	GUI Node heights	均值	--heights METHOD	节点高度	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE
-UP-X-TREE-GUI-HPD	GUI Height HPD intervals	0.95	--hpd-intervals LIST	高度区间	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE
-UP-X-TREE-GUI-KDE	GUI Include heights density curve	关，曲线门槛 200	--kde-count 200 --kde-limit 100	KDE 曲线	X-GUI-KDE
-UP-X-TREE-GUI-TARGET	GUI Target Tree File	禁用	--target FILE	目标树	X-GUI-TARGET
-UP-X-TREE-GUI-FILES	GUI Input Tree File、Output File	未选	INPUT -o PATH	完整输出树	X-GUI-DEFAULT,X-GUI-TREES
-UP-X-TREE-GUI-ACTION	GUI Run、Quit	等待	运行、校验或取消	输出或诊断	X-GUI-DEFAULT,X-GUI-EMPTY,X-GUI-QUIT
-UP-FX-TREE-DEFAULT	CLI input [output]	MCC、CA、10%	--compat beast2 --format native	完整 NEXUS	FX-DEFAULT
-UP-FX-TREE-HELP	CLI -help	关闭	annotate --help	帮助	FX-HELP
-UP-FX-TREE-MCC	CLI -topology MCC	MCC	--topology mcc	目标及评分	FX-MCC,FX-TIE,FX-REVERSE,FX-MCC-OPT,FX-MCC-OPT-REVERSE
-UP-FX-TREE-MSCC	CLI -topology MSCC	否	--topology mscc	目标及评分	FX-MSCC,FX-MSCC-OPT,FX-MSCC-OPT-REVERSE,FX-MSCC-TIE,FX-MSCC-REVERSE
-UP-FX-TREE-TARGET	CLI -topology target -target	无	--target FILE	指定树	FX-TARGET
-UP-FX-TREE-CA	CLI -height CA	是	--heights ca	CAheight 和条件高度	FX-DEFAULT,FX-CA
-UP-FX-TREE-MEAN	CLI -height mean	否	--heights mean	枝长及条件高度	FX-MCC
-UP-FX-TREE-MEDIAN	CLI -height median	否	--heights median	枝长及条件高度	FX-MSCC
-UP-FX-TREE-KEEP	CLI -height keep	否	--heights keep	原枝长	FX-KEEP
-UP-FX-TREE-BURN	CLI -burnin	10%	--burnin-percent P	保留数	FX-BURN,FX-BURN-INVALID
-UP-FX-TREE-LIMIT	CLI -limit	0.0	--limit-frequency P	字段存在性	FX-LIMIT
-UP-FX-TREE-DISCRETE	CLI -forceDiscrete	关	--force-discrete	离散字段及类别概率	FX-DISCRETE
-UP-FX-TREE-TRAITS	CLI 注释阶段	按解析类型	--compat beast2	NEXUS 节点字段	FX-TRAITS
-UP-FX-TREE-LOW	CLI -lowMem	关	--low-memory	逐节点精确统计	FX-LOW,FX-LOW-SHORT
-UP-FX-TREE-HPD2D	CLI -hpd2D	0.80	--hpd2d P	模态及轮廓	FX-2D,FX-2D-INVALID
-UP-FX-TREE-NOHPD2D	CLI -nohpd2D	关	--no-hpd2d	各维度字段	FX-NO2D
-UP-FX-TREE-SA	CLI 采样祖先识别	开	--heights mean	直接祖先及零长枝	FX-SA,FX-SA-CA
-UP-FX-TREE-NOSA	CLI -noSA	关	--no-sa	普通节点	FX-NOSA
-UP-FX-TREE-SERVICES	CLI -topology 与 -height	内置三种拓扑和四种高度	--services	标识和类名	FX-DESCRIPTION,FX-UNKNOWN
-UP-FX-TREE-VERSION	CLI -version_file	自动发现	--version-file XML	显式服务选择	FX-VERSION
-UP-FX-TREE-FILE	CLI -file	标准输出	INPUT [-o PATH]	文件或标准输出	FX-STDOUT
-UP-FX-TREE-GUI-BURN	GUI Burn in percentage	10%	--burnin-percent P	保留样本数	FX-GUI-DEFAULT,FX-GUI-INVALID
-UP-FX-TREE-GUI-LIMIT	GUI Posterior probability limit	0.0	--limit-frequency P	字段存在性	FX-GUI-MSCC
-UP-FX-TREE-GUI-TOPOLOGY	GUI Target tree type	MCC	--topology METHOD	选定拓扑	FX-GUI-DEFAULT,FX-GUI-MSCC,FX-GUI-TARGET
-UP-FX-TREE-GUI-HEIGHTS	GUI Node heights	CA	--heights METHOD	节点高度	FX-GUI-DEFAULT,FX-GUI-MSCC,FX-GUI-TARGET,FX-GUI-MEAN
-UP-FX-TREE-GUI-LOW	GUI Low memory	关	--low-memory	输出树	FX-GUI-MSCC
-UP-FX-TREE-GUI-TARGET	GUI Target Tree File	禁用	--target FILE	目标或诊断	FX-GUI-TARGET
-UP-FX-TREE-GUI-FILES	GUI Input Tree File、Output File	dna.trees、dna.tree	INPUT -o PATH	输出树	FX-GUI-DEFAULT,FX-GUI-MSCC
-UP-FX-TREE-GUI-ACTION	GUI Run、Quit	等待	运行、校验或取消	输出或诊断	FX-GUI-DEFAULT,FX-GUI-INVALID,FX-GUI-QUIT
+id	original_entry	default	sophy_cli	output	case_ids	tui	prerequisites	boundaries	evidence
+UP-X-TREE-DEFAULT	CLI input [output]	HIPSTR、均值、零烧入	--compat beastx --format native	NEXUS 或标准输出	X-DEFAULT,X-STDOUT	c 切换兼容版本，Tab 选择 format	提供后验树	默认设置仅在没有显式参数时使用	tree-ref/cases.json 依 case_ids 查 effective、retained | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HELP	CLI --help/-h	关闭	annotate --help	帮助	X-HELP	? 帮助，! 重放命令	无需输入	只显示选项，不运行分析	tree-ref/cases.json 依 case_ids 查 comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HIPSTR	CLI --type/-t hipstr	是	--topology hipstr	重建树	X-HIPSTR,X-HIPSTR-OPT,X-HIPSTR-OPT-REVERSE,X-HIPSTR-NOVEL,X-HIPSTR-TIE,X-HIPSTR-REVERSE	Tab → topology → hipstr	根树均为二叉	可重组出未观测的整树，平分时按首次观察分裂	tree-ref/cases.json 依 case_ids 查 comparison.manual_optimum、observed_release_outcomes | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-MRHIPSTR	CLI --type/-t mrhipstr	否	--topology mrhipstr	重建树	X-MRHIPSTR,X-MRHIPSTR-OPT,X-MRHIPSTR-OPT-REVERSE,X-MRHIPSTR-NOVEL,X-MRHIPSTR-TIE,X-MRHIPSTR-REVERSE	Tab → topology → mrhipstr	根树均为二叉	严格多数分支获得选优奖励，报告实际对数分数	tree-ref/cases.json 依 case_ids 查 comparison.manual_optimum、observed_release_outcomes | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-MCC	CLI --type/-t mcc	否	--topology mcc	样本树及评分	X-MCC,X-TIE,X-REVERSE,X-MCC-OPT,X-MCC-OPT-REVERSE	Tab → topology → mcc	至少一棵保留树	内部分支支持度对数和最大，同分保留第一棵	tree-ref/cases.json 依 case_ids 查 comparison.manual_optimum、first_tied_winner | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-TARGET	CLI --target/-tt	未设	--target FILE	目标树及独有分支	X-TARGET,X-TARGET-CA	Tab → target，topology 设 target	单树且叶集与后验完全相同	目标不计入后验，未观测分支支持度为零	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-MEAN	CLI --heights/-nh mean	是	--heights mean	枝长及条件高度	X-MCC,X-HETERO,X-NEGATIVE,X-TINY	Tab → heights → mean	有条件高度的节点	保留异时叶，负枝长不裁剪，常量与极小变幅另验	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-MEDIAN	CLI --heights/-nh median	否	--heights median	枝长及条件高度	X-MEDIAN	Tab → heights → median	按分支出现次数排序	偶数样本取中间两个值的中点	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-CA	CLI --heights ca 或 --mrcaHeights/-ca	否	--heights ca	共同祖先高度	X-CA,X-CA-ALIAS,X-TARGET-CA	Tab → heights → ca	每棵树均含目标全部叶	用全部保留树求最近共同祖先，用户目标独有分支另验	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-BURN-STATES	CLI --burnin/-b	0	--burnin-states N	源状态与保留数	X-BURN-STATES	B → states:S	具有原始状态，状态依次递增	状态达到 S 时即保留	tree-ref/cases.json 依 case_ids 查 retained.first、retained.last | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-BURN-TREES	CLI --burninTrees/-bt	0	--burnin-trees N 或 --burnin-samples N	保留数	X-BURN-TREES	Tab → burnin-trees，或 B → samples:N	N 为非负整数	逐链排除前 N 棵，至少保留一棵	tree-ref/cases.json 依 case_ids 查 retained.first_index、retained.retained | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-LIMIT-FREQUENCY	CLI --limitFrequency/-lf	0.0	--limit-frequency P	字段存在性	X-LIMIT-FREQUENCY	Tab → limit-frequency	0 至 1，包含两端	低于门槛才过滤性状，不移除分支	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-LIMIT-COUNT	CLI --limitCount/-lc	实际 0，帮助写 1	--limit-count N	字段存在性	X-LIMIT-COUNT,X-LIMIT-COUNT-ZERO	Tab → limit-count	整数 N ≥ 0	低于门槛才过滤，X 实际初始化为 0	tree-ref/cases.json 依 case_ids 查 effective.min_count、comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HPD-INTERVALS	CLI --hpdIntervals/-hi	0.95	--hpd-intervals LIST	最短区间	X-HPD-CLI,X-GUI-KDE	Tab → hpd-intervals	逗号分隔，质量大于 0 且不超过 1	原版 CLI 键不一致，实际仍为 0.95，多水平另用 GUI 核验	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HPD-LIMIT	CLI --hpdLimit/-hl	10	--hpd-limit N	高度 HPD	X-N9,X-N10,X-N11,X-HPD-LIMIT	Tab → hpd-limit	N ≥ 1，且高度有变化	等于门槛时包含，9、10、11 分别核查	tree-ref/cases.json 依 case_ids 查 comparison.threshold_samples | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-KDE	CLI --kde/-k	关	--kde	高度 KDE	X-N99,X-N100,X-N101	Tab → kde，Enter 切换	高度变化且核带宽为正	X CLI 默认达到 100 个高度值时出曲线	tree-ref/cases.json 依 case_ids 查 comparison.threshold_samples | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-KDE-COUNT	CLI --kdeCount/-kc	100	--kde-count N	曲线及门槛	X-KDE-COUNT	Tab → kde-count	N ≥ 3，设置后自动开启 KDE	X 实际当作高度值下限，固定输出 101 点	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-KDE-LIMIT	CLI --kdeLimit/-kl	200	--kde-limit N	高度 KDE	X-N199,X-N200,X-N201,X-KDE-LIMIT	Tab → kde-limit	N ≥ 1，设置后自动开启 KDE	只影响未公开的 KDE 区间，不决定曲线门槛	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HPD2D	CLI --hpd2D	CLI 80，GUI 0.80	--hpd2d LIST	模态数及坐标	X-2D,X-2D-DEFAULT,X-2D-MULTI	Tab → hpd2d	两个变化分量，质量介于 0 与 1	原版 CLI 默认 80 省略，显式 0.80 及多个水平另验	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-THREADS	CLI --threads/-nt	自动	--threads N	一致性	X-THREADS	Tab → threads	Sophy 接受 1 至 1024	与单线程保持原始顺序，原版并行 CA 有竞态	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HEADER	CLI --nexusHeader/-nx	关	--nexus-header	翻译表与树	X-HEADER	Tab → nexus-header	原生树或附加 tree-output	原版 X 只增加 Translate 块，和 FX 的 TAXA 头区分	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-REFERENCE	CLI --reference/-rt	无	--reference FILE --tree-summary JSON	目标、参考及共同计数	X-REFERENCE	Tab → reference、tree-summary	单棵参考树，叶集一致	比较目标与参考的内部分支，不计入后验	tree-ref/cases.json 依 case_ids 查 comparison.reference_clades | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-METRICS	CLI --metrics/-tm	无	--metrics TSV	逐树距离表	X-METRICS	Tab → metrics，x 写表	X 要求二叉树，输出路径未占用	八项指标以最终目标为基准，X RF 单侧，保留两项历史排序	tree-ref/cases.json 依 case_ids 查 comparison.distance_table | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-CREDIBILITY	CLI stderr	启用	--tree-summary JSON --clade-report TSV	分支可信度及汇总	X-CREDIBILITY	s 排序，Tab → tree-summary、clade-report	需要目标内部分支和未占用输出路径	原版 1.0 行严格大于 1，额外报告恰为 1 的数量	tree-ref/cases.json 依 case_ids 查 comparison.credibility_table | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-TRAITS	CLI 注释阶段	整数作离散	--compat beastx	NEXUS 节点字段	X-TRAITS,X-MISSING	c 选对应版本，r 预览属性	后验含节点或边属性	整数、布尔、向量、缺失位置与零槽按版本分别核验	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-DISABLED	CLI 已注释 -ccd0	不可用	--topology CCD0	入口边界	X-DISABLED	Tab → topology → CCD0	原版已注释	不能把禁用入口替换为 MCC，明确拒绝	tree-ref/cases.json 依 case_ids 查 comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-BURN	GUI 两组烧入输入	状态、0	--burnin-states N 或 --burnin-samples N	保留数	X-GUI-DEFAULT,X-GUI-TREES	B 选择 states:N 或 samples:N	原版对话框单选	切换后另一种输入禁用，数值先作用于每条链	tree-ref/cases.json 依 case_ids 查 retained、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-LIMIT	GUI Posterior probability limit	0.0	--limit-frequency P	属性	X-GUI-TREES	Tab → limit-frequency	原始输入有候选分支	阈值只过滤性状，不移除低支持度节点	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-TOPOLOGY	GUI Target tree type	HIPSTR	--topology METHOD	重建树或目标树	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE,X-GUI-TARGET	Tab → topology	有后验样本	HIPSTR、MrHIPSTR、MCC、用户树，严格多数入口另列	tree-ref/cases.json 依 case_ids 查 effective.topology、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-MAJORITY	GUI Majority-rule consensus tree	不可从 CLI --type mrc 进入	--compat beastx --topology majority	严格多数共识树	X-GUI-MAJORITY,X-MRC,X-GUI-HALF	Tab → topology → majority	GUI 可选，X 原版命令行 -type mrc 未公开	Sophy 严格大于半数，原版构造器对恰半分支另核验	tree-ref/cases.json 依 case_ids 查 comparison、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-HEIGHTS	GUI Node heights	均值	--heights METHOD	节点高度	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE,X-GUI-CA	Tab → heights	均值、中位数或 CA	与拓扑分开验证，CA 使用全部样本	tree-ref/cases.json 依 case_ids 查 effective.heights、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-HPD	GUI Height HPD intervals	0.95	--hpd-intervals LIST	高度区间	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE	Tab → hpd-intervals	高度有变化，达到最小计数	默认 0.95，另有 0.95 与 0.99 及加上 0.5 的三水平组合	tree-ref/cases.json 依 case_ids 查 effective.hpd、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-KDE	GUI Include heights density curve	关，曲线门槛 200	--kde-count 200 --kde-limit 100	KDE 曲线	X-GUI-KDE	Tab → kde、kde-count、kde-limit	高度有变化且带宽有效	GUI 传入的曲线最低计数为 200，输出为 101 点	tree-ref/cases.json 依 case_ids 查 effective.min_kde、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-TARGET	GUI Target Tree File	禁用	--target FILE	目标树	X-GUI-TARGET,X-GUI-EMPTY-TARGET	Tab → target，topology 设 target	单独的目标树文件	原版仅在用户目标模式启用选择器，缺文件拒绝	tree-ref/cases.json 依 case_ids 查 reference.stdout、comparison | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-FILES	GUI Input Tree File、Output File	未选	INPUT -o PATH	完整输出树	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-EMPTY-OUTPUT	i 追加输入，o 设置输出	读入存在的文件，输出路径尚未使用	上游验证选择器与拖放，TUI 使用路径或配置	tree-ref/cases.json 依 case_ids 查 reference.stdout、comparison | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-GUI-ACTION	GUI Run、Quit	等待	运行、校验或取消	输出或诊断	X-GUI-DEFAULT,X-GUI-EMPTY,X-GUI-QUIT,X-GUI-EMPTY-TARGET,X-GUI-EMPTY-OUTPUT	r 预览，x 导出，Esc 取消，q 退出	运行前校验输入与配置	退出及无效输入不得生成结果，非数值动作只核实操作及诊断	tree-ref/cases.json 依 case_ids 查 reference.stdout、comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-DEFAULT	CLI input [output]	MCC、CA、10%	--compat beast2 --format native	完整 NEXUS	FX-DEFAULT,FX-STDOUT	c 切换兼容版本，Tab 选择 format	提供后验树	默认设置仅在没有显式参数时使用	tree-ref/cases.json 依 case_ids 查 effective、retained | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-HELP	CLI -help	关闭	annotate --help	帮助	FX-HELP	? 帮助，! 重放命令	无需输入	只显示选项，不运行分析	tree-ref/cases.json 依 case_ids 查 comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-MCC	CLI -topology MCC	MCC	--topology mcc	目标及评分	FX-MCC,FX-TIE,FX-REVERSE,FX-MCC-OPT,FX-MCC-OPT-REVERSE	Tab → topology → mcc	至少一棵保留树	内部分支支持度对数和最大，同分保留第一棵	tree-ref/cases.json 依 case_ids 查 comparison.manual_optimum、first_tied_winner | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-MSCC	CLI -topology MSCC	否	--topology mscc	目标及评分	FX-MSCC,FX-MSCC-OPT,FX-MSCC-OPT-REVERSE,FX-MSCC-TIE,FX-MSCC-REVERSE	Tab → topology → mscc	FX 或 Sophy 模式	求支持度之和，不能用对数乘积代替，同分取首项	tree-ref/cases.json 依 case_ids 查 comparison.manual_optimum、first_tied_winner | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-TARGET	CLI -topology target -target	无	--target FILE	指定树	FX-TARGET,FX-DESCRIPTION-TARGET	Tab → target，topology 设 target	单树且叶集与后验完全相同	目标不计入后验，未观测分支支持度为零	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-CA	CLI -height CA	是	--heights ca	CAheight 和条件高度	FX-DEFAULT,FX-CA,FX-DESCRIPTION-CA	Tab → heights → ca	无采样祖先，或显式 no-sa	条件高度与 CAheight 分开，极小变化省略 CA 摘要	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-MEAN	CLI -height mean	否	--heights mean	枝长及条件高度	FX-MCC,FX-HETERO,FX-NEGATIVE,FX-TINY,FX-DESCRIPTION-MCC	Tab → heights → mean	有条件高度的节点	保留异时叶，负枝长不裁剪，常量与极小变幅另验	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-MEDIAN	CLI -height median	否	--heights median	枝长及条件高度	FX-MSCC	Tab → heights → median	按分支出现次数排序	偶数样本取中间两个值的中点	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-KEEP	CLI -height keep	否	--heights keep	原枝长	FX-KEEP,FX-DESCRIPTION-TARGET	Tab → heights → keep	MCC、MSCC 或用户目标	重建拓扑无原高度可保留	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-BURN	CLI -burnin	10%	--burnin-percent P	保留数	FX-BURN,FX-BURN-INVALID	B → percent:P	整数百分比	按链向下取整，100% 导致空结果并拒绝	tree-ref/cases.json 依 case_ids 查 retained、comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-LIMIT	CLI -limit	0.0	--limit-frequency P	字段存在性	FX-LIMIT	Tab → limit-frequency	0 至 1，包含两端	低于门槛才过滤性状，不移除分支	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-DISCRETE	CLI -forceDiscrete	关	--force-discrete	离散字段及类别概率	FX-DISCRETE	Tab → force-discrete	按 FX 解析后的属性类型	普通数值多为 Double，另核对整数类型的根长度	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-TRAITS	CLI 注释阶段	按解析类型	--compat beast2	NEXUS 节点字段	FX-TRAITS,FX-MISSING	c 选对应版本，r 预览属性	后验含节点或边属性	整数、布尔、向量、缺失位置与零槽按版本分别核验	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-LOW	CLI -lowMem	关	--low-memory	逐节点精确统计	FX-LOW,FX-LOW-SHORT	Tab → low-memory	有可用临时目录和足够预算	原版紧凑翻译表失败，保持树行和映射不变后复测	tree-ref/cases.json 依 case_ids 查 comparison.release_entry、independent_release | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-HPD2D	CLI -hpd2D	0.80	--hpd2d P	模态及轮廓	FX-2D,FX-2D-INVALID	Tab → hpd2d	两个变化分量	开区间 (0,1)，可产生多片轮廓，不能同时 no-hpd2d	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-NOHPD2D	CLI -nohpd2D	关	--no-hpd2d	各维度字段	FX-NO2D	Tab → no-hpd2d	存在二维数值性状	关闭联合轮廓，仍核对边际区间	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-SA	CLI 采样祖先识别	开	--heights mean	直接祖先及零长枝	FX-SA,FX-SA-CA	Tab → heights → mean，不启用 no-sa	存在零长叶分支	区分直接祖先身份，禁止与 FX 共同祖先定高混用	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-NOSA	CLI -noSA	关	--no-sa	普通节点	FX-NOSA	Tab → no-sa	零长叶确属普通叶	忽略直接祖先身份，不改变实际输入长度	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-SERVICES	CLI -topology 与 -height	内置三种拓扑和四种高度	--services	标识和类名	FX-DESCRIPTION,FX-UNKNOWN,FX-DESCRIPTION-MCC,FX-DESCRIPTION-TARGET,FX-DESCRIPTION-CA	Tab → services，另可勾选 include-plugins	仅查询时无需输入文件	按短名或完整描述选择，拒绝外部提供者和未知名称	tree-ref/cases.json 依 case_ids 查 effective、comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-VERSION	CLI -version_file	自动发现	--version-file XML	显式服务选择	FX-VERSION	Tab → version-file	有效 package XML	服务类别和类名必须匹配，XML 注释不生效，不加载第三方代码	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-FILE	CLI -file	标准输出	INPUT [-o PATH]	文件或标准输出	FX-STDOUT	i 输入，o 选择保存位置，x 导出	CLI 提供输入，可省输出文件	标准输出与日志分流，TUI 导出需单独指定路径	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-BURN	GUI Burn in percentage	10%	--burnin-percent P	保留样本数	FX-GUI-DEFAULT,FX-GUI-INVALID,FX-GUI-NEGATIVE,FX-GUI-MALFORMED	B → percent:P	整数百分比	负值和无效文本的上游校正另列，100% 拒绝	tree-ref/cases.json 依 case_ids 查 retained、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-LIMIT	GUI Posterior probability limit	0.0	--limit-frequency P	字段存在性	FX-GUI-MSCC,FX-GUI-MALFORMED	Tab → limit-frequency	原始输入有候选分支	阈值只过滤性状，不移除低支持度节点	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-TOPOLOGY	GUI Target tree type	MCC	--topology METHOD	选定拓扑	FX-GUI-DEFAULT,FX-GUI-MSCC,FX-GUI-TARGET	Tab → topology	内置服务可用	MCC、MSCC 和用户树，后者有原版 GUI 路径传递缺陷	tree-ref/cases.json 依 case_ids 查 effective.topology、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-HEIGHTS	GUI Node heights	CA	--heights METHOD	节点高度	FX-GUI-DEFAULT,FX-GUI-MSCC,FX-GUI-TARGET,FX-GUI-MEAN	Tab → heights	四种内置定高服务	CA、均值、中位数及保留原高度	tree-ref/cases.json 依 case_ids 查 effective.heights、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-LOW	GUI Low memory	关	--low-memory	输出树	FX-GUI-MSCC	Tab → low-memory	原始树和翻译表满足 FX 低内存读取要求	勾选实际控件，核对等价输出	tree-ref/cases.json 依 case_ids 查 effective.low_memory、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-TARGET	GUI Target Tree File	禁用	--target FILE	目标或诊断	FX-GUI-TARGET	Tab → target，topology 设 target	真实文件选择器选定用户树	原版 GUI 未传递 targetInput，另用同版本 CLI 和同一目标验证	tree-ref/cases.json 依 case_ids 查 comparison.release_entry、independent_release | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-FILES	GUI Input Tree File、Output File	dna.trees、dna.tree	INPUT -o PATH	输出树	FX-GUI-DEFAULT,FX-GUI-MSCC	i 追加输入，o 设置输出	输入文件存在，输出路径尚未使用	上游验证文本编辑和原生打开保存选择器，TUI 使用路径	tree-ref/cases.json 依 case_ids 查 reference.stdout、comparison | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-ACTION	GUI Run、Quit	等待	运行、校验或取消	输出或诊断	FX-GUI-DEFAULT,FX-GUI-INVALID,FX-GUI-QUIT	r 预览，x 导出，Esc 取消，q 退出	运行前校验输入与配置	退出及无效输入不得生成结果，非数值动作只核实操作及诊断	tree-ref/cases.json 依 case_ids 查 reference.stdout、comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-STDOUT	CLI input 不指定输出	标准输出	--format native 且省略 -o	NEXUS 流	X-STDOUT	i 输入，o 选择保存位置，x 导出	CLI 提供输入，可省输出文件	标准输出与日志分流，TUI 导出需单独指定路径	tree-ref/cases.json 依 case_ids 查 comparison.mismatches | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-BURN-JOINT	CLI -burnin 与 -burninTrees 同时设置	关闭	--burnin-states S --burnin-trees N	逐链起始位置和状态	X-BURN-BOTH-TREES,X-BURN-BOTH-STATES	B → states:S，再设 burnin-trees	仅 X annotate	两门槛同时达到后才抽稀，不能叠加样本或百分比	tree-ref/cases.json 依 case_ids 查 comparison.retained_from_index | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-DISABLED-MIN	CLI 已注释 -minCount/-mc	未公开	--min-count N 拒绝	诊断	X-DISABLED-MIN	无原生可选控件，? 核对设置	上游参数注册已注释	两套命令行均应拒绝，不产出结果	tree-ref/cases.json 依 case_ids 查 comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-DISABLED-ESS	CLI 已注释 -ess	未公开	--ess 拒绝	诊断	X-DISABLED-ESS	无原生可选控件，? 核对设置	上游参数注册已注释	两套命令行均应拒绝，不产出结果	tree-ref/cases.json 依 case_ids 查 comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-DISABLED-KDE	CLI 已注释 -kdeIntervals/-ki	未公开	--kde-intervals 拒绝	诊断	X-DISABLED-KDE	无原生可选控件，? 核对设置	上游参数注册已注释	两套命令行均应拒绝，不产出结果	tree-ref/cases.json 依 case_ids 查 comparison.check | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-DISABLED-FORCE	CLI 已注释 -forceDiscrete	整数始终作离散	--compat beastx --force-discrete	拒绝原拼写及默认整数分类	X-DISABLED-FORCE	Tab → force-discrete	整数词形，X 模式	原拼写拒绝，等价计算依靠原版默认整数分类	tree-ref/cases.json 依 case_ids 查 comparison.release_entry、independent_release | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-LEGACY-LIMIT	CLI 旧键 -limit	未注册	--limit-frequency P	阈值与字段	X-LEGACY-LIMIT	Tab → limit-frequency	概率在 0 至 1 以内	旧键与当前实际入口分别实测	tree-ref/cases.json 依 case_ids 查 comparison.release_entry、independent_release | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HELP-TF	CLI 示例中的 -tf	未注册	--target FILE	用户目标	X-HELP-TF	Tab → target	用户目标及后验	示例拼写和已注册短选项分别实测	tree-ref/cases.json 依 case_ids 查 comparison.release_entry、independent_release | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-X-TREE-HEIGHT-MRCA	CLI 实现分支 heights mrca	参数枚举未列	--heights ca	全样本共同祖先	X-HEIGHT-MRCA	Tab → heights → ca	后验含共同叶集	输入枚举和后续实现识别的拼写不同	tree-ref/cases.json 依 case_ids 查 comparison.release_entry、independent_release | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-PARSE	GUI 非数值百分比和概率	10% 和 0.0	--burnin-percent 10 --limit-frequency 0	有效设置及保留数	FX-GUI-MALFORMED	B 明设 percent:10，Tab → limit-frequency → 0	JavaFX 输入非数字文字	按原版调整后的数值重放，Sophy 对非数值直接报错	tree-ref/cases.json 依 case_ids 查 effective、retained、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
+UP-FX-TREE-GUI-NEGATIVE	GUI 负烧入百分比	调整为零	--burnin-percent 0	保留数及警告	FX-GUI-NEGATIVE	B 明设 percent:0	原版 GUI 烧入为负数	按原版校正后的零烧入复现，Sophy 不接受负数	tree-ref/cases.json 依 case_ids 查 retained、reference.stdout | pty/<case_id>/case.json 查 status、scope 或 outputs
