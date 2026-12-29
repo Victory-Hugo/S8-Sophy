@@ -174,18 +174,35 @@ fn command(active: Option<Action>) -> Command {
 fn start() -> Result<()> {
     display::init();
     let raw = aliases::normalize(std::env::args_os().collect()).context("invalid request")?;
-    let matches = command(selected_action(&raw)).get_matches_from(raw);
+    let matches = match command(selected_action(&raw)).try_get_matches_from(raw) {
+        Ok(matches) => matches,
+        Err(help) if help.exit_code() == 0 => {
+            help.print()
+                .and_then(|_| std::io::stdout().flush())
+                .context("output may be partial")?;
+            return Ok(());
+        }
+        Err(error) => error.exit(),
+    };
     let (name, m) = matches.subcommand().unwrap();
     if name == "worker" {
         return worker::serve(std::io::stdin().lock(), std::io::stdout().lock());
     }
     if name == "completion" {
+        // clap_complete's sink is infallible by contract. Perform actual I/O
+        // here so a consumer closing its pipe cannot panic in the generator.
+        let mut bytes = Vec::new();
         clap_complete::generate(
             *m.get_one::<clap_complete::Shell>("shell").unwrap(),
             &mut command(None),
             "sophy",
-            &mut std::io::stdout(),
+            &mut bytes,
         );
+        let mut output = std::io::stdout().lock();
+        output
+            .write_all(&bytes)
+            .and_then(|_| output.flush())
+            .context("output may be partial")?;
         return Ok(());
     }
     let arg = |k: &str| m.get_one::<String>(k).map(String::as_str);
@@ -240,10 +257,16 @@ fn start() -> Result<()> {
     if let Some(v) = m.get_many::<String>("chain-burnin") {
         let mut ids = std::collections::BTreeSet::new();
         for x in v {
-            let (id, b) = x.split_once(':').context("expected ID:UNIT:VALUE")?;
+            let (id, b) = x
+                .split_once(':')
+                .context("invalid request for --chain-burnin, expected ID:UNIT:VALUE")?;
             let id = id.parse()?;
-            ensure!(ids.insert(id), "duplicate chain burn-in override");
-            r.chain_burnin.insert(id, b.parse()?);
+            ensure!(
+                ids.insert(id),
+                "invalid request, duplicate chain burn-in override"
+            );
+            r.chain_burnin
+                .insert(id, b.parse().context("invalid request for --chain-burnin")?);
         }
     }
     for s in sophy_service::specs(r.action) {

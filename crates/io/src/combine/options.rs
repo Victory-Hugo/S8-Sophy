@@ -258,6 +258,38 @@ fn output_key(path: &Path) -> Result<PathBuf> {
 
 impl<'a> Options<'a> {
     pub fn new(r: &'a Request) -> Result<Self> {
+        let mut opt = Self::parameters(r)?;
+        let paths = expand(r)?;
+        ensure!(
+            r.chain_burnin.keys().all(|&n| n > 0 && n <= paths.len()),
+            "chain number outside the expanded input list (1..={})",
+            paths.len()
+        );
+        ensure!(
+            !opt.lossless || paths.len() == 1,
+            "--lossless requires one file"
+        );
+        let kind = if r.flag("trees") {
+            Kind::Tree
+        } else {
+            detect(&paths[0])?
+        };
+        if kind == Kind::Log && opt.strip {
+            bail!("--strip only applies to trees")
+        }
+        if kind == Kind::Tree {
+            ensure!(
+                r.columns.is_empty() && r.opt("categorical").is_none(),
+                "log column options do not apply to trees"
+            )
+        }
+        opt.kind = kind;
+        opt.paths = paths;
+        Ok(opt)
+    }
+
+    /// Resolve option conflicts independently of input expansion and type probing.
+    pub(super) fn parameters(r: &'a Request) -> Result<Self> {
         ensure!(r.thin > 0, "thin must be positive");
         let x = r.compat == Compat::Beastx;
         let fx = r.compat == Compat::Beast2;
@@ -376,30 +408,6 @@ impl<'a> Options<'a> {
                 "--lossless requires a single unfiltered input"
             );
         }
-        let paths = expand(r)?;
-        ensure!(
-            r.chain_burnin.keys().all(|&n| n > 0 && n <= paths.len()),
-            "chain number outside the expanded input list (1..={})",
-            paths.len()
-        );
-        ensure!(
-            !lossless || paths.len() == 1,
-            "--lossless requires one file"
-        );
-        let kind = if r.flag("trees") {
-            Kind::Tree
-        } else {
-            detect(&paths[0])?
-        };
-        if kind == Kind::Log && strip {
-            bail!("--strip only applies to trees")
-        }
-        if kind == Kind::Tree {
-            ensure!(
-                r.columns.is_empty() && r.opt("categorical").is_none(),
-                "log column options do not apply to trees"
-            )
-        }
         let categorical = r
             .opt("categorical")
             .into_iter()
@@ -407,8 +415,8 @@ impl<'a> Options<'a> {
             .collect();
         Ok(Self {
             r,
-            kind,
-            paths,
+            kind: Kind::Log,
+            paths: Vec::new(),
             resample,
             anchor,
             interval,

@@ -15,6 +15,10 @@ use select::{OutputClock, Report, Selection};
 use sophy_model::{Burnin, Compat, Context, Format, Request};
 use std::{io::Write, path::Path, time::SystemTime};
 
+pub fn validate_options(r: &Request) -> Result<()> {
+    Options::parameters(r).map(|_| ())
+}
+
 #[derive(PartialEq, Eq)]
 struct Stamp {
     length: u64,

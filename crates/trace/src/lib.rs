@@ -342,7 +342,7 @@ fn version(profile: Compat) -> &'static str {
         Compat::Tracer => "1.7.2",
     }
 }
-fn validate(r: &Request) -> Result<()> {
+pub fn validate_options(r: &Request) -> Result<()> {
     ensure!(
         r.thin > 0 && r.threads > 0,
         "thin and threads must be positive"
@@ -447,7 +447,7 @@ fn validate(r: &Request) -> Result<()> {
 }
 
 pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
-    validate(r)?;
+    validate_options(r)?;
     ctx.check()?;
     if batch::run(r, ctx, w)? {
         return Ok(());

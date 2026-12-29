@@ -68,7 +68,12 @@ pub fn validate(r: &Request) -> Result<()> {
         r.memory_limit >= 65536,
         "memory limit below minimum I/O buffer of 65536 bytes"
     );
-    Ok(())
+    match r.action {
+        Action::Combine => sophy_io::validate_options(r),
+        Action::Analyse | Action::Trace | Action::Demography => sophy_trace::validate_options(r),
+        Action::Annotate | Action::Treetrace => sophy_tree::validate_options(r),
+        Action::Monitor => Ok(()),
+    }
 }
 
 #[derive(PartialEq, Eq)]

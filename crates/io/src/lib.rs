@@ -3,5 +3,5 @@ mod combine;
 pub mod delphy;
 mod log;
 pub mod newick;
-pub use combine::{SPECS, run};
+pub use combine::{SPECS, run, validate_options};
 pub use log::{LogDecoder, LogRecord, Row, Table, load, parse_state, visit_log};

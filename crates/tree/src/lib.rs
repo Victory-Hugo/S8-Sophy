@@ -24,12 +24,26 @@ use selection::Plan;
 use sophy_model::{Action, Context, Format, Request};
 use std::io::Write;
 
-pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
-    c.check()?;
+fn validate_plugin_listing(r: &Request) -> Result<()> {
     ensure!(
         !r.flag("include-plugins") || r.flag("services"),
         "--include-plugins requires --services"
     );
+    Ok(())
+}
+
+pub fn validate_options(r: &Request) -> Result<()> {
+    validate_plugin_listing(r)?;
+    // The allowlist is a separate input. Track it before parsing its contents.
+    if !r.flag("services") && r.opt("version-file").is_none() {
+        Settings::read(r)?;
+    }
+    Ok(())
+}
+
+pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
+    c.check()?;
+    validate_plugin_listing(r)?;
     if r.flag("services") {
         let listed = options::services(r)?;
         if r.format == Format::Json {

@@ -128,3 +128,34 @@ fn snapshot_exports_only_the_page_seen_by_the_client_even_after_another_poll() -
     assert_eq!(saved["cutoffs"], received["data"]["cutoffs"]);
     Ok(())
 }
+
+#[test]
+fn reject_conflicting_options_before_reading_missing_files() -> Result<()> {
+    let mut s = Session::new()?;
+    for (action, options, message) in [
+        (
+            "combine",
+            json!({"renumber":"true","keep-states":"true"}),
+            "--keep-states",
+        ),
+        (
+            "combine",
+            json!({"audit":"a.tsv","mapping":"b.tsv"}),
+            "--mapping",
+        ),
+        ("trace", json!({"panel":"bogus"}), "unknown panel"),
+        (
+            "annotate",
+            json!({"include-plugins":"true"}),
+            "--include-plugins",
+        ),
+    ] {
+        let r=s.call(json!({"op":"start","mode":"export","task":{
+            "action":action,"inputs":["absent-file.log"],"options":options,"output":"absent-dir-test-no-output.tsv"}}));
+        assert!(
+            format!("{:#}", r.unwrap_err()).contains(message),
+            "{action}"
+        );
+    }
+    Ok(())
+}
