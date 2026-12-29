@@ -22,33 +22,130 @@ pub(crate) struct Summary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
+/// The first retained sample is a sizing hint, never a bound on the
+/// other samples. Check actual new columns and category allocations when
+/// they appear, including fields absent from the first Sophy sample.
+#[derive(Default)]
+struct TraitMemory {
+    limit: u64,
+    used: u64,
+}
+impl TraitMemory {
+    fn reserve(&mut self, bytes: u64) -> Result<()> {
+        let needed = self.used.saturating_add(bytes);
+        ensure!(
+            needed <= self.limit,
+            "tree trait reduction needs at least {needed} bytes for metadata in this partition (allowance {}); use --low-memory or increase --memory-limit",
+            self.limit
+        );
+        self.used = needed;
+        Ok(())
+    }
+}
+const MAP_BLOCK: u64 = 1024;
+const FIELD: u64 = 160;
+const CATEGORY_BLOCK: u64 = 512;
+const CATEGORY: u64 = 96;
+#[derive(Default)]
+struct Width {
+    fixed: u64,
+    draw: u64,
+}
 #[derive(Default)]
 pub(crate) struct Schema {
     node: BTreeSet<String>,
     edge: BTreeSet<String>,
+    pub dictionary_bytes: u64,
+    widths: Vec<Width>,
+    memory: TraitMemory,
 }
 impl Schema {
-    pub fn first(t: &PackedTree<'_>) -> Result<Self> {
-        let mut schema = Self::default();
+    pub fn first(
+        t: &PackedTree<'_>,
+        opt: &Settings,
+        limit: u64,
+        nodes: usize,
+        slot: impl Fn(usize) -> Option<usize>,
+    ) -> Result<Self> {
+        let mut schema = Self {
+            widths: (0..nodes).map(|_| Width::default()).collect(),
+            ..Self::default()
+        };
         fn inspect<'a>(
             attrs: impl Iterator<Item = &'a str>,
             names: &mut BTreeSet<String>,
+            dictionary: &mut u64,
+            width: &mut Width,
+            opt: &Settings,
+            limit: u64,
         ) -> Result<()> {
+            let mut first = true;
             for raw in attrs {
-                fields(raw, |k, _| {
+                fields(raw, |k, x| {
                     if !names.contains(k) {
+                        *dictionary += 96 + k.len() as u64;
+                        ensure!(
+                            *dictionary <= limit,
+                            "tree trait dictionary needs at least {} bytes (allowance {limit}); increase --memory-limit",
+                            *dictionary
+                        );
                         names.insert(k.to_owned());
                     }
+                    if matches!(x, "" | "?" | "NA" | "NaN" | "null") {
+                        return Ok(());
+                    }
+                    if first {
+                        width.fixed += MAP_BLOCK;
+                        first = false;
+                    }
+                    width.fixed += FIELD + k.len() as u64;
+                    let kind = Kind::identify(x, opt);
+                    width.fixed += kind.base();
+                    width.draw += kind.per_draw(x);
                     Ok(())
                 })?;
             }
             Ok(())
         }
         for i in 0..t.nodes.len() {
-            inspect(t.node_attrs(i), &mut schema.node)?;
-            inspect(t.edge_attrs(i), &mut schema.edge)?;
+            let mut width = Width::default();
+            inspect(
+                t.node_attrs(i),
+                &mut schema.node,
+                &mut schema.dictionary_bytes,
+                &mut width,
+                opt,
+                limit,
+            )?;
+            inspect(
+                t.edge_attrs(i),
+                &mut schema.edge,
+                &mut schema.dictionary_bytes,
+                &mut width,
+                opt,
+                limit,
+            )?;
+            if let Some(k) = slot(i) {
+                schema.widths[k] = width;
+            }
         }
         Ok(schema)
+    }
+    pub fn estimate(&self, index: usize, count: u64) -> u64 {
+        let width = &self.widths[index];
+        width
+            .fixed
+            .max(1024)
+            .saturating_add(width.draw.max(16).saturating_mul(count))
+    }
+    pub fn release_widths(&mut self) {
+        self.widths = Vec::new();
+    }
+    pub fn start_batch(&mut self, allowance: u64) {
+        self.memory = TraitMemory {
+            limit: allowance,
+            used: 0,
+        };
     }
 }
 
@@ -147,46 +244,82 @@ fn unquote(x: &str) -> String {
         x.to_string()
     }
 }
-fn vector(x: &str) -> Option<Vec<f64>> {
-    let body = x.strip_prefix('{')?.strip_suffix('}')?;
-    body.split(',')
-        .map(|s| s.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
-        .collect()
+enum Kind {
+    Numbers,
+    Bool,
+    Discrete,
+    Vector(usize),
 }
-impl Series {
-    fn start(x: &str, cap: usize, opts: &Settings) -> Self {
+impl Kind {
+    fn identify(x: &str, opts: &Settings) -> Self {
         if x.eq_ignore_ascii_case("true") || x.eq_ignore_ascii_case("false") {
             return if opts.compat == Compat::Beast2 {
-                Self::Discrete(BTreeMap::new())
+                Self::Discrete
             } else {
-                Self::Bool { positive: 0, n: 0 }
+                Self::Bool
             };
         }
-        if x.starts_with('{')
-            && let Some(v) = vector(x)
+        if let Some(values) = x.strip_prefix('{').and_then(|s| s.strip_suffix('}'))
+            && values
+                .split(',')
+                .all(|v| v.trim().parse::<f64>().is_ok_and(f64::is_finite))
         {
-            return Self::Vector(
-                (0..v.len())
-                    .map(|_| Vec::with_capacity(cap.min(64)))
-                    .collect(),
-            );
+            return Self::Vector(values.split(',').count());
         }
-        // The X importer uses Integer for integral lexemes. The bundled
-        // FX Newick parser reads numeric metadata as Double, even with
-        // -forceDiscrete. The option still affects Integer root length.
+        // X treats integral lexemes as Integer. The bundled FX parser
+        // reports numeric metadata as Double even with -forceDiscrete.
         let categorical =
             opts.compat == Compat::Beastx || (opts.discrete && opts.compat == Compat::Sophy);
         if !(categorical && x.parse::<i32>().is_ok()) && x.parse::<f64>().is_ok() {
-            return Self::Numbers {
+            Self::Numbers
+        } else {
+            Self::Discrete
+        }
+    }
+    fn base(&self) -> u64 {
+        match self {
+            Self::Discrete => CATEGORY_BLOCK,
+            Self::Vector(dims) => *dims as u64 * 24,
+            _ => 0,
+        }
+    }
+    fn per_draw(&self, value: &str) -> u64 {
+        match self {
+            Self::Numbers => 8,
+            Self::Bool => 0,
+            Self::Discrete => CATEGORY + value.len() as u64,
+            Self::Vector(dims) => *dims as u64 * 8,
+        }
+    }
+}
+impl Series {
+    fn start(x: &str, cap: usize, opts: &Settings, memory: &mut TraitMemory) -> Result<Self> {
+        let kind = Kind::identify(x, opts);
+        memory.reserve(kind.base())?;
+        if !matches!(kind, Kind::Discrete) {
+            memory.reserve(kind.per_draw(x).saturating_mul(cap as u64))?;
+        }
+        Ok(match kind {
+            Kind::Numbers => Self::Numbers {
                 data: Vec::with_capacity(cap),
                 observed: 0,
                 min: f64::INFINITY,
                 max: f64::NEG_INFINITY,
-            };
-        }
-        Self::Discrete(BTreeMap::new())
+            },
+            Kind::Bool => Self::Bool { positive: 0, n: 0 },
+            Kind::Discrete => Self::Discrete(BTreeMap::new()),
+            Kind::Vector(dims) => {
+                Self::Vector((0..dims).map(|_| Vec::with_capacity(cap)).collect())
+            }
+        })
     }
-    fn push(&mut self, x: &str, seen: usize, compat: Compat) -> Result<()> {
+    fn push(
+        &mut self,
+        x: &str,
+        seen: usize,
+        compat: Compat,
+        memory: &mut TraitMemory,
+    ) -> Result<()> {
         match self {
             Self::Skip => {}
             Self::Numbers {
@@ -217,14 +350,31 @@ impl Series {
                 *n += 1;
             }
             Self::Discrete(counts) => {
-                *counts.entry(unquote(x)).or_default() += 1;
+                let key = unquote(x);
+                if let Some(count) = counts.get_mut(&key) {
+                    *count += 1;
+                } else {
+                    memory.reserve(CATEGORY + key.len() as u64)?;
+                    counts.insert(key, 1);
+                }
             }
             Self::Vector(series) => {
-                let mut row = vector(x).context("numeric vector changed type")?;
-                ensure!(row.len() == series.len(), "trait vector changed length");
-                for (s, v) in series.iter_mut().zip(row.drain(..)) {
-                    s.push(v);
+                let body = x
+                    .strip_prefix('{')
+                    .and_then(|s| s.strip_suffix('}'))
+                    .context("numeric vector changed type")?;
+                let mut row = body.split(',');
+                for s in series {
+                    let value = row
+                        .next()
+                        .context("trait vector changed length")?
+                        .trim()
+                        .parse::<f64>()
+                        .context("numeric vector changed type")?;
+                    ensure!(value.is_finite(), "non-finite vector value");
+                    s.push(value);
                 }
+                ensure!(row.next().is_none(), "trait vector changed length");
             }
         }
         Ok(())
@@ -358,7 +508,7 @@ fn numerical(
     Ok(())
 }
 #[derive(Default)]
-struct Traits(BTreeMap<String, Series>);
+struct Traits(BTreeMap<String, (usize, Series)>);
 impl Traits {
     fn add<'a>(
         &mut self,
@@ -367,6 +517,7 @@ impl Traits {
         opts: &Settings,
         cap: usize,
         seen: usize,
+        memory: &mut TraitMemory,
     ) -> Result<()> {
         for raw in attrs {
             // The common case is a single numeric attribute with the same
@@ -374,7 +525,7 @@ impl Traits {
             // series without re-tokenizing the key and searching two maps.
             if self.0.len() == 1
                 && let Some(mut entry) = self.0.first_entry()
-                && matches!(entry.get(), Series::Numbers { .. })
+                && matches!(&entry.get().1, Series::Numbers { .. })
                 && let Some(text) = raw
                     .strip_prefix("[&")
                     .and_then(|s| s.strip_prefix(entry.key().as_str()))
@@ -384,7 +535,10 @@ impl Traits {
             {
                 let value = text.trim();
                 if !matches!(value, "" | "?" | "NA" | "NaN" | "null") {
-                    entry.get_mut().push(value, seen, opts.compat)?;
+                    let (last, series) = entry.get_mut();
+                    ensure!(*last != seen, "duplicate metadata key on same node");
+                    *last = seen;
+                    series.push(value, seen, opts.compat, memory)?;
                 }
                 continue;
             }
@@ -395,16 +549,22 @@ impl Traits {
                 if opts.compat != Compat::Sophy && !known.contains(k) {
                     return Ok(());
                 }
-                if let Some(existing) = self.0.get_mut(k) {
-                    existing.push(x, seen, opts.compat)
+                if let Some((last, existing)) = self.0.get_mut(k) {
+                    ensure!(*last != seen, "duplicate metadata key on same node");
+                    *last = seen;
+                    existing.push(x, seen, opts.compat, memory)
                 } else {
+                    if self.0.is_empty() {
+                        memory.reserve(MAP_BLOCK)?;
+                    }
+                    memory.reserve(FIELD + k.len() as u64)?;
                     let mut series = if seen > 1 && opts.compat == Compat::Beast2 {
                         Series::Skip
                     } else {
-                        Series::start(x, cap, opts)
+                        Series::start(x, cap, opts, memory)?
                     };
-                    series.push(x, seen, opts.compat)?;
-                    self.0.insert(k.to_string(), series);
+                    series.push(x, seen, opts.compat, memory)?;
+                    self.0.insert(k.to_string(), (seen, series));
                     Ok(())
                 }
             })?;
@@ -439,7 +599,7 @@ impl Traits {
                 }
             }
         }
-        for (key, s) in self.0 {
+        for (key, (_, s)) in self.0 {
             let k = s.len();
             ensure!(k <= n, "duplicate metadata key on same node");
             if k != n {
@@ -499,7 +659,7 @@ impl Observations {
         edge_attrs: impl Iterator<Item = &'a str>,
         h: f64,
         length: f64,
-        schema: &Schema,
+        schema: &mut Schema,
         opt: &Settings,
     ) -> Result<()> {
         self.heights.push(h);
@@ -508,10 +668,22 @@ impl Observations {
             if opt.compat != Compat::Beastx {
                 self.lengths.push(length);
             }
-            self.node
-                .add(node_attrs, &schema.node, opt, self.cap, seen)?;
-            self.edge
-                .add(edge_attrs, &schema.edge, opt, self.cap, seen)?;
+            self.node.add(
+                node_attrs,
+                &schema.node,
+                opt,
+                self.cap,
+                seen,
+                &mut schema.memory,
+            )?;
+            self.edge.add(
+                edge_attrs,
+                &schema.edge,
+                opt,
+                self.cap,
+                seen,
+                &mut schema.memory,
+            )?;
         }
         Ok(())
     }
