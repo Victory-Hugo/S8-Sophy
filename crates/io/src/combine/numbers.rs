@@ -152,6 +152,10 @@ fn x_text(s: &str, scale: f64, decimal: bool) -> Result<Cow<'_, str>> {
                 i += 1
             }
         }
+        ensure!(
+            decimal || !matches!(b.get(i), Some(b'e' | b'E')),
+            "X scaling would produce a second exponent; use --decimal or the Sophy profile"
+        );
         let value = s[start..i].parse::<f64>()? * scale;
         ensure!(value.is_finite(), "numeric scaling overflow");
         out.push_str(&s[copied..start]);
@@ -176,6 +180,9 @@ mod tests {
         assert_eq!(plain_decimal("+2.0e3")?, "+2000");
         assert_eq!(x_text("{-1.00E-3,5.0}", 2., false)?, "{-2E-3,1E1}");
         assert_eq!(formatted(0.0001, true), "0.0001");
+        assert!(x_text("1.0e-3", 2., false).is_err());
+        assert!(x_text("1.0E+3", 2., false).is_err());
+        assert_eq!(x_text("1.0e-3", 2., true)?, "2e-3");
         Ok(())
     }
 }
