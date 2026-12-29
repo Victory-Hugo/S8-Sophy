@@ -1,0 +1,424 @@
+//! Posterior trajectories, independent of plotting and file presentation.
+//! Only one bin's posterior is sorted at a time.
+mod grid;
+mod model;
+mod population;
+mod tree;
+
+use crate::{data::Frame, export};
+use anyhow::{Context as _, Result, bail, ensure};
+use grid::{Grid, Point, Root};
+use model::{Input, Parameters};
+use population::{Mapping, Skygrid, Skyline};
+use serde::Serialize;
+use sophy_model::{Compat, Context, Format, Request};
+use std::{io::Write, path::Path};
+use tree::{Audit, Events};
+
+#[derive(Debug, Serialize)]
+struct History {
+    model: String,
+    chain: usize,
+    compat: Compat,
+    unit: &'static str,
+    mapping: Mapping,
+    grid: Grid,
+    root: Option<Root>,
+    pairing: Option<Audit>,
+    raw: usize,
+    removed: usize,
+    retained: usize,
+    first_state: i128,
+    last_state: i128,
+    filter: Option<String>,
+    warnings: Vec<&'static str>,
+    points: Vec<Point>,
+}
+
+fn tsv(histories: &[History], w: &mut dyn Write) -> Result<()> {
+    writeln!(
+        w,
+        "chain\tmodel\tcompat\tunit\ttime\theight\tcount\tmean\tmedian\tlower\tupper\tremoved\tretained\tfirst_state\tlast_state\twarnings"
+    )?;
+    for h in histories {
+        let text = |v: Option<f64>| v.map_or_else(|| "NA".to_owned(), |x| x.to_string());
+        for p in &h.points {
+            writeln!(
+                w,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                h.chain,
+                h.model,
+                h.compat,
+                h.unit,
+                p.time,
+                p.height,
+                p.count,
+                text(p.mean),
+                text(p.median),
+                text(p.lower),
+                text(p.upper),
+                h.removed,
+                h.retained,
+                h.first_state,
+                h.last_state,
+                h.warnings.join(" | ")
+            )?
+        }
+    }
+    Ok(())
+}
+
+fn density(
+    r: &Request,
+    f: &Frame,
+    grid: Grid,
+    rows: &[usize],
+    meta: &mut Mapping,
+) -> Result<Vec<Point>> {
+    let col = r
+        .opt("density-column")
+        .context("time-density needs --density-column")?;
+    let input = Input::bind(col, f)?;
+    meta.insert("density-column".into(), col.into());
+    let mut counts = vec![0; grid.bins];
+    for &row in rows {
+        let x = input.at(row)?;
+        let t = if grid.tracer && !grid.calendar {
+            grid.youngest
+        } else if !grid.tracer && r.flag("absolute-dates") {
+            x
+        } else {
+            grid.time(x)
+        };
+        let z = (t - grid.min) / grid.spacing;
+        if z >= 0. && z < grid.bins as f64 {
+            counts[z.floor() as usize] += 1;
+        }
+    }
+    let mut result = Vec::with_capacity(grid.bins + 2);
+    for i in 0..grid.bins + 2 {
+        let count = if i > 0 && i <= counts.len() {
+            counts[i - 1]
+        } else {
+            0
+        };
+        let time = grid.min + (i as f64 - 0.5) * grid.spacing;
+        let y = count as f64 / grid.spacing / rows.len() as f64;
+        let height = if grid.calendar {
+            grid.youngest - time
+        } else {
+            time + grid.youngest
+        };
+        result.push(Point {
+            time,
+            height,
+            count,
+            mean: Some(y),
+            ..Point::default()
+        });
+    }
+    Ok(result)
+}
+
+struct Selection<'a> {
+    r: &'a Request,
+    ctx: &'a Context,
+    f: &'a Frame,
+    rows: &'a [usize],
+    events: &'a [Events],
+    pairing: Option<Audit>,
+    grid: Grid,
+    root: Option<Root>,
+    budget: u64,
+}
+
+impl Selection<'_> {
+    fn reconstruct(&self, name: &str) -> Result<History> {
+        let Self {
+            r,
+            ctx,
+            f,
+            rows,
+            events,
+            grid,
+            budget,
+            ..
+        } = *self;
+        let mut meta = Mapping::new();
+        let mut warnings = vec![];
+        if grid.tracer
+            && self
+                .root
+                .as_ref()
+                .is_some_and(|root| root.hpd95 == [0., 0.] && root.mean != 0.)
+        {
+            warnings.push("Tracer leaves quantiles and HPD at zero for constant root heights");
+        }
+        if self
+            .pairing
+            .is_some_and(|p| p.missing_logs + p.missing_trees > 0)
+        {
+            warnings.push("only matched original states are included");
+        }
+        if grid.tracer && !grid.calendar && grid.min != 0. {
+            warnings.push("Tracer ignores the manual lower bound for backward heights");
+        }
+        let mut unit = "population";
+        let mut curves = vec![];
+        let mut skygrid = None;
+        let mut skyline = None;
+        let mut points = match name {
+            "time-density" => {
+                unit = "probability/time";
+                if grid.tracer && !grid.calendar {
+                    warnings
+                        .push("Tracer maps every backward density observation to the youngest age");
+                }
+                density(r, f, grid, rows, &mut meta)?
+            }
+            "lineages" => {
+                unit = "lineages";
+                if grid.tracer {
+                    warnings.push("Tracer counts all sampled tips at the present");
+                }
+                vec![]
+            }
+            "skyline" | "skyride" => {
+                let skyride = name == "skyride";
+                skyline = Some(Skyline::bind(r, f, events, skyride, &mut meta, budget)?);
+                if !skyride {
+                    let change = r.opt("change").unwrap_or("stepwise");
+                    meta.insert("change".into(), change.into());
+                    if r.flag("growth-rate") {
+                        unit = "1/time"
+                    }
+                    if grid.tracer && change == "exponential" {
+                        warnings.push("Tracer exponential Skyline emits empty bins");
+                    }
+                    if grid.tracer && change == "linear" {
+                        warnings.push("Tracer omits the final linear Skyline interval");
+                    }
+                }
+                vec![]
+            }
+            "skygrid" => {
+                let model = Skygrid::bind(r, f, &mut meta)?;
+                if grid.tracer {
+                    warnings.push("Tracer exponentiates summaries on the log scale using the first raw cutoff and repeats the final knot");
+                    model.tracer(grid, rows, budget)?
+                } else {
+                    skygrid = Some(model);
+                    vec![]
+                }
+            }
+            _ => {
+                let params = Parameters::bind(r, name, f, &mut meta)?;
+                ensure!(
+                    rows.len() as u64 * size_of::<model::Curve>() as u64 <= budget,
+                    "trajectory workspace exceeds memory limit"
+                );
+                curves.reserve_exact(rows.len());
+                for &i in rows {
+                    curves.push(params.draw(i, rows[0])?);
+                }
+                if grid.tracer && name == "two-epoch" {
+                    warnings.push(
+                        "Tracer uses n2 as the second growth rate and rate2 as the transition",
+                    );
+                }
+                if grid.tracer && name == "exponential-logistic" {
+                    warnings
+                        .push("Tracer computes the logistic shape using the previous draw's rate");
+                }
+                vec![]
+            }
+        };
+        let show = !r.flag("quiet");
+        if name != "time-density" && !(grid.tracer && name == "skygrid") {
+            points.reserve_exact(grid.bins);
+            let mut values = Vec::with_capacity(rows.len());
+            for (k, (time, height)) in grid.points().into_iter().enumerate() {
+                ctx.check()?;
+                values.clear();
+                if height >= 0. && height <= grid.max_height {
+                    for (j, &row) in rows.iter().enumerate() {
+                        if j.is_multiple_of(16384) {
+                            ctx.check()?
+                        }
+                        let x = if let Some(model) = &skyline {
+                            let Some(x) = model.at(height, j, &events[j]) else {
+                                continue;
+                            };
+                            x
+                        } else if let Some(model) = &skygrid {
+                            model.at(height, row)?
+                        } else if name == "lineages" {
+                            events[j].lineages(height, grid.tracer)
+                        } else {
+                            curves[j].at(height)
+                        };
+                        ensure!(
+                            grid.tracer || x.is_finite() && (unit != "population" || x > 0.),
+                            "invalid {name} result at state {}, height {height}",
+                            f.states[row]
+                        );
+                        values.push(x);
+                    }
+                }
+                points.push(Point::sample(time, height, &mut values, r.compat));
+                if show {
+                    ctx.update("demography bins", (k + 1) as u64, Some(grid.bins as u64))?
+                }
+            }
+        } else if show {
+            ctx.update(
+                "demography bins",
+                points.len() as u64,
+                Some(points.len() as u64),
+            )?;
+        }
+        Ok(History {
+            model: name.to_owned(),
+            chain: f.chain,
+            compat: r.compat,
+            unit,
+            mapping: meta,
+            grid,
+            root: self.root.clone(),
+            pairing: self.pairing,
+            raw: f.raw_count,
+            removed: f.burn_count,
+            retained: rows.len(),
+            first_state: f.states[rows[0]],
+            last_state: f.states[*rows.last().unwrap()],
+            filter: r.opt("filter").map(str::to_owned),
+            warnings,
+            points,
+        })
+    }
+}
+
+pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Write) -> Result<()> {
+    ensure!(
+        matches!(r.compat, Compat::Tracer | Compat::Sophy),
+        "demography supports sophy and tracer profiles"
+    );
+    let model = r.opt("model").unwrap_or("constant");
+    let names: Vec<_> = if model == "temporal" {
+        r.opt("overlay")
+            .context("temporal analysis requires --overlay MODEL,...")?
+    } else {
+        ensure!(
+            r.opt("overlay").is_none(),
+            "--overlay requires --model temporal"
+        );
+        model
+    }
+    .split(',')
+    .collect();
+    for (i, &name) in names.iter().enumerate() {
+        ensure!(
+            model::MODELS.contains(&name)
+                || matches!(
+                    name,
+                    "skyline" | "skyride" | "skygrid" | "lineages" | "time-density"
+                ),
+            "unknown demographic model {name}"
+        );
+        ensure!(!names[..i].contains(&name), "duplicate model {name}");
+    }
+    ensure!(
+        names.contains(&"skyline")
+            || (!r.flag("growth-rate") && r.opt("change").is_none() && r.opt("groups").is_none()),
+        "change, growth-rate and groups apply only to skyline"
+    );
+    ensure!(
+        names.contains(&"time-density") || r.opt("density-column").is_none(),
+        "density-column requires time-density"
+    );
+    ensure!(
+        !r.flag("absolute-dates") || (r.compat == Compat::Sophy && names.contains(&"time-density")),
+        "absolute-dates applies only to Sophy time-density"
+    );
+    let paired = names
+        .iter()
+        .any(|n| matches!(*n, "skyline" | "skyride" | "lineages"));
+    let trees: Vec<_> = r
+        .opt("trees")
+        .map_or_else(Vec::new, |s| s.split(',').map(Path::new).collect());
+    if paired {
+        ensure!(
+            trees.len() == frames.len(),
+            "one --trees file per input chain required"
+        );
+    } else if !trees.is_empty() || r.opt("pairing").is_some() {
+        bail!("tree pairing is only for skyline, skyride or lineages");
+    }
+    let mut budget = r
+        .memory_limit
+        .saturating_sub(frames.iter().map(Frame::memory).sum::<u64>());
+    let mut histories = vec![];
+    let mut shared = None;
+    for f in frames {
+        let (events, pairing) = if paired {
+            let (v, p) = tree::events(r, ctx, f, trees[f.chain - 1], budget)?;
+            (v, Some(p))
+        } else {
+            (vec![], None)
+        };
+        let rows: Vec<usize> = if paired {
+            events.iter().map(|v| v.row).collect()
+        } else {
+            (f.start..f.states.len()).collect()
+        };
+        let event_bytes = events
+            .iter()
+            .map(|e| size_of::<Events>() + (e.tips.capacity() + e.joins.capacity()) * 8)
+            .sum::<usize>();
+        let remaining = budget
+            .checked_sub((event_bytes + rows.len() * 24) as u64)
+            .context("demographic workspaces exceed memory limit")?;
+        let heights: Vec<f64> = events.iter().map(|e| *e.joins.last().unwrap()).collect();
+        let root = Root::summary(r, f, &rows, &heights)?;
+        let grid = if let Some(g) = shared {
+            g
+        } else {
+            Grid::new(r, root.as_ref())?
+        };
+        if model == "temporal" {
+            shared = Some(grid);
+        }
+        for name in &names {
+            let history = Selection {
+                r,
+                ctx,
+                f,
+                rows: &rows,
+                events: &events,
+                pairing,
+                grid,
+                root: root.clone(),
+                budget: remaining,
+            }
+            .reconstruct(name)?;
+            let bytes = (history.points.capacity() * size_of::<Point>()) as u64;
+            budget = budget
+                .checked_sub(bytes)
+                .context("demographic output exceeds memory limit")?;
+            histories.push(history);
+        }
+    }
+    ctx.check()?;
+    export::traces(r, ctx, frames)?;
+    if let Some(path) = r.opt("panel-data") {
+        sophy_model::atomic(Path::new(path), |o| tsv(&histories, o))?;
+    }
+    match r.format {
+        Format::Json => {
+            serde_json::to_writer(&mut *w, &histories)?;
+            writeln!(w)?;
+            Ok(())
+        }
+        Format::Tsv | Format::Native => tsv(&histories, w),
+    }
+}

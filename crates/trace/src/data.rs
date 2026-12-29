@@ -2,7 +2,7 @@
 //! The ordinary numeric path stores a single f64 per draw and parameter.
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::Serialize;
-use sophy_model::{Burnin, Compat, Context, Request};
+use sophy_model::{Action, Burnin, Compat, Context, Request};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -265,6 +265,9 @@ pub(crate) struct Frame {
     pub sample_step: i128,
     pub irregular: bool,
     pub delphy: bool,
+    /// Original state sequence for identity-based log/tree pairing before selection.
+    pub original_states: Vec<i128>,
+    pub first_values: Vec<f64>,
     pub raw_first: i128,
     pub raw_last: i128,
 }
@@ -287,7 +290,11 @@ impl Frame {
                 c.data.capacity() * 8 + c.codes.iter().map(|s| s.capacity() + 24).sum::<usize>()
             })
             .sum();
-        (data + self.states.capacity() * 16 + self.indices.capacity() * size_of::<usize>()) as u64
+        (data
+            + self.original_states.capacity() * 16
+            + self.first_values.capacity() * 8
+            + self.states.capacity() * 16
+            + self.indices.capacity() * size_of::<usize>()) as u64
     }
     pub fn selected(&self) -> &[i128] {
         &self.states[self.start..]
@@ -381,6 +388,8 @@ fn load_one(
     let mut column_count = 0;
     let mut delphy = false;
     let mut irregular = false;
+    let paired = r.action == Action::Demography && r.opt("trees").is_some();
+    let mut restarted = false;
     let mut code_bytes = 0usize;
     sophy_io::visit_log(path, ctx, |names, row| {
         if until.is_some_and(|k| row.state > k) {
@@ -391,17 +400,18 @@ fn load_one(
         }
         if let Some(prev) = states.last() {
             ensure!(
-                row.state > *prev,
+                row.state > *prev || (paired && row.state < *prev),
                 "chain {chain}: duplicate or decreasing state at record {}",
                 row.index + 1
             );
+            restarted |= row.state < *prev;
             if states.len() >= 2 && row.state.checked_sub(*prev) != states[1].checked_sub(states[0])
             {
                 irregular = true;
             }
         }
         ensure!(
-            row.segment == 1 || delphy,
+            row.segment == 1 || delphy || paired,
             "chain {chain}: state rollback, duplicate or step change at record {} (segment {})",
             row.index + 1,
             row.segment
@@ -489,7 +499,7 @@ fn load_one(
             "chain {chain}: unexpected additional columns"
         )
     }
-    let step = if states.len() == 1 {
+    let step = if states.len() == 1 || restarted {
         1
     } else {
         states[1]
@@ -497,7 +507,24 @@ fn load_one(
             .context("state distance overflow")?
     };
     ensure!(step > 0, "non-positive state step");
+    if restarted {
+        let explicit = r.chain_burnin.get(&chain).copied().or(r.burnin);
+        ensure!(
+            matches!(explicit, Some(Burnin::Samples(_) | Burnin::Percent(_))),
+            "chain {chain}: restarted states require explicit sample or percent burn-in"
+        );
+        ensure!(
+            until.is_none(),
+            "state cutoff is ambiguous on restarted logs"
+        );
+    }
     let (burn, burn_count) = selection(r, chain, &states, step)?;
+    let original_states = if paired { states.clone() } else { vec![] };
+    let first_values = if r.action == Action::Demography {
+        columns.iter().map(|c| c.data[0]).collect()
+    } else {
+        vec![]
+    };
     let raw_count = states.len();
     let raw_first = states[0];
     let raw_last = states[raw_count - 1];
@@ -591,6 +618,8 @@ fn load_one(
             step.checked_mul(r.thin as i128)
                 .context("step after thinning overflows")?
         },
+        original_states,
+        first_values,
         raw_first,
         raw_last,
     })
