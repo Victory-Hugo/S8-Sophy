@@ -1,0 +1,159 @@
+import { create } from "zustand"
+import { engine, type Catalog, type Job, type Mode, type Page, type Task } from "./engine"
+import { action, amendOption, guessKind, initial, type Kind, type Source, type Workspace } from "./workspace"
+
+export type Modal = "paths" | "export" | "command" | "help" | null
+interface State {
+  catalog?: Catalog
+  w: Workspace
+  inspector: boolean
+  rail: boolean
+  nav: boolean
+  modal: Modal
+  error: string
+  notice: string
+  host: string
+  pending: boolean
+  mode?: Mode
+  paused: boolean
+  job?: Job
+  result?: Page
+  page: number
+  reload: number
+}
+
+export const useApp = create<State>(() => ({
+  w: initial, inspector: true, rail: true, nav: true,
+  modal: null, error: "", notice: "", host: "", pending: false, paused: false,
+  page: 0, reload: 0,
+}))
+export const update = useApp.setState
+export const get = useApp.getState
+export const change = (patch: Partial<Workspace>) =>
+  update(s => ({ w: { ...s.w, ...patch } }))
+export const setOption = (name: string, value: string) => {
+  const { w } = get()
+  change({options: amendOption(w, action(w), name, value)})
+}
+export function failure(err: unknown) {
+  update({error: err instanceof Error ? err.message : String(err)})
+}
+export async function initialize() {
+  try {
+    const catalog = await engine.catalog()
+    update({catalog, error: ""})
+  } catch (err) { failure(err) }
+}
+
+export function addFiles(paths: string[], force?: Kind) {
+  const { w } = get()
+  const logs = [...w.logs], trees = [...w.trees]
+  let log = false
+  for (const path of paths) {
+    if (!path) continue
+    const list = (force ?? guessKind(path)) === "trees" ? trees : logs
+    if (list === logs) log = true
+    const existing = list.findIndex(s => s.path === path)
+    if (existing >= 0) list[existing] = {...list[existing], enabled: true}
+    else list.push({ path, enabled: true })
+  }
+  if (!paths.length) return
+  const stay = ["Combine", "Monitor", "Demography"].includes(w.screen)
+  const screen = stay ? w.screen : log ? "Traces" : "Trees"
+  const first = (s: Source[]) => s.find(v => v.enabled)?.path
+  change({
+    logs, trees, screen, selected: first(logs) !== first(w.logs) ? [] : w.selected,
+    combineKind: stay && !log ? "trees" : w.combineKind,
+  })
+  update({error: "", notice: "", modal: null, inspector: true})
+}
+export function editSource(kind: Kind, i: number, patch?: Partial<Source>) {
+  const {w} = get()
+  const list = [...w[kind]]
+  if (patch) list[i] = { ...list[i], ...patch }
+  else list.splice(i, 1)
+  const selected = kind === "logs" && list.find(s => s.enabled)?.path !== w.logs.find(s => s.enabled)?.path ? [] : w.selected
+  change({[kind]: list, selected})
+}
+export function retry() {
+  update(s => ({reload: s.reload + 1, error: "", notice: ""}))
+}
+
+// Only the newest RPC sequence is allowed to update the viewport. In particular,
+// a slow remote response cannot replace an edit, a new page, or another monitor.
+let serial = Promise.resolve()
+let token = 0
+let pageToken = 0
+let liveId: number | undefined
+let wake: (() => void) | undefined
+
+export function stop(clear = true) {
+  token++
+  pageToken++
+  wake?.()
+  const id = liveId
+  liveId = undefined
+  if (id != null) void engine.cancel(id).catch(() => {})
+  update({pending: false, paused: false, mode: undefined, job: undefined,
+    ...(clear ? {result: undefined, page: 0} : {notice: "Cancelled"})})
+}
+export async function readPage(index: number, id = get().job?.id) {
+  if (id == null) return
+  const request = ++pageToken
+  try {
+    const result = await engine.page(id, index)
+    if (request === pageToken && id === get().job?.id) update({result, page: index})
+  } catch (e) {
+    if (request === pageToken) failure(e)
+  }
+}
+function nextTick(ms: number) {
+  return new Promise<void>(done => {
+    const clear = () => { clearTimeout(timer); wake = undefined; done() }
+    const timer = setTimeout(clear, ms)
+    wake = clear
+  })
+}
+export function run(task: Task, mode: Mode = "preview", snapshot?: {id: number; output: string}) {
+  if (!snapshot) stop(mode !== "export")
+  const ticket = ++token
+  update({mode, pending: true, paused: false, error: "", notice: ""})
+  const failed = (err: unknown) => {
+    if (ticket !== token) return
+    const id = liveId
+    liveId = undefined
+    if (id != null) void engine.cancel(id).catch(() => {})
+    update({pending: false})
+    failure(err)
+  }
+  const poll = async (id: number) => {
+    let generation: number | undefined
+    while (ticket === token) {
+      const job = await engine.poll(id)
+      if (ticket !== token) return
+      const done = !["running", "watching"].includes(job.status)
+      if (done) liveId = undefined
+      update({job, pending: !done})
+      if (job.status === "failed") throw Error(job.error || "Analysis failed")
+      if (job.status === "cancelled") return update({notice: "Cancelled"})
+      if (job.status === "written") return update({notice: "Export complete"})
+      if ((job.status === "ready" || job.status === "watching") && job.pages > 0 &&
+        generation !== job.generation && !get().paused) {
+        await readPage(0, id)
+        generation = job.generation
+      }
+      if (done || ticket !== token) return
+      await nextTick(job.status === "watching" ? 550 : 120)
+    }
+  }
+  serial = serial.then(async () => {
+    if (ticket !== token) return
+    const {id} = snapshot ? await engine.snapshot(snapshot.id, snapshot.output) : await engine.start(task, mode)
+    if (ticket !== token) {
+      await engine.cancel(id).catch(() => {})
+      return
+    }
+    liveId = id
+    void poll(id).catch(failed)
+  }).catch(failed)
+}

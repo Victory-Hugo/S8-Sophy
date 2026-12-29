@@ -1,0 +1,96 @@
+import {useEffect, useMemo, useState} from "react"
+import {getCurrentWebview} from "@tauri-apps/api/webview"
+import {open} from "@tauri-apps/plugin-dialog"
+import { engine, type Task } from "./engine"
+import { addFiles, change, failure, get, run, stop, update, useApp } from "./store"
+import { action, makeTask, type Kind } from "./workspace"
+
+export async function chooseFiles(kind?: Kind) {
+  if (get().host) { update({modal: "paths"}); return }
+  try {
+    const files = await open({ multiple: true, title: "Add posterior files" })
+    if (files) addFiles(files, kind)
+  } catch (err) { failure(err) }
+}
+export function useDrop() {
+  const [over, setOver] = useState(false)
+  useEffect(() => {
+    const ready = getCurrentWebview().onDragDropEvent(e => {
+      setOver(e.payload.type === "enter" || e.payload.type === "over")
+      if (e.payload.type !== "drop") return
+      if (get().host) failure("Use server paths while connected to SSH.")
+      else addFiles(e.payload.paths)
+    }).catch(failure)
+    return () => { void ready.then(cancel => cancel?.()) }
+  }, [])
+  return over
+}
+export function useTheme() {
+  const theme = useApp(s => s.w.theme)
+  const [dark, setDark] = useState(false)
+  useEffect(() => {
+    const matcher = window.matchMedia("(prefers-color-scheme: dark)")
+    const apply = () => {
+      const d = theme === "dark" || (theme === "system" && matcher.matches)
+      document.documentElement.classList.toggle("dark", d)
+      setDark(d)
+    }
+    apply()
+    matcher.addEventListener("change", apply)
+    return () => matcher.removeEventListener("change", apply)
+  }, [theme])
+  return dark
+}
+export function useTask() {
+  const w = useApp(s => s.w)
+  const catalog = useApp(s => s.catalog)
+  return useMemo(() => catalog && makeTask(w, catalog), [w, catalog])
+}
+export function usePreview() {
+  const task = useTask()
+  const w = useApp(s => s.w)
+  const reload = useApp(s => s.reload)
+  const ready = task && !["Dashboard", "Settings"].includes(w.screen) &&
+    (task.inputs.length || task.options.services === "true") &&
+    (action(w) !== "trace" && action(w) !== "monitor" || w.selected.length)
+  const key = ready ? JSON.stringify(task) : ""
+  useEffect(() => {
+    // Changes are coalesced before dispatch, including slider drags.
+    stop()
+    if (!key) return
+    const next: Task = JSON.parse(key)
+    const timer = setTimeout(() => run(next, next.action === "monitor" ? "watch" : "preview"), 230)
+    return () => clearTimeout(timer)
+  }, [key, reload])
+}
+
+const pageSize = 100
+export function useColumns(search: string, offset: number) {
+  const w = useApp(s => s.w)
+  const reload = useApp(s => s.reload)
+  const [result, setResult] = useState({names: [] as string[], total: 0})
+  const task = useTask()
+  const key = task?.inputs.length ? JSON.stringify({
+    ...task, options: task.options.recursive ? { recursive: "true" } : {},
+    columns: [], burnin: null, chain_burnin: {}, thin: 1,
+  }) : ""
+  const blank = !w.selected.length
+  useEffect(() => {
+    let old = false
+    if (!key) {setResult({names: [], total: 0}); return}
+    const timer = setTimeout(() => {
+      engine.columns(JSON.parse(key), offset, pageSize, search).then(res => {
+        if (old) return
+        setResult(res)
+        if (res.names.length && !get().w.selected.length && !search && offset === 0)
+          change({selected: [res.names[0]]})
+      }).catch(err => {
+        if (old) return
+        setResult({names: [], total: 0})
+        failure(err)
+      })
+    }, search ? 160 : 0)
+    return () => {old = true; clearTimeout(timer)}
+  }, [key, offset, search, blank, reload])
+  return {...result, pageSize}
+}
