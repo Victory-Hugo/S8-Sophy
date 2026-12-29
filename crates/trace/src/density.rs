@@ -101,7 +101,7 @@ fn normalize(points: &mut [[f64; 2]], peak: f64) {
     }
 }
 
-pub(super) fn histogram(v: &[f64], r: &Request, default: usize) -> Result<Curve> {
+pub(super) fn histogram(v: &[f64], r: &Request, default: usize, budget: u64) -> Result<Curve> {
     let (lo, hi) = range(v)?;
     let count = r
         .opt("bins")
@@ -132,6 +132,10 @@ pub(super) fn histogram(v: &[f64], r: &Request, default: usize) -> Result<Curve>
     ensure!(
         width.is_finite() && width > 0. && first + width > first,
         "invalid histogram width"
+    );
+    ensure!(
+        (count + 2) as u128 * (size_of::<crate::panel::Datum>() + 32) as u128 <= budget as u128,
+        "histogram data exceeds memory limit"
     );
     let mut counts = vec![0; count + 2];
     for x in v {
@@ -267,7 +271,7 @@ impl Kernel {
     }
 }
 
-pub(super) fn gaussian(v: &[f64], r: &Request, violin: bool) -> Result<Curve> {
+pub(super) fn gaussian(v: &[f64], r: &Request, violin: bool, budget: u64) -> Result<Curve> {
     let (lo, hi) = range(v)?;
     let h = bandwidth(r, v)?;
     let tracer = r.compat == Compat::Tracer;
@@ -276,8 +280,11 @@ pub(super) fn gaussian(v: &[f64], r: &Request, violin: bool) -> Result<Curve> {
         n.is_power_of_two() && (64..=65536).contains(&n),
         "density-grid must be a power of two in 64..65536"
     );
+    let point_size = (size_of::<crate::panel::Datum>() + 32) * if violin { 2 } else { 1 };
+    let cap = usize::try_from(budget.saturating_sub((n * 16) as u64) / point_size as u64)
+        .unwrap_or(usize::MAX);
     ensure!(
-        (n * 192) as u64 <= r.memory_limit,
+        (n * 192) as u64 <= budget && (tracer || n <= cap),
         "density workspace exceeds memory limit"
     );
     let kernel = Kernel::new(v, h, n, tracer)?;
@@ -290,7 +297,6 @@ pub(super) fn gaussian(v: &[f64], r: &Request, violin: bool) -> Result<Curve> {
         } = tracer_grid(lo, hi, 5000)?;
         let mut x = first - width / 2.;
         let mut extra = 0;
-        let cap = (r.memory_limit / 64) as usize;
         while x > 0. && kernel.pdf(x) > 1e-5 {
             ensure!(
                 extra < cap && x - width < x,
@@ -303,7 +309,7 @@ pub(super) fn gaussian(v: &[f64], r: &Request, violin: bool) -> Result<Curve> {
         x += width;
         while pts.len() <= count + extra || kernel.pdf(x) > 1e-5 {
             ensure!(
-                pts.len() < cap && x + width > x,
+                pts.len() + 1 < cap && x + width > x,
                 "KDE plot exceeds memory or precision limit"
             );
             pts.push([x, kernel.pdf(x)]);

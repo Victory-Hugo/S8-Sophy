@@ -232,6 +232,13 @@ fn exact_projection_and_thread_budget() -> anyhow::Result<()> {
         r.options.insert("column-batch".into(), n.into());
         assert_eq!(standard, run(&r)?);
     }
+    r.options.remove("column-batch");
+    r.options.insert("preview-width".into(), "64".into());
+    let preview = run(&r)?;
+    for n in ["1", "2", "3"] {
+        r.options.insert("column-batch".into(), n.into());
+        assert_eq!(preview, run(&r)?);
+    }
     r.options.insert("column-batch".into(), "0".into());
     assert!(run(&r).is_err());
     r.options.insert("column-batch".into(), "1".into());
@@ -335,5 +342,42 @@ fn fx_tag_filter_preserves_first_header_order() -> anyhow::Result<()> {
     assert_eq!(rows(&r), table);
     r.options.insert("tag".into(), "missing".into());
     assert!(run(&r).is_err());
+    Ok(())
+}
+
+#[test]
+fn charge_dense_outputs_before_computing() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("levels.log");
+    let mut text = String::from("state\tid\tcontinuous\n");
+    for i in 0..2048 {
+        text.push_str(&format!("{}\t{i}\t{i}.01\n", i * 10000));
+    }
+    write(&file, text)?;
+    let mut r = Request {
+        inputs: vec![file],
+        memory_limit: 1 << 20,
+        threads: 1,
+        ..Request::default()
+    };
+    r.options.insert("types".into(), "id=integer".into());
+    assert!(
+        run(&r)
+            .unwrap_err()
+            .to_string()
+            .contains("integer frequencies")
+    );
+    r.options.clear();
+    r.options.insert("diagnostic-step".into(), "1".into());
+    assert!(
+        run(&r)
+            .unwrap_err()
+            .to_string()
+            .contains("diagnostic series")
+    );
+    r.options.clear();
+    r.options.insert("panel".into(), "histogram".into());
+    r.options.insert("bins".into(), "100000".into());
+    assert!(run(&r).unwrap_err().to_string().contains("histogram data"));
     Ok(())
 }

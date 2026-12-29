@@ -2,7 +2,7 @@
 //! selection axes between passes, never a partially summed approximation.
 use crate::{
     data::{self, Frame},
-    export, report,
+    export, panel, report,
 };
 use anyhow::{Context as _, Result, ensure};
 use sophy_model::{Action, Context, Request};
@@ -23,12 +23,13 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
     let available = matches!(r.action, Action::Trace | Action::Analyse)
         && !r.flag("independent")
         && matches!(r.opt("panel"), None | Some("estimates"))
-        && ["pdf", "svg", "panel-data", "preview-width"]
+        && matches!(r.opt("group-style"), None | Some("interval"))
+        && ["pdf", "svg", "panel-data"]
             .iter()
             .all(|key| r.opt(key).is_none());
     ensure!(
         requested.is_none() || available,
-        "column-batch applies to matching-column summaries without a plot"
+        "column-batch requires matching columns and estimate intervals without a figure export"
     );
     if !available {
         return Ok(false);
@@ -105,6 +106,11 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
             "marginal column is not selected"
         )
     }
+    // A single parameter has no column boundary, and its estimate panel
+    // needs the one original column for the histogram.
+    if names.len() == 1 {
+        return Ok(false);
+    }
     let row_budget = (names.len() as u64)
         .saturating_mul(paths.len() as u64)
         .saturating_mul(8192);
@@ -134,6 +140,7 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
     );
     let chains = paths.len() + usize::from(r.flag("combined"));
     let mut results = vec![Vec::with_capacity(names.len()); chains];
+    let mut metadata = 0u64;
     let mut schema: Vec<Frame> = vec![];
     let mut projected = r.clone();
     projected.options.remove("tag");
@@ -141,7 +148,6 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
         ctx.check()?;
         projected.columns = group.to_vec();
         let kept = schema.iter().map(Frame::memory).sum::<u64>();
-        let metadata = results.iter().map(|v| v.len() as u64).sum::<u64>() * 8192;
         projected.memory_limit = r
             .memory_limit
             .checked_sub(kept + metadata)
@@ -158,6 +164,7 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
             }
         }
         let batch = report::summaries(&projected, ctx, &frames)?;
+        metadata = metadata.saturating_add(report::output_bytes(&batch));
         for (i, row) in batch.into_iter().enumerate() {
             results[i / group.len()].push(row);
         }
@@ -192,7 +199,8 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
             )?;
         }
     }
-    let all = results.into_iter().flatten().collect::<Vec<_>>();
+    let mut all = results.into_iter().flatten().collect::<Vec<_>>();
+    panel::run(r, ctx, &schema, &mut all)?;
     export::traces(r, ctx, &schema)?;
     export::write(r, &schema, &all, w)?;
     Ok(true)
