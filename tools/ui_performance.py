@@ -162,7 +162,7 @@ class Tracer:
     def areas(self, page):
         x, y, w, h = self.rects['panel']
         if page == 'trace':
-            return [(x + w // 2, y + 30, 36, h - 80)]
+            return [(x + 5, y + 30, 158, h - 80), (x + w // 2, y + 30, 36, h - 80)]
         # Include the entire value range of the interval plot. All of some
         # integer distributions can sit outside the bottom half of the chart.
         return [(x + 205, y + 25, 290, 150), (x + 8, y + 225, 245, h - 260)]
@@ -335,10 +335,22 @@ def warm(display, ui, page, wait):
     for j, row in enumerate(ROWS):
         alternatives = [v for k, v in targets.items() if k != row]
         charts, highlights = targets[row]
+        # The release can display identical intervals for two parameters.
+        # Require an exact match on any shared region, and at least one
+        # separate, unambiguous result region per selection.
+        probes = []
+        distinct = False
+        for i, area in enumerate(areas):
+            competitors = [v[0][i] for v in alternatives]
+            if charts[i] in competitors:
+                probes.append((area, charts[i], 0))
+            else:
+                probes.append(reference(area, charts[i], competitors))
+                distinct = True
+        assert distinct, 'no unique visible result'
         expected[row] = dict(
             highlight_ms=[reference(rects[j], highlights[j], [v[1][j] for v in alternatives])],
-            result_ms=[reference(area, charts[i], [v[0][i] for v in alternatives])
-                       for i, area in enumerate(areas)])
+            result_ms=probes)
     return expected
 
 
