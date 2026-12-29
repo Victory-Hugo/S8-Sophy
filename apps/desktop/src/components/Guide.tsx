@@ -3,11 +3,13 @@ import { t } from "@/lib/i18n"
 import { update } from "@/lib/store"
 
 const keys = [
-  ["Ctrl + I", "Add posterior files"],
+  ["Ctrl + I", "Add files for review"],
   ["Ctrl + F", "Search parameters"],
   ["↑  ↓", "Move between parameters"],
   ["Enter", "Select a parameter"],
-  ["Shift + Enter", "Extend selection"],
+  ["Shift + Enter", "Toggle a parameter checkbox"],
+  ["←  →", "Inspect chart points"],
+  ["Esc", "Close a plot or cancel a drag"],
   ["Ctrl + R", "Refresh the current analysis"],
   ["Ctrl + ,", "Open all analysis options"],
   ["Ctrl + J", "Inspect or replay a CLI request"],
@@ -28,31 +30,35 @@ export function Guide() {
         <DialogHeader>
           <DialogTitle>{t("help")}</DialogTitle>
           <DialogDescription>
-            Import one file per chain. Keep matching tree files in the same order as their logs.
+            Review the file types and chain order before importing. Keep tree files in the same order as their
+            logs.
           </DialogDescription>
         </DialogHeader>
         <div className="guide">
           <div>
+            <h3>Trace analysis</h3>
+            <p>
+              Select a parameter to compare chains. Use All chains to isolate one. Hover over a trace or
+              Detail row to highlight its density curve.
+            </p>
+            <p>
+              A burn-in preset replaces individual settings on enabled chains. Select Custom or per chain to
+              adjust one file. Open Detail for estimates and Sampling for retained states.
+            </p>
+            <p>
+              Drag a divider or focus it and use the arrow keys. Double-click or press Enter to reset it.
+              Reset layout in View settings restores all three.
+            </p>
+            <h3>Live monitor</h3>
+            <p>
+              Pause updates freezes the displayed snapshot while sampling continues. Add task pins up to two
+              additional monitors. For the current project, Details opens chain status and history options.
+              View traces returns to log traces.
+            </p>
             <h3>Reading results</h3>
             <p>
-              Click a parameter name to plot it. Use its checkbox to compare multiple parameters. Chain
-              numbers follow the enabled file order.
-            </p>
-            <p>
-              Adjust burn-in globally or beside a file. Use the slider below the chart to zoom. Click a legend
-              item to hide its series.
-            </p>
-            <p>
-              Hover over a cell for its full value or open the row to inspect exact fields. A dash means the
-              result is unavailable. Check warnings and diagnostic details.
-            </p>
-            <p>
-              The interactive view uses bounded previews. The publication view and Export use the original
-              Rust calculations.
-            </p>
-            <p>
-              Type a page number and press Enter to jump through large results. Pin tree nodes from different
-              pages to compare them within one analysis.
+              A dash marks an unavailable value. Check Methods and diagnostics for warnings. Plots show
+              bounded previews. Export JSON for full-precision results.
             </p>
           </div>
           <div>
@@ -63,7 +69,7 @@ export function Guide() {
                 <span>{label}</span>
               </div>
             ))}
-            <p>On macOS, use Command instead of Ctrl.</p>
+            <p>On macOS, Command also works for Ctrl shortcuts.</p>
           </div>
         </div>
       </DialogContent>

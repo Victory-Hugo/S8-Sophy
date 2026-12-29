@@ -322,6 +322,17 @@ try {
   await page.waitForTimeout(700)
   await ready("rootHeight", 4)
   await shot("dark")
+  await page.locator("#detail").focus()
+  await page.keyboard.press("Shift+Slash")
+  const guide = page.getByRole("dialog", { name: "Workspace guide" })
+  await guide.waitFor()
+  assert.match(await guide.textContent(), /Custom or per chain/)
+  assert.match(await guide.textContent(), /Pause updates/)
+  assert.equal(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true)
+  await shot("guide")
+  await page.keyboard.press("Escape")
+  await guide.waitFor({ state: "hidden" })
+  step("workspace guide keyboard access, trace and monitor instructions")
   assert.equal(await page.locator("#unit").textContent(), "years before latest tip")
   assert.equal(
     await attr("[data-column=rootHeight] .sp-param-value", "data-ess"),
