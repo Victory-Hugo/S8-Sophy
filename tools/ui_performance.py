@@ -19,7 +19,7 @@ import subprocess as sp
 import tempfile
 import time
 
-from desktop_real import Native, configure, exact, inspector, io_audit, launch, select as choose, sha
+from desktop_real import Native, exact, inspector, io_audit, launch, select as choose, sha
 from ui_performance_x11 import Display, FileWatch, cgroup, reference
 
 
@@ -241,6 +241,31 @@ def cli_results(cli, files, names, burn, counts):
     return references
 
 
+def sample_burn_in(app, count):
+    """Replace the initial zero in one keyboard gesture before any timings.
+
+    WebDriver's clear command blurs the numeric input and can restore its
+    controlled value before the text command. Use the same selection and
+    replacement gesture as a keyboard user, without changing application state
+    through a second API. Retained counts are checked independently below.
+    """
+    inspector(app, True)
+    choose(app, 'select[aria-label="Compatibility"]', 'sophy')
+    choose(app, '[data-testid=inspector] select[aria-label="Burn-in unit"]', 'samples')
+    field = '[data-testid=burn-in]'
+    app.wait("document.querySelector('[data-testid=burn-in]')?.value==='0'")
+    if count:
+        app.click(field)
+        ctrl = '\ue009'
+        events = [('keyDown', ctrl), ('keyDown', 'a'), ('keyUp', 'a'), ('keyUp', ctrl)]
+        for digit in str(count):
+            events.extend([('keyDown', digit), ('keyUp', digit)])
+        keys = [{'type': action, 'value': key} for action, key in events]
+        app.do('/actions', {'actions': [{'type': 'key', 'id': 'burn-in', 'actions': keys}]})
+    app.wait("document.querySelector('[data-testid=burn-in]').value===" + json.dumps(str(count)))
+    inspector(app, False)
+
+
 class Sophy:
     def __init__(self, app, files, names, args, counts):
         self.app = app
@@ -263,16 +288,7 @@ class Sophy:
         if app.eval("document.querySelector('#detail').getAttribute('aria-expanded')") != 'true':
             app.click('#detail')
         app.wait("document.querySelector('#analysis').dataset.detail==='open'")
-        if args.burn:
-            configure(app, 'sophy', 'samples', str(args.burn))
-        else:
-            # Selecting samples already sets zero. Clearing an unchanged
-            # controlled input and typing zero again can race React's redraw.
-            inspector(app, True)
-            choose(app, 'select[aria-label="Compatibility"]', 'sophy')
-            choose(app, '[data-testid=inspector] select[aria-label="Burn-in unit"]', 'samples')
-            app.wait("document.querySelector('[data-testid=burn-in]')?.value==='0'")
-            inspector(app, False)
+        sample_burn_in(app, args.burn)
         app.wait(f"""document.querySelectorAll('#rows tr').length==={self.chains} &&
             JSON.stringify([...document.querySelectorAll('#rows tr [data-field=retained]')]
              .map(e=>Number(e.dataset.value)))===JSON.stringify({json.dumps(counts)}) &&
