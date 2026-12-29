@@ -184,7 +184,7 @@ fn detect(path: &Path) -> Result<Kind> {
         }
     }
 }
-fn expand(r: &Request) -> Result<Vec<PathBuf>> {
+pub fn expand(r: &Request) -> Result<Vec<PathBuf>> {
     let mut paths = vec![];
     if let Some(dir) = r.opt("particle-dir") {
         ensure!(

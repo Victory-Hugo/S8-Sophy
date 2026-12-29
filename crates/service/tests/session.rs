@@ -189,3 +189,23 @@ fn folder_columns_follow_analysis_order_and_compatibility_extensions() -> Result
     assert_eq!(s.call(q)?["names"], json!(["second"]));
     Ok(())
 }
+
+#[test]
+fn combine_header_matches_chain_discovery_and_particles() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    for i in 0..2 {
+        let dir = d.path().join(format!("particle{i}"));
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("alternate.log"), "state\tother\n0\t3\n")?;
+        fs::write(dir.join("chain.log"), "state\ttarget\n0\t4\n")?;
+    }
+    let mut s = Session::new()?;
+    let mut q = json!({"op":"columns","task":{"action":"combine","inputs":[d.path()],"options":{"discover":"true"}}});
+    assert_eq!(s.call(q.clone())?["names"], json!(["target"]));
+    q["task"]["options"] = json!({"particle-dir":d.path(),"particles":"2"});
+    q["task"]["inputs"] = json!(["alternate.log"]);
+    assert_eq!(s.call(q.clone())?["names"], json!(["other"]));
+    q["task"]["options"]["particles"] = json!("3");
+    assert!(s.call(q).unwrap_err().to_string().contains("particle 2"));
+    Ok(())
+}

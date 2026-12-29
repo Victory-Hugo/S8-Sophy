@@ -9,8 +9,8 @@ mod select;
 mod trees;
 
 use anyhow::{Context as _, Result, ensure};
-pub use options::SPECS;
 use options::{Kind, Options};
+pub use options::{SPECS, expand as combine_inputs};
 use select::{OutputClock, Report, Selection};
 use sophy_model::{Burnin, Compat, Context, Format, Request};
 use std::{io::Write, path::Path, time::SystemTime};
