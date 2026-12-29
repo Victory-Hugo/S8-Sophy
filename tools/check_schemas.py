@@ -5,6 +5,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -20,6 +21,7 @@ EXAMPLES = Path("docs/examples")
 INPUTS = Path("tests/fixtures/inputs")
 ACTIONS = ("analyse", "annotate", "combine", "demography", "monitor", "trace", "treetrace")
 DRAFT = "https://json-schema.org/draft/2020-12/schema"
+SCALARS = ("count", "mean", "median", "sd", "mcse", "hpd95", "ess")
 
 
 def require(ok, message):
@@ -215,7 +217,37 @@ class Audit:
         result = decode(out)
         self.validate(action, result, name)
         self.validate("result", result, name)
+        if action in ("analyse", "trace", "demography"):
+            for row in result:
+                if "layers" in row:
+                    self.layers(row, name)
         return result
+
+    def layers(self, row, name):
+        """Cross-array constraints that JSON Schema cannot express."""
+        layers, preview = row["layers"], row["preview"]
+        require(len(preview) == min(64, len(layers)) and
+                row.get("preview_omitted_layers", 0) == len(layers) - len(preview),
+                f"{name} incorrect preview layer count")
+        for meta, view in zip(layers[:64], preview, strict=True):
+            kind, cells, points = meta["kind"], view["cells"], view["points"]
+            require(meta["label"] == view["label"] and len(points) <= meta["points"],
+                    f"{name} preview label or point count")
+            if kind in ("bubble", "correlation"):
+                nx, ny = len(meta["x_labels"]), len(meta["y_labels"])
+                require(nx * ny == meta["points"] and cells is not None and
+                        len(cells) == len(points), f"{name} missing cell labels or colours")
+                indices = [p[0] for p in points]
+                require(indices == sorted(set(indices)) and indices[-1] < nx * ny,
+                        f"{name} invalid cell offsets")
+                if kind == "correlation":
+                    require(meta["x_labels"] == meta["y_labels"], f"{name} asymmetric labels")
+                else:
+                    require(all(p[1] is not None and 0 <= p[1] <= 1 for p in points),
+                            f"{name} invalid probability")
+            else:
+                require(cells is None, f"{name} unexpected cell paints on {kind}")
+            self.counts["preview_layers"] += 1
 
     def examples(self):
         sources = sorted(EXAMPLES.glob("*.json"))
@@ -430,6 +462,14 @@ class Audit:
         require(len(table) == 1 and table[0]["column"] == "x" and
                 all(table[0][k] == summary[k] for k in ("ess", "count", "ess_reason", "ess_method")),
                 "classic ESS index and selected parameter must agree")
+        self.same_summaries(rows, table)
+        draws = [*range(1, 10), 100, *range(1, 20), 100]
+        pooled_sd = math.sqrt(sum((v - 14.5) ** 2 for v in draws) / 29)
+        pooled_mcse = math.hypot(rows[0]["mcse"] / 3, 2 * rows[1]["mcse"] / 3)
+        require(summary["mean"] == 14.5 and summary["median"] == 8 and
+                math.isclose(summary["sd"], pooled_sd, rel_tol=1e-14) and
+                math.isclose(summary["mcse"], pooled_mcse, rel_tol=1e-14),
+                "pooled sample SD or independently weighted Monte Carlo error")
         empty, = self.run_json("workspace-zero", "trace", "--threads", "1", "--workspace",
                                "--column", "x", "--burnin-percent", "100", inputs[0])
         self.results["workspace-zero"] = [empty]
@@ -443,6 +483,7 @@ class Audit:
         source = EXAMPLES / "missing.tsv"
         index = self.run_json("workspace-typed", "trace", "--threads", "1", "--workspace-index",
                               "--column-batch", "2", source)
+        self.results["workspace-typed"] = index
         require([r["column"] for r in index] == ["theta", "flat", "empty", "group"],
                 "projected workspace parameter ordering")
         for name, expected in zip(("theta", "flat", "empty", "group", "absent"),
@@ -453,6 +494,8 @@ class Audit:
                                     "--column", name, source)
             require(result["workspace"]["ess_reason"] == expected and result["ess"] is None,
                     f"missing workspace statistic for {name}")
+            if name != "absent":
+                self.same_summaries([result], [next(r for r in index if r["column"] == name)])
             if name == "theta":
                 require(result["workspace"]["gaps"] == 1 and
                         len(result["workspace"]["segments"]) == 2, "missing values disconnect lines")
@@ -485,8 +528,207 @@ class Audit:
         self.counts["workspace_replays"] = 1
         self.counts["bounded_monitor"] = 4
 
+    def same_summaries(self, rows, table):
+        """Validate parameter-major order, full precision, and per-file selection metadata."""
+        pos = 0
+        for item in table:
+            column = item["column"]
+            summary = rows[pos]["workspace"]["summary"]
+            require(all(item[k] == summary[k] for k in (*SCALARS, "ess_method", "ess_reason")),
+                    f"{column} pooled index differs from its workspace")
+            for i, chain in enumerate(item["chains"], 1):
+                row = rows[pos]
+                require(chain["chain"] == i == row["chain"] and row["column"] == column and
+                        all(chain[k] == row[k] for k in (*SCALARS, "removed", "retained", "burnin")) and
+                        chain["raw_count"] == row["raw"] and
+                        chain["raw_last_state"] == row["workspace"]["raw_last_state"] and
+                        chain["ess_reason"] == row["workspace"]["ess_reason"],
+                        f"{column} chain {i} index differs from its workspace")
+                pos += 1
+                self.counts["index_chain_comparisons"] += 1
+        require(pos == len(rows), "workspace contains extra columns or chains")
+
+    def window(self):
+        # Exercise the old exact-state spike regression with both sides of
+        # the burn-in boundary, a constant and two categorical coordinates.
+        base = 1 << 99
+        columns = ["x", "y", "flat", "g", "h", "a", "b", "c"]
+        src = self.out / "trace-window.log"
+        with src.open("x", encoding="utf-8", newline="") as stream:
+            print("state", *columns, sep="\t", file=stream)
+            for i in range(16):
+                x = {5: -500, 7: 350, 13: 1_000_000}.get(i, i + 1)
+                print(base + i, float(x), float(-x), 4.0, "A" if i < 8 else "B",
+                      "L" if i < 4 else "R", i + 1, i + 2, i + 3, sep="\t", file=stream)
+        self.report["input_sha256"][str(src)] = digest(src)
+        self.window_input = src
+        order = ["y", "x", *columns[2:]]
+        args = ["--threads", "1", "--burnin-states", base + 2, "--chain-burnin", "2:samples:1",
+                *(x for col in order for x in ("--column", col)), src, src]
+        options = ["--workspace", "--workspace-columns", "--preview-width", "8"]
+        full = self.run_json("workspace-eight", "trace", *options, *args)
+        table = self.run_json("workspace-eight-index", "trace", "--workspace-index",
+                              "--column-batch", "3", *args)
+        require([r["column"] for r in table] == order and len(full) == 16,
+                "eight-column projection must follow the request, not the file header")
+        self.same_summaries(full, table)
+        saved = self.out / "workspace-window" / "saved.json"
+        bounds = f"{base + 1}..{base + 8}"
+        zoom = self.run_json("workspace-window", "trace", *options, "--workspace-range", bounds,
+                             "--save-config", saved, *args)
+        self.validate("request", load(saved), "windowed workspace request")
+        require(load(saved)["options"]["workspace-range"] == bounds and
+                zoom == self.run_json("workspace-window-replay", "trace", "--config", saved),
+                "exact window config replay drift")
+        self.counts["workspace_replays"] += 1
+        self.results["workspace-window"] = zoom
+        self.same_summaries(zoom, table)
+        for before, after in zip(full, zoom, strict=True):
+            w = after["workspace"]
+            require((w["state_min"], w["state_max"]) == (str(base), str(base + 15)),
+                    "zoom changed the original state domain")
+            kept = 2 if after["chain"] == 1 else 1
+            require(after["burnin"] == ({"states": str(base + 2)} if kept == 2 else {"samples": 1})
+                    and after["retained"] == 16 - kept and
+                    [p[0] for seg in w["burnin_segments"] for p in seg] ==
+                    [str(base + i) for i in range(1, kept)] and
+                    [p[0] for seg in w["segments"] for p in seg] ==
+                    [str(base + i) for i in range(kept, 9)], "inclusive zoom or burn-in window")
+            if after["column"] in ("x", "y"):
+                sign = 1 if after["column"] == "x" else -1
+                points = dict(w["segments"][0])
+                require(points[str(base + 5)] == -500 * sign and points[str(base + 7)] == 350 * sign,
+                        "zoom lost a local extreme")
+            expected = deepcopy(before)
+            for key in ("burnin_segments", "segments"):
+                expected["workspace"][key] = w[key]
+            require(expected == after, "zoom changed a statistic, density or input record")
+            self.counts["window_rows"] += 1
+        single, = self.run_json("workspace-single-state", "trace", "--threads", "1",
+                                "--workspace", "--column", "x", "--burnin-samples", "0",
+                                "--workspace-range", f"{base + 5}..{base + 5}", src)
+        require(single["workspace"]["segments"] == [[[str(base + 5), -500]]] and
+                single["count"] == 16 and single["max"] == 1_000_000,
+                "a one-state drawing window must preserve the offscreen maximum")
+        signed, = self.run_json("workspace-signed", "trace", "--threads", "1", "--workspace",
+                                "--column", "x", "--burnin-samples", "0",
+                                "--workspace-range", "-1000..0", INPUTS / "stats10.log")
+        require(signed["workspace"]["segments"] == [[["0", 1]]] and signed["count"] == 10,
+                "a signed range must include state zero and retain the full sample count")
+
+    def panels(self):
+        """Compare screen projections, full precision estimates and vector colours."""
+        def trace(label, *args):
+            return self.run_json(label, "trace", "--threads", "1", "--burnin-samples", "0", *args)
+
+        src = self.window_input
+        inputs = [INPUTS / "stats10.log", INPUTS / "stats20.log"]
+        slots = ["--plot-slots", "2,7"]
+        chains = trace("trace-colours", "--panel", "trace", "--column", "x", *slots, *inputs)
+        views = chains[0]["preview"]
+        require([row["chain"] for row in chains] == [1, 2] and
+                [v["label"] for v in views] == ["Chain 2 · x", "Chain 7 · x"] and
+                [v["paint"] for v in views] == [
+                    {"color": "#d55e00", "dash": "none", "alpha": 1},
+                    {"color": "#0072b2", "dash": "7 3", "alpha": 1}],
+                "persistent colour slots must preserve data chain numbers")
+        # A discrete parameter remains discrete when requested as a smooth density.
+        density = ["--column", "a", "--panel", "density", "--plot-slots", "7",
+                   "--preview-width", "512", "--density-grid", "64", src]
+        bars, = trace("trace-integer", *density)
+        svg = self.out / "trace-integer-kde" / "curve.svg"
+        curve, = trace("trace-integer-kde", "--numeric-kde", "--svg", svg, *density)
+        work_svg = self.out / "workspace-integer-kde" / "curve.svg"
+        work, = trace("workspace-integer-kde", "--numeric-kde", "--workspace",
+                      "--svg", work_svg, *density)
+        view, = curve["preview"]
+        require(bars["kind"] == "integer" and bars["layers"][0]["kind"] == "bar" and
+                curve["layers"][0]["kind"] == "kde" and
+                view["paint"] == {"color": "#0072b2", "dash": "7 3", "alpha": 0.082} and
+                view["points"] == work["workspace"]["density"] and view["points"] and
+                all(bars[k] == curve[k] for k in bars if k not in ("layers", "preview")) and
+                all(curve[k] == work[k] for k in (*SCALARS, "kind", "frequencies")),
+                "numeric-kde changed statistics, types or the workspace curve")
+        require(svg.read_bytes() == work_svg.read_bytes() and
+                'stroke-dasharray="7 3"' in svg.read_text(encoding="utf-8") and
+                'fill="#0072b2" fill-opacity="0.082"' in svg.read_text(encoding="utf-8"),
+                "vector and preview density style differ")
+        self.report["density_svg_sha256"] = digest(svg)
+
+        full_page = ["--panel", "density", "--group-by", "both", "--column", "y",
+                     "--column", "a", "--density-grid", "64", src, src]
+        all_rows = trace("trace-all", "--plot-columns", "1/3", "--column", "x", *full_page)
+        page = trace("trace-page", "--plot-columns", "2/3", *full_page)
+        for i, j in enumerate((1, 2, 4, 5)):
+            require(page[0]["preview"][i] == all_rows[0]["preview"][j] and
+                    all(page[i][k] == all_rows[j][k] for k in (*SCALARS, "column", "chain")),
+                    "changing the marginal page altered the plot or statistic")
+            self.counts["paged_layers"] += 1
+        pooled = trace("trace-pool", "--panel", "kde", "--pool-marginals", "--column", "x",
+                       "--plot-columns", "14/17", *slots, "--common-prefix", *inputs)
+        summary = self.results["workspace"][0]["workspace"]["summary"]
+        combined = pooled[-1]
+        layer, = pooled[0]["layers"]
+        require([r["chain"] for r in pooled] == [1, 2, 0] and
+                layer["chain"] == 0 and layer["count"] == combined["count"] == 30 and
+                all(combined[k] == summary[k] for k in ("mean", "median", "sd", "hpd95")) and
+                all(combined[k] is None for k in ("act", "ess", "mcse")) and
+                any("ACT, ESS and MCSE are unavailable" in w for w in combined["warnings"]),
+                "pooled marginals must not invent an ordered chain or its ESS")
+        args = ["--panel", "estimates", "--pool-marginals", "--plot-columns", "14/17", *slots,
+                "--column", "x", "--column", "a", src, src]
+        saved = self.out / "trace-pool-page" / "saved.json"
+        pooled_page = trace("trace-pool-page", "--save-config", saved, *args)
+        self.validate("request", load(saved), "pooled marginal page")
+        require(len(pooled_page) == 6 and [r["chain"] for r in pooled_page] == [1, 1, 2, 2, 0, 0]
+                and len(pooled_page[0]["preview"]) == 2 and
+                pooled_page == self.run_json("trace-pool-replay", "trace", "--config", saved) ==
+                trace("trace-pool-batch", "--column-batch", "1", *args),
+                "pooled marginal rows lost or changed between column batches or config replay")
+
+        columns = ["--column", "x", "--column", "y", "--column", "flat"]
+        corr = trace("trace-correlation", "--panel", "correlation", *columns, src)
+        self.results["trace-correlation"] = corr
+        layer, = corr[0]["layers"]
+        matrix, = corr[0]["preview"]
+        weights = dict(matrix["points"])
+        require(layer["x_labels"] == layer["y_labels"] == ["x", "y", "flat"] and
+                len(weights) == 9 and math.isclose(weights[1], -1, abs_tol=1e-14) and
+                weights[1] == weights[3] and all(weights[i] is None for i in (2, 5, 6, 7, 8))
+                and matrix["cells"][2] == ["#e1e5eb", "#000000"],
+                "constant columns must have undefined correlations and neutral cell colours")
+        joint = trace("trace-joint", "--panel", "joint", "--independent", *columns, src, src)
+        require([v["chain"] for v in joint[0]["layers"]] == [1, 2] and
+                all(v[k] == matrix[k] for v in joint[0]["preview"] for k in ("points", "cells")),
+                "independent joint panels must compute one correlation matrix per file")
+        bubble = trace("trace-bubble", "--panel", "bubble", "--column", "g", "--column", "h", src)
+        self.results["trace-bubble"] = bubble
+        layer, = bubble[0]["layers"]
+        grid, = bubble[0]["preview"]
+        require(layer["x_labels"] == ["A", "B"] and layer["y_labels"] == ["L", "R"] and
+                grid["points"] == [[0, 0.25], [1, 0.25], [2, 0], [3, 0.5]] and
+                grid["cells"][2][0] == "#0b0405" and grid["cells"][3][0] == "#def5e5",
+                "contingency cells must follow the x-major order, retaining zero probability")
+        omitted = trace("trace-omitted", "--panel", "trace", "--column", "x",
+                        *([INPUTS / "stats4.log"] * 65))
+        self.results["trace-omitted"] = omitted
+        require(len(omitted) == len(omitted[0]["layers"]) == 65 and
+                len(omitted[0]["preview"]) == 64 and omitted[0]["preview_omitted_layers"] == 1,
+                "preview limit affected the number of chain reports or lacked metadata")
+        demo, = self.run_json("demography-preview", "demography", "--config",
+                              EXAMPLES / "demography.json", "--preview-width", "16")
+        require(len(demo["preview"][0]["points"]) == 7 and demo["preview"][0]["cells"] is None
+                and demo["preview"][0]["paint"]["alpha"] == 1, "demographic preview style")
+
     def invalid_requests(self):
         original = load(EXAMPLES / "analyse.json")
+        def trace(options, columns=("x",)):
+            return {"action": "trace", "columns": list(columns), "options": options}
+
+        multiple = {"workspace": "true", "workspace-columns": "true"}
+        pool = {"pool-marginals": "true", "panel": "density"}
+        marginal_error = "pool-marginals requires an uncombined marginal chart"
+        page_error = "plot-columns requires a marginal page within the full selection"
         # Each malformed portable request must fail both validation and CLI loading.
         cases = {
             "version": ({"version": 2}, "unsupported request version"),
@@ -517,6 +759,34 @@ class Audit:
                                  "preview-width must be in 4..2048"),
             "workspace-index": ({"action": "trace", "options": {
                 "workspace": "true", "workspace-index": "true"}}, "choose workspace or workspace-index"),
+            "workspace-two": (trace({"workspace": "true"}, ("x", "y")), "exactly one"),
+            "workspace-nine": (trace(multiple, [f"param{i}" for i in range(9)]), "one to eight"),
+            "workspace-disabled": (trace({"workspace-columns": "true"}), "require --workspace"),
+            "workspace-range": (trace({"workspace-range": "10..20"}), "require --workspace"),
+            "workspace-invalid-bounds": (trace({**multiple, "workspace-range": "5:10"}),
+                                         "expected integer START..END"),
+            "workspace-multi-density": (trace({**multiple, "panel": "density"}, ("x", "y")),
+                                        "single-column density"),
+            "workspace-multi-rename": (trace({**multiple, "rename": "x=tag"}, ("x", "y")),
+                                       "multi-column --rename"),
+            "workspace-density-grid": (trace({**multiple, "density-grid": "100"}),
+                                       "density-grid must be a power of two"),
+            "workspace-index-density": (trace({"workspace-index": "true", "panel": "density"}),
+                                        "single-column density"),
+            "workspace-index-rename": (trace({"workspace-index": "true", "rename": "x=tag"}),
+                                       "workspace-index does not accept --rename"),
+            "pool-action": ({"options": pool}, marginal_error),
+            "pool-panel": (trace({**pool, "panel": "trace"}), marginal_error),
+            "pool-combined": (trace({**pool, "combined": "true"}), marginal_error),
+            "pool-independent": (trace({**pool, "independent": "true"}), marginal_error),
+            "pool-workspace": (trace({**pool, "workspace": "true"}), marginal_error),
+            "style-zero": (trace({"plot-slots": "0"}), "unique positive integers"),
+            "style-format": (trace({"plot-slots": "x"}), "positive integer chain identifiers"),
+            "page-zero": (trace({"plot-columns": "0/1", "panel": "density"}), "starts at one"),
+            "page-format": (trace({"plot-columns": "1", "panel": "density"}), "START/TOTAL"),
+            "page-panel": (trace({"plot-columns": "1/1", "panel": "trace"}), page_error),
+            "page-empty": (trace({"plot-columns": "1/2", "panel": "box"}, ()), page_error),
+            "numeric-kde": (trace({"numeric-kde": "yes"}), "must be true or false"),
             "plot": ({"options": {"full-points": "true", "sample-only": "true"}},
                      "choose full-points or sample-only"),
         }
@@ -527,20 +797,63 @@ class Audit:
             write(path, bad)
             out, err = self.call("invalid-" + name, [bad["action"], "--config", path], expected=2)
             require(not out and reason in err.decode(), f"{name} wrong rejection reason")
+        # Cross-field relations and string arithmetic require runtime checks.
+        runtime = [
+            ("reversed-range", trace({**multiple, "workspace-range": "5..3"}), True, 2,
+             "workspace range is reversed"),
+            ("duplicate-slot", {**trace({"plot-slots": "2,2"}), "inputs": original["inputs"] * 2},
+             True, 2, "unique positive integers"),
+            ("extra-slot", trace({"plot-slots": "2,7"}), True, 2, "one identifier per input"),
+            ("page-outside", trace({"panel": "box", "plot-columns": "14/13"}), True, 2, page_error),
+            ("page-overlap", trace({"panel": "density", "plot-columns": "2/2"}, ("x", "y")),
+             True, 2, page_error),
+            ("empty-batch", trace({"workspace-index": "true", "column-batch": "0"}),
+             False, 3, "column-batch must be positive"),
+            ("duplicate-index", trace({"workspace-index": "true"}, ("x", "x")),
+             False, 3, "duplicate workspace parameter"),
+        ]
+        for name, change, shape_valid, code, reason in runtime:
+            request = {**original, **change}
+            self.validate("request", request, name, shape_valid)
+            path = self.out / ("invalid-" + name + ".json")
+            write(path, request)
+            out, err = self.call("invalid-" + name, ["trace", "--config", path], expected=code)
+            require(not out and reason in err.decode(), f"{name} wrong rejection reason")
         tiny = {**original, "memory_limit": 65535}
         self.validate("request", tiny, "memory", False)
         path = self.out / "invalid-memory.json"
         write(path, tiny)
         out, err = self.call("invalid-memory", ["analyse", "--config", path], expected=4)
         require(not out and b"memory limit below minimum" in err, "incorrect budget error")
-        self.counts["cli_rejections"] = len(cases) + 1
+        self.counts["cli_rejections"] = len(cases) + len(runtime) + 1
 
     def invalid_results(self):
+        absent = object()
         cases = [
             ("analyse", [0, "warnings"], None),
             ("analyse", [0, "diagnostics", "reason"], None),
             ("analyse", [0, "hpd95"], [1]),
             ("trace", [0, "preview", 0, "points", 0], [0, 1, 2]),
+            ("trace", [0, "preview", 0, "points", 0, 1], None),
+            ("trace", [0, "preview", 0, "cells"], absent),
+            ("trace", [0, "preview", 0, "paint"], absent),
+            ("trace", [0, "preview", 0, "paint", "alpha"], 1.01),
+            ("trace", [0, "preview", 0, "paint", "color"], "navy"),
+            ("trace", [0, "preview", 0, "paint", "dash"], "2 -1"),
+            ("trace", [0, "preview", 0, "paint", "ink"], "#000000"),
+            ("trace", [0, "layers", 0, "x_labels"], absent),
+            ("trace", [0, "layers", 0, "y_labels"], [0]),
+            ("trace", [0, "preview_omitted_layers"], 1),
+            ("trace-omitted", [0, "preview_omitted_layers"], absent),
+            ("trace-correlation", [0, "preview", 0, "cells"], None),
+            ("trace-correlation", [0, "preview", 0, "cells", 0, 0], "#000"),
+            ("trace-correlation", [0, "preview", 0, "cells", 0, 1], "#222222"),
+            ("trace-correlation", [0, "preview", 0, "points", 0], [-1, 0.5]),
+            ("trace-correlation", [0, "preview", 0, "points", 0], [0, 1.01]),
+            ("trace-correlation", [0, "layers", 0, "x_labels"], ["only"]),
+            ("trace-bubble", [0, "preview", 0, "points", 0], [0, None]),
+            ("trace-bubble", [0, "preview", 0, "points", 0], [0, -0.1]),
+            ("trace-bubble", [0, "layers", 0, "y_labels"], []),
             ("combine", ["chains", 0, "retained"], -1),
             ("annotate", [0, "support"], 1.01),
             ("treetrace", ["chains", 0, "first", "state"], 0.5),
@@ -555,9 +868,25 @@ class Audit:
             ("workspace", [0, "workspace", "segments", 0, 0, 0], 0),
             ("workspace", [0, "workspace", "density_reason"], "not available"),
             ("workspace", [0, "workspace", "summary", "rhat_reason"], "unexpected"),
+            ("workspace", [0, "workspace", "summary", "median"], absent),
+            ("workspace", [0, "workspace", "summary", "sd"], -0.001),
+            ("workspace", [0, "workspace", "summary", "mcse"], absent),
             ("workspace", [0, "diagnostics", "state_ranges", 1, 0], 0),
             ("workspace", [1, "workspace", "summary"], None),
             ("workspace-index", [0, "ess_reason"], "unexpected"),
+            ("workspace-index", [0, "chains"], []),
+            ("workspace-index", [0, "median"], absent),
+            ("workspace-index", [0, "chains", 0, "raw_count"], -1),
+            ("workspace-index", [0, "chains", 0, "raw_last_state"], 9000),
+            ("workspace-index", [0, "chains", 1, "chain"], 1),
+            ("workspace-index", [0, "chains", 0, "burnin"], absent),
+            ("workspace-index", [0, "chains", 0, "retained"], 0),
+            ("workspace-index", [0, "chains", 0, "mcse"], -0.5),
+            ("workspace-index", [0, "chains", 0, "ess_reason"], "unexpected"),
+            ("workspace-typed", [2, "hpd95"], [0, 0]),
+            ("workspace-typed", [3, "chains", 0, "mean"], 1),
+            ("workspace-window", [0, "workspace", "summary"], absent),
+            ("workspace-window", [2, "diagnostics"], absent),
             ("workspace-zero", [0, "first_state"], 0),
             ("workspace-zero", [0, "workspace", "first_retained_state"], "0"),
             ("workspace-zero", [0, "workspace", "summary", "hpd95"], [1, 3]),
@@ -567,12 +896,18 @@ class Audit:
             parent = obj
             for part in path[:-1]:
                 parent = parent[part]
-            parent[path[-1]] = value
+            if value is absent:
+                del parent[path[-1]]
+            else:
+                parent[path[-1]] = value
             action = "analyse" if key == "missing" else key
-            if key.startswith("workspace"):
+            if key.startswith(("workspace", "trace-")):
                 action = "trace"
             self.validate(action, obj, str(path), False)
             self.validate("result", obj, str(path), False)
+        too_many = self.results["workspace-window"] + self.results["workspace"]
+        self.validate("trace", too_many, "ninth workspace column", False)
+        self.validate("result", too_many, "ninth workspace column", False)
         service = {"stage": "read rows", "done": 1, "total": None}
         self.validate("progress", service, "open-ended phase")
         self.validate("progress", {**service, "done": -1}, "negative counter", False)
@@ -593,6 +928,8 @@ class Audit:
         self.migration()
         self.variants()
         self.workspace()
+        self.window()
+        self.panels()
         self.invalid_requests()
         self.invalid_results()
         require(self.report["executable_sha256"] == digest(self.exe),

@@ -40,6 +40,9 @@
       "properties": {
         "workspace": {"$ref": "#/$defs/switch"},
         "workspace-index": {"$ref": "#/$defs/switch"},
+        "workspace-columns": {"$ref": "#/$defs/switch"},
+        "workspace-range": {"type": "string", "pattern": "^[+-]?[0-9]+\\.\\.[+-]?[0-9]+$"},
+        "pool-marginals": {"$ref": "#/$defs/switch"},
         "column-batch": {"$ref": "#/$defs/unsignedText"},
         "recursive": {"$ref": "#/$defs/switch"},
         "independent": {"$ref": "#/$defs/switch"},
@@ -116,6 +119,17 @@
         "x-range": {"type": "string"},
         "y-range": {"type": "string"},
         "style": {"enum": ["line", "points", "cross"]},
+        "numeric-kde": {"$ref": "#/$defs/switch"},
+        "plot-slots": {
+          "type": "string",
+          "pattern": "^\\+?0*[1-9][0-9]*(,\\+?0*[1-9][0-9]*)*$",
+          "description": "Distinct positive slots in input order. The CLI checks count and uniqueness."
+        },
+        "plot-columns": {
+          "type": "string",
+          "pattern": "^\\+?0*[1-9][0-9]*/\\+?0*[1-9][0-9]*$",
+          "description": "One-based start and total column count. The CLI checks that the requested page fits."
+        },
         "group-by": {"enum": ["trace", "file", "both"]},
         "group-style": {"enum": ["box", "violin", "interval"]},
         "legend": {
@@ -352,126 +366,119 @@
     },
     {
       "if": {
+        "required": ["options"],
         "properties": {
           "options": {
-            "properties": {
-              "workspace": {
-                "const": "true"
-              }
-            },
-            "required": [
-              "workspace"
+            "anyOf": [
+              {"required": ["workspace-range"]},
+              {"required": ["workspace-columns"], "properties": {"workspace-columns": {"const": "true"}}}
             ]
           }
-        },
-        "required": [
-          "options"
-        ]
+        }
+      },
+      "then": {"properties": {"options": {"required": ["workspace"], "properties": {"workspace": {"const": "true"}}}}}
+    },
+    {
+      "if": {
+        "required": ["options"],
+        "properties": {"options": {"required": ["workspace"], "properties": {"workspace": {"const": "true"}}}}
       },
       "then": {
+        "required": ["columns"],
         "properties": {
-          "action": {
-            "const": "trace"
-          },
-          "format": {
-            "const": "json"
-          },
-          "columns": {
-            "minItems": 1,
-            "maxItems": 1
-          },
+          "action": {"const": "trace"},
+          "format": {"const": "json"},
+          "columns": {"minItems": 1, "maxItems": 8, "uniqueItems": true},
           "options": {
             "properties": {
-              "panel": {
-                "const": "trace"
-              },
-              "workspace-index": {
-                "const": "false"
-              },
+              "panel": {"enum": ["trace", "density"]},
+              "workspace-index": {"const": "false"},
               "preview-width": {
                 "type": "string",
                 "pattern": "^\\+?0*([4-9]|[1-9][0-9]{1,2}|1[0-9]{3}|20[0-3][0-9]|204[0-8])$"
-              }
+              },
+              "density-grid": {"type": "string", "pattern": "^\\+?0*(64|128|256|512|1024|2048|4096|8192|16384|32768|65536)$"}
             },
             "propertyNames": {
-              "not": {
-                "enum": [
-                  "combined",
-                  "independent",
-                  "short",
-                  "oneline",
-                  "tag",
-                  "marginal",
-                  "fields",
-                  "diagnostic-step",
-                  "column-batch"
-                ]
-              }
+              "not": {"enum": ["combined", "independent", "short", "oneline", "tag", "marginal", "fields", "diagnostic-step", "column-batch"]}
             }
           }
         },
-        "required": [
-          "columns"
-        ]
+        "if": {"properties": {"columns": {"minItems": 2}}, "required": ["columns"]},
+        "then": {
+          "properties": {
+            "options": {
+              "required": ["workspace-columns"],
+              "properties": {"workspace-columns": {"const": "true"}, "panel": {"const": "trace"}},
+              "propertyNames": {"not": {"enum": ["svg", "pdf", "panel-data", "raw-trace", "selected-trace", "rename"]}}
+            }
+          }
+        }
       }
     },
     {
       "if": {
-        "properties": {
-          "options": {
-            "properties": {
-              "workspace-index": {
-                "const": "true"
-              }
-            },
-            "required": [
-              "workspace-index"
-            ]
-          }
-        },
-        "required": [
-          "options"
-        ]
+        "required": ["options"],
+        "properties": {"options": {"required": ["workspace-index"], "properties": {"workspace-index": {"const": "true"}}}}
       },
       "then": {
         "properties": {
-          "action": {
-            "const": "trace"
-          },
-          "format": {
-            "const": "json"
-          },
+          "action": {"const": "trace"},
+          "format": {"const": "json"},
+          "columns": {"uniqueItems": true},
           "options": {
             "properties": {
-              "panel": {
-                "const": "trace"
-              },
-              "workspace": {
-                "const": "false"
-              }
+              "panel": {"const": "trace"},
+              "workspace": {"const": "false"},
+              "column-batch": {"type": "string", "pattern": "^\\+?0*[1-9][0-9]*$"}
             },
             "propertyNames": {
               "not": {
                 "enum": [
-                  "combined",
-                  "independent",
-                  "short",
-                  "oneline",
-                  "tag",
-                  "marginal",
-                  "fields",
-                  "diagnostic-step",
-                  "svg",
-                  "pdf",
-                  "panel-data",
-                  "raw-trace",
-                  "selected-trace",
-                  "rename"
+                  "combined", "independent", "short", "oneline", "tag", "marginal", "fields", "diagnostic-step",
+                  "svg", "pdf", "panel-data", "raw-trace", "selected-trace", "rename"
                 ]
               }
             }
           }
         }
+      }
+    },
+    {
+      "if": {
+        "required": ["options"],
+        "properties": {
+          "options": {
+            "anyOf": [
+              {"required": ["pool-marginals"], "properties": {"pool-marginals": {"const": "true"}}},
+              {"required": ["plot-columns"]}
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "action": {"const": "trace"},
+          "options": {
+            "required": ["panel"],
+            "properties": {
+              "panel": {"enum": ["density", "kde", "histogram", "box", "violin", "interval", "estimates"]},
+              "workspace": {"const": "false"},
+              "workspace-index": {"const": "false"},
+              "combined": {"const": "false"}
+            },
+            "if": {"required": ["pool-marginals"], "properties": {"pool-marginals": {"const": "true"}}},
+            "then": {
+              "properties": {
+                "independent": {"const": "false"},
+                "short": {"const": "false"},
+                "oneline": {"const": "false"}
+              }
+            }
+          }
+        },
+        "if": {"properties": {"options": {"required": ["plot-columns"]}}},
+        "then": {"required": ["columns"], "properties": {"columns": {"minItems": 1}}}
       }
     },
     {

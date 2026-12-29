@@ -135,6 +135,24 @@
       "additionalProperties": false,
       "required": ["state", "ess", "diagnostics"]
     },
+    "plotColor": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
+    "paint": {
+      "type": "object",
+      "properties": {
+        "color": {"$ref": "#/$defs/plotColor"},
+        "dash": {"enum": ["none", "7 3", "2 3", "9 3 2 3", "5 2 2 2", "12 4"]},
+        "alpha": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "required": ["color", "dash", "alpha"],
+      "additionalProperties": false
+    },
+    "cellPaint": {
+      "type": "array",
+      "description": "Cell fill and contrasting text colour, in the same order as the preview points.",
+      "prefixItems": [{"$ref": "#/$defs/plotColor"}, {"enum": ["#000000", "#ffffff"]}],
+      "items": false,
+      "minItems": 2
+    },
     "preview": {
       "type": "array",
       "items": {
@@ -143,17 +161,36 @@
           "label": {"type": "string"},
           "points": {
             "type": "array",
+            "maxItems": 32768,
             "items": {
               "type": "array",
-              "prefixItems": [{"type": ["number", "null"]}, {"type": ["number", "null"]}],
+              "prefixItems": [{"type": "number"}, {"type": ["number", "null"]}],
               "items": false,
               "minItems": 2
             }
-          }
+          },
+          "paint": {"$ref": "#/$defs/paint"},
+          "cells": {"type": ["array", "null"], "items": {"$ref": "#/$defs/cellPaint"}, "minItems": 1, "maxItems": 32768}
         },
         "additionalProperties": false,
-        "required": ["label", "points"]
+        "required": ["label", "points", "paint", "cells"],
+        "if": {"properties": {"cells": {"const": null}}},
+        "then": {"properties": {"points": {"maxItems": 16384, "items": {"items": {"type": "number"}}}}},
+        "else": {
+          "properties": {
+            "points": {
+              "minItems": 1,
+              "items": {
+                "prefixItems": [
+                  {"type": "integer", "minimum": 0},
+                  {"type": ["number", "null"], "minimum": -1, "maximum": 1}
+                ]
+              }
+            }
+          }
+        }
       },
+      "minItems": 1,
       "maxItems": 64
     },
     "layer": {
@@ -161,12 +198,16 @@
       "properties": {
         "chain": {"type": "integer", "minimum": 0},
         "label": {"type": "string"},
-        "kind": {"type": "string", "minLength": 1},
+        "kind": {
+          "enum": ["trace", "acf", "diagnostics", "bar", "histogram", "kde", "violin", "box", "interval", "scatter", "bubble", "correlation"]
+        },
         "column": {"type": "string"},
         "group": {"type": ["string", "null"]},
         "count": {"type": "integer", "minimum": 0},
         "points": {"type": "integer", "minimum": 0},
         "preview_count": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "x_labels": {"type": "array", "items": {"type": "string"}},
+        "y_labels": {"type": "array", "items": {"type": "string"}},
         "source_chains": {"type": "array", "items": {"type": "integer", "minimum": 1}},
         "width": {"type": ["number", "null"]},
         "bandwidth": {"type": ["number", "null"]},
@@ -194,6 +235,29 @@
         "state_origin": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+$"}, {"type": "null"}]}
       },
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "correlation"}}},
+          "then": {
+            "properties": {
+              "x_labels": {"minItems": 2}, "y_labels": {"minItems": 2}, "source_chains": {"minItems": 2}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "bubble"}}},
+          "then": {
+            "properties": {
+              "x_labels": {"minItems": 1}, "y_labels": {"minItems": 1},
+              "source_chains": {"minItems": 2, "maxItems": 2}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"kind": {"const": "bar"}}},
+          "then": {"properties": {"x_labels": {"minItems": 1}}}
+        }
+      ],
       "required": [
         "chain",
         "label",
@@ -203,6 +267,8 @@
         "count",
         "points",
         "preview_count",
+        "x_labels",
+        "y_labels",
         "source_chains",
         "width",
         "bandwidth",
@@ -409,6 +475,7 @@
         "panel": ["preview", "layers"],
         "layers": ["panel"],
         "preview": ["panel"],
+        "preview_omitted_layers": ["panel"],
         "runtime_seconds": ["runtime_source", "ess_per_hour"]
       },
       "allOf": [
@@ -536,6 +603,35 @@
             ]
           },
           "then": {"required": ["warnings"], "properties": {"warnings": {"minItems": 1}}}
+        },
+        {
+          "if": {"required": ["layers"], "properties": {"layers": {"minItems": 65}}},
+          "then": {"required": ["preview_omitted_layers"], "properties": {"preview": {"minItems": 64}}},
+          "else": {"not": {"required": ["preview_omitted_layers"]}}
+        },
+        {
+          "if": {"required": ["panel"], "properties": {"panel": {"enum": ["correlation", "bubble"]}}},
+          "then": {
+            "properties": {"preview": {"items": {"properties": {"cells": {"type": "array"}}}}},
+            "if": {"properties": {"panel": {"const": "bubble"}}},
+            "then": {
+              "properties": {
+                "layers": {"items": {"properties": {"kind": {"const": "bubble"}}}},
+                "preview": {
+                  "items": {
+                    "properties": {
+                      "points": {"items": {"prefixItems": [true, {"type": "number", "minimum": 0, "maximum": 1}]}}
+                    }
+                  }
+                }
+              }
+            },
+            "else": {"properties": {"layers": {"items": {"properties": {"kind": {"const": "correlation"}}}}}}
+          },
+          "else": {
+            "if": {"required": ["panel"], "properties": {"panel": {"not": {"const": "joint"}}}},
+            "then": {"properties": {"preview": {"items": {"properties": {"cells": {"const": null}}}}}}
+          }
         }
       ],
       "required": ["chain", "column", "kind", "compat", "compat_version", "filter", "count"]
@@ -562,13 +658,41 @@
       },
       "maxItems": 8192
     },
+    "noEstimates": {
+      "properties": {
+        "mean": {"const": null},
+        "median": {"const": null},
+        "sd": {"const": null},
+        "mcse": {"const": null},
+        "hpd95": {"const": null},
+        "ess": {"const": null},
+        "rhat": {"const": null}
+      }
+    },
+    "scalarChecks": {
+      "required": ["count", "mean", "median", "sd", "mcse", "hpd95", "ess", "ess_reason"],
+      "allOf": [
+        {
+          "if": {"properties": {"ess": {"const": null}}},
+          "then": {"properties": {"ess_reason": {"type": "string", "minLength": 1}}},
+          "else": {"properties": {"ess_reason": {"const": null}}}
+        },
+        {
+          "if": {"properties": {"count": {"const": 0}}},
+          "then": {"$ref": "#/$defs/noEstimates"}
+        }
+      ]
+    },
     "workspaceOverview": {
       "type": "object",
       "properties": {
         "count": {"type": "integer", "minimum": 0},
         "mean": {"type": ["number", "null"]},
+        "median": {"type": ["number", "null"]},
+        "sd": {"type": ["number", "null"], "minimum": 0},
+        "mcse": {"type": ["number", "null"], "minimum": 0},
         "hpd95": {"anyOf": [{"$ref": "#/$defs/interval"}, {"type": "null"}]},
-        "ess": {"type": ["number", "null"]},
+        "ess": {"type": ["number", "null"], "minimum": 0},
         "ess_method": {"type": "string", "minLength": 1},
         "ess_reason": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
         "rhat": {"type": ["number", "null"]},
@@ -577,39 +701,13 @@
         "warnings": {"$ref": "#/$defs/warnings"}
       },
       "additionalProperties": false,
-      "required": [
-        "count",
-        "mean",
-        "hpd95",
-        "ess",
-        "ess_method",
-        "ess_reason",
-        "rhat",
-        "rhat_method",
-        "rhat_reason",
-        "warnings"
-      ],
+      "required": ["ess_method", "rhat", "rhat_method", "rhat_reason", "warnings"],
       "allOf": [
+        {"$ref": "#/$defs/scalarChecks"},
         {
-          "if": {"properties": {"ess": {"const": null}}, "required": ["ess"]},
-          "then": {"properties": {"ess_reason": {"type": "string", "minLength": 1}}},
-          "else": {"properties": {"ess_reason": {"const": null}}}
-        },
-        {
-          "if": {"properties": {"rhat": {"const": null}}, "required": ["rhat"]},
+          "if": {"properties": {"rhat": {"const": null}}},
           "then": {"properties": {"rhat_reason": {"type": "string", "minLength": 1}}},
           "else": {"properties": {"rhat_reason": {"const": null}}}
-        },
-        {
-          "if": {"properties": {"count": {"const": 0}}},
-          "then": {
-            "properties": {
-              "mean": {"const": null},
-              "hpd95": {"const": null},
-              "ess": {"const": null},
-              "rhat": {"const": null}
-            }
-          }
         }
       ]
     },
@@ -883,9 +981,38 @@
     },
     "workspaceRows": {
       "type": "array",
+      "description": "Each selected column starts with chain 1 and its pooled summary. Up to eight columns per request.",
       "minItems": 1,
-      "prefixItems": [{"allOf": [{"$ref": "#/$defs/workspaceRow"}, {"properties": {"chain": {"const": 1}}}]}],
-      "items": {"allOf": [{"$ref": "#/$defs/workspaceRow"}, {"properties": {"chain": {"minimum": 2}}}]}
+      "prefixItems": [{"$ref": "#/$defs/workspaceRow", "properties": {"chain": {"const": 1}}}],
+      "items": {"$ref": "#/$defs/workspaceRow"},
+      "contains": {"properties": {"chain": {"const": 1}}, "required": ["chain"]},
+      "minContains": 1,
+      "maxContains": 8
+    },
+    "workspaceIndexChain": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 1},
+        "raw_last_state": {"$ref": "#/$defs/exactState"},
+        "raw_count": {"type": "integer", "minimum": 1},
+        "burnin": {"$ref": "#/$defs/workspaceRow/properties/burnin"},
+        "removed": {"type": "integer", "minimum": 0},
+        "retained": {"type": "integer", "minimum": 0},
+        "count": {"$ref": "#/$defs/workspaceOverview/properties/count"},
+        "mean": {"$ref": "#/$defs/workspaceOverview/properties/mean"},
+        "median": {"$ref": "#/$defs/workspaceOverview/properties/median"},
+        "sd": {"$ref": "#/$defs/workspaceOverview/properties/sd"},
+        "mcse": {"$ref": "#/$defs/workspaceOverview/properties/mcse"},
+        "hpd95": {"$ref": "#/$defs/workspaceOverview/properties/hpd95"},
+        "ess": {"$ref": "#/$defs/workspaceOverview/properties/ess"},
+        "ess_reason": {"$ref": "#/$defs/workspaceOverview/properties/ess_reason"}
+      },
+      "additionalProperties": false,
+      "required": ["chain", "raw_last_state", "raw_count", "burnin", "removed", "retained"],
+      "allOf": [
+        {"$ref": "#/$defs/scalarChecks"},
+        {"if": {"properties": {"retained": {"const": 0}}}, "then": {"properties": {"count": {"const": 0}}}}
+      ]
     },
     "workspaceIndex": {
       "type": "array",
@@ -894,18 +1021,29 @@
         "properties": {
           "column": {"type": "string", "minLength": 1},
           "kind": {"$ref": "#/$defs/parameter/properties/kind"},
-          "count": {"type": "integer", "minimum": 0},
-          "ess": {"type": ["number", "null"]},
-          "ess_method": {"type": "string", "minLength": 1},
-          "ess_reason": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]}
+          "count": {"$ref": "#/$defs/workspaceOverview/properties/count"},
+          "mean": {"$ref": "#/$defs/workspaceOverview/properties/mean"},
+          "median": {"$ref": "#/$defs/workspaceOverview/properties/median"},
+          "sd": {"$ref": "#/$defs/workspaceOverview/properties/sd"},
+          "mcse": {"$ref": "#/$defs/workspaceOverview/properties/mcse"},
+          "hpd95": {"$ref": "#/$defs/workspaceOverview/properties/hpd95"},
+          "ess": {"$ref": "#/$defs/workspaceOverview/properties/ess"},
+          "ess_method": {"$ref": "#/$defs/workspaceOverview/properties/ess_method"},
+          "ess_reason": {"$ref": "#/$defs/workspaceOverview/properties/ess_reason"},
+          "chains": {
+            "type": "array",
+            "minItems": 1,
+            "prefixItems": [{"$ref": "#/$defs/workspaceIndexChain", "properties": {"chain": {"const": 1}}}],
+            "items": {"$ref": "#/$defs/workspaceIndexChain", "properties": {"chain": {"minimum": 2}}}
+          }
         },
         "additionalProperties": false,
-        "required": ["column", "kind", "count", "ess", "ess_method", "ess_reason"],
+        "required": ["column", "kind", "ess_method", "chains"],
         "allOf": [
+          {"$ref": "#/$defs/scalarChecks"},
           {
-            "if": {"properties": {"ess": {"const": null}}, "required": ["ess"]},
-            "then": {"properties": {"ess_reason": {"type": "string", "minLength": 1}}},
-            "else": {"properties": {"ess_reason": {"const": null}}}
+            "if": {"properties": {"kind": {"enum": ["boolean", "categorical"]}}},
+            "then": {"$ref": "#/$defs/noEstimates", "properties": {"chains": {"items": {"$ref": "#/$defs/noEstimates"}}}}
           }
         ]
       },
@@ -913,7 +1051,7 @@
     },
     "trace": {
       "oneOf": [{"$ref": "#/$defs/analyse"}, {"$ref": "#/$defs/workspaceRows"}, {"$ref": "#/$defs/workspaceIndex"}],
-      "description": "Conventional trace rows, single-parameter workspace rows, or per-parameter classic ESS."
+      "description": "Conventional trace rows, grouped workspace snapshots, or per-column summaries with per-chain statistics."
     },
     "combine": {
       "type": "object",
@@ -1343,7 +1481,7 @@
           "filter": {"type": ["string", "null"]},
           "warnings": {"$ref": "#/$defs/warnings"},
           "points": {"type": "array", "minItems": 1},
-          "preview": {"$ref": "#/$defs/preview"}
+          "preview": {"$ref": "#/$defs/preview", "items": {"properties": {"cells": {"const": null}}}}
         },
         "additionalProperties": false,
         "if": {"properties": {"model": {"const": "time-density"}}, "required": ["model"]},

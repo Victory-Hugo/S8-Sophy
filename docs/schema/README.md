@@ -76,11 +76,47 @@ def validate_result(action, value):
 ```
 
 - `analyse` 和 `trace` 返回统计行数组。链编号从 1 开始，`combined=true` 的合并统计行用 0。`raw`、`removed`、`retained` 和 `count` 依次表示原始行数、烧入移除行数、选择后行数和该列有效值数。`first_index` 与 `last_index` 从 0 开始。`act_unit` 给出自相关时间单位。步长变化时请查看 `irregular`、`input_step` 和 `step_states`。`state_origin` 是轨迹图横坐标减去的原始状态基准。统计计算使用完整保留序列，`preview` 可缩减点数。
-- `trace --workspace --column x` 返回 `workspaceRows`。每行保留统计值并附上带精确状态字符串的分段轨迹和密度，首行的 `workspace.summary` 汇总多链，`diagnostics` 记录跨链诊断的采用范围。零保留或缺列时明确返回空值和原因。独立的 `trace --workspace-index` 返回 `workspaceIndex` 参数列表和各链经典 ESS 之和。两者只支持 JSON。示例、算法和传输上限见[参数轨迹工作区](../trace-workspace.md)。
+- `trace --workspace` 返回按参数和链排序的 `workspaceRows`。独立的 `trace --workspace-index` 返回 `workspaceIndex`，适合填充 Tracer 参数表和文件列表。这两种模式只支持 JSON。示例、算法和传输上限见[参数轨迹工作区](../trace-workspace.md)。
 - `combine` 启用 `"preview":"true"` 且格式为 `json` 时返回逐链摘要。直接合并会写日志或树数据流。即使选择 `--format json` 也要显式启用预览才能把主输出当作 JSON 读取。
 - `annotate` 通常按分支返回数组，`clade` 存后代标签。紧凑格式使用 `taxon` 或 `children` 和分支 `id`。`height` 和 `length` 在不属于目标树的分支上可为空。`attributes` 和 `edge_attributes` 按输入属性名扩展。`treetrace` 返回一个对象，`chains` 记录链内诊断，`between` 记录链间计数，`clades` 记录分支频率。两个树命令的服务查询返回服务类型、名称、实现名组成的三元组数组。
 - `demography` 每条链、每个模型分别报告时间网格、单位、输入映射和 `points`。常规网格的空点没有均值和分位数。`time-density` 用 `mean` 表示概率密度，空区间的密度为 0，`median`、`lower` 和 `upper` 均为 `null`。
 - `monitor` 每帧含 `chains`、`parameters` 和 `cutoffs`。使用 `--follow` 时按换行分帧，每行独立校验。`generation` 标记帧次序。`observed_seconds` 是当前监控进程的已运行时间。`elapsed_seconds` 是用户给出的保留样本时长，缺失时 `ess_per_hour` 为空。跟踪输入异常请检查单链 `status`、`error` 和 `pairing`。指定 `--curve-points N` 时，选择末状态最大的保留链，从其中抽取最多 N 个实际诊断截止状态，包含最后的保留状态。每个截止点使用相应完整前缀。N 的范围为 1 到 512，与 `--curve-every` 互斥。
+
+### Tracer 工作区和参数表
+
+以下两条命令使用相同的选择条件，分别读取参数表和图形。第一条每批只投影一列，第二条同时查看两列在指定原始状态区间内的轨迹。
+
+```sh
+target/release/sophy trace --workspace-index --column-batch 1 --threads 1 \
+  --burnin-samples 0 --column theta --column flat docs/examples/missing.tsv
+target/release/sophy trace --workspace --workspace-columns --threads 1 \
+  --burnin-samples 0 --column theta --column flat --workspace-range 0..60 docs/examples/missing.tsv
+```
+
+- `--workspace-index` 每列返回一条记录。未指定列时沿用第一条链的表头顺序。每条记录的 `chains` 按输入顺序给出 `chain`、`raw_count`、十进制字符串 `raw_last_state`、生效的 `burnin`、`removed` 和 `retained`。每链和每列均有 `count`、`mean`、`median`、`sd`、`mcse`、`hpd95`、`ess`、`ess_reason`。只有列级附上 `ess_method`。
+- `--workspace` 要求显式选择一列。加 `--workspace-columns` 后可重复给出一至八个不同的 `--column`。结果先按列的请求顺序排列，同一列再按链号排列。每列的 `chain=1` 行含 `workspace.summary`、`diagnostics` 和 `ess_sum`，其余链只返回各自结果。单列可以选择 `--panel density` 导出密度图。多列图形文件用普通 `trace` 面板导出。
+- `--workspace-range START..END` 接受带符号的原始整数状态，包含两端，可以只查看一个状态，如 `--workspace-range 5000..5000`。它只限制 `burnin_segments` 和 `segments` 的取点范围。全域 `state_min`、`state_max`，保留样本、密度和统计量保持不变。状态字符串可超过 JavaScript 安全整数范围，接收方应按原值保存。
+- 工作区的 `workspace.summary` 与索引的列级统计使用同一批有效样本。合并均值、中位数、样本标准差和 HPD 使用全部有效观测值。独立链的均值 MCSE 按各链有效样本量占比加权，取加权误差平方和的平方根。经典 ESS 按链相加。链级指标不可用时请保留空值，查看 `ess_reason` 和工作区警告。跨链诊断使用范围见 `diagnostics.state_ranges`。
+
+### 绘图预览和分批请求
+
+```sh
+target/release/sophy trace --panel density --column x --pool-marginals --threads 1 \
+  --burnin-samples 0 tests/fixtures/inputs/stats10.log tests/fixtures/inputs/stats20.log
+target/release/sophy trace --panel trace --column x --plot-slots 2,7 --threads 1 \
+  --burnin-samples 0 tests/fixtures/inputs/stats10.log tests/fixtures/inputs/stats20.log
+```
+
+第一条命令保留两条链的统计行，追加 `chain=0` 的合并行。图层只绘制 30 个样本的合并分布。`--pool-marginals` 支持 `density`、`kde`、`histogram`、`box`、`violin`、`interval` 和 `estimates`。这种合并不假定跨链存在统一时间顺序，合并数值行的 ACT、ESS、MCSE 均为 `null` 并附警告。需要各链 ESS 之和时使用工作区或参数索引。
+
+第二条命令让两个文件保持原链 2 和链 7 的图例、颜色与线型。数据行的 `chain` 仍为 1 和 2。`--plot-slots` 按输入顺序提供互不重复的正整数，每文件一个。边际图按参数分批时可用 `--plot-columns START/TOTAL` 保持全选时的图层配色，例如第 9 至 11 列写作 `--plot-columns 9/11`，并显式传入这三列。起点从 1 开始，不能超出总列数。`--numeric-kde` 在 `density` 面板将整数参数绘成数值密度曲线，保留整型推断、频数表和全部统计量。
+
+普通轨迹面板首行的 `layers` 列出所有图层，包括原始点数和 `x_labels`、`y_labels`。`preview` 最多包含前 64 个图层，超过上限时 `preview_omitted_layers` 给出省略数量。每个预览的 `paint` 提供十六进制 `color`、线型 `dash` 和透明度 `alpha`，并与正式矢量图共用配色。普通曲线的 `points` 使用 `[x,y]`，`cells` 为 `null`。矩阵和气泡图的 `cells` 与预览点一一对应，每项为填充色和文字颜色组成的二元数组。
+
+| 图层 | `points` 中的一个点 | 索引与缺失值 |
+|---|---|---|
+| `correlation` | `[index, r]` | `index = 行号 × 列数 + 列号`。从 0 开始。常量或缺少成对观测值可使 `r` 为 `null`，应显示为不可用 |
+| `bubble` | `[index, probability]` | `index = x 序号 × y 标签数 + y 序号`。概率为 0 表示该组合未出现 |
 
 ### 空值与精度
 
@@ -112,4 +148,4 @@ target/release/sophy analyse --format json --burnin-samples 0 --missing error do
 python3 tools/check_schemas.py --exe target/release/sophy --out reports/evidence/schema
 ```
 
-检查程序会核对模式、实际选项表、全部示例、配置迁移、CLI 覆盖、冻结快照、工作区及其索引的一致性、监控截止范围、异常退出、缺失原因和多个刻意破坏的结果。每次重放比较完整 JSON，只忽略监控的 `observed_seconds`。`summary.json` 保存输入与程序 SHA-256、逐命令参数、退出码、输出摘要和各项计数。进度事件数可能受调度影响。模式只约束结构与可表达的局部条件，不能单独证明统计值、计数总和、拓扑对应关系或数值精度正确。
+检查程序会核对模式、实际选项表、全部示例、配置迁移、CLI 覆盖、冻结快照、工作区及其索引的一致性、监控截止范围、异常退出、缺失原因和多个刻意破坏的结果。额外的合成日志覆盖超大整数状态、精确缩放、局部极值、多参数分页、合并分布、整型 KDE、矢量图配色、相关矩阵空值和气泡图的零概率。每次重放比较完整 JSON，只忽略监控的 `observed_seconds`。`summary.json` 保存输入与程序 SHA-256、逐命令参数、退出码、输出摘要和各项计数。进度事件数可能受调度影响。模式只约束结构与可表达的局部条件，不能单独证明统计值、计数总和、拓扑对应关系或数值精度正确。

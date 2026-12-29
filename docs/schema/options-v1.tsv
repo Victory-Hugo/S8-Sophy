@@ -1,6 +1,9 @@
 action	name	value	help
 analyse	workspace		Trace JSON for one parameter with exact states, burn-in, density and pooled summary
-analyse	workspace-index		Trace JSON with the sum of per-chain classic ESS for each selected parameter
+analyse	workspace-index		Trace JSON with scalar summaries for each chain and the pooled sample
+analyse	workspace-columns		With workspace, emit up to eight parameters in column then chain order
+analyse	workspace-range	START..END	Inclusive integer state window for drawing only, preserving full statistics
+analyse	pool-marginals		Plot pooled marginals only without assuming a joint state grid
 analyse	column-batch	N	Read at most N parameters per pass for exact low-memory reports
 analyse	recursive		Discover .log, .txt and gzip logs recursively in lexical order
 analyse	independent		Separate reports for inputs with different parameter sets
@@ -58,6 +61,9 @@ analyse	title	TITLE	Chart title
 analyse	x-range	MIN..MAX	Visible horizontal bounds
 analyse	y-range	MIN..MAX	Visible vertical bounds
 analyse	style	MARK	Line or points on traces, cross or points on scatter plots
+analyse	numeric-kde		Plot integer parameters as numeric curves on density panels
+analyse	plot-slots	N,...	Persistent chain colours in input order, one positive slot per file
+analyse	plot-columns	START/TOTAL	Preserve parameter colours on a marginal page, starting at one
 analyse	group-by	KEY	Colour by trace (default), file or both
 analyse	group-style	STYLE	Interval and grouped distributions as box, violin or interval
 analyse	legend	POSITION	none, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left
@@ -129,7 +135,10 @@ combine	particles	N	Number of particle subdirectories for --particle-dir
 combine	discover		Find chain.log or --trees chain.trees under input directories
 combine	categorical	NAMES	Comma-separated log columns to treat as labels, even for numeric codes
 demography	workspace		Trace JSON for one parameter with exact states, burn-in, density and pooled summary
-demography	workspace-index		Trace JSON with the sum of per-chain classic ESS for each selected parameter
+demography	workspace-index		Trace JSON with scalar summaries for each chain and the pooled sample
+demography	workspace-columns		With workspace, emit up to eight parameters in column then chain order
+demography	workspace-range	START..END	Inclusive integer state window for drawing only, preserving full statistics
+demography	pool-marginals		Plot pooled marginals only without assuming a joint state grid
 demography	column-batch	N	Read at most N parameters per pass for exact low-memory reports
 demography	recursive		Discover .log, .txt and gzip logs recursively in lexical order
 demography	independent		Separate reports for inputs with different parameter sets
@@ -187,6 +196,9 @@ demography	title	TITLE	Chart title
 demography	x-range	MIN..MAX	Visible horizontal bounds
 demography	y-range	MIN..MAX	Visible vertical bounds
 demography	style	MARK	Line or points on traces, cross or points on scatter plots
+demography	numeric-kde		Plot integer parameters as numeric curves on density panels
+demography	plot-slots	N,...	Persistent chain colours in input order, one positive slot per file
+demography	plot-columns	START/TOTAL	Preserve parameter colours on a marginal page, starting at one
 demography	group-by	KEY	Colour by trace (default), file or both
 demography	group-style	STYLE	Interval and grouped distributions as box, violin or interval
 demography	legend	POSITION	none, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left
@@ -217,7 +229,10 @@ monitor	cutoffs	JSON	Replay verified committed prefixes only
 monitor	snapshot-config	PATH	Write replay request for final snapshot, without outputs
 monitor	preview-points	N	Maximum point budget for chronological first/min/max/last display, default 200
 trace	workspace		Trace JSON for one parameter with exact states, burn-in, density and pooled summary
-trace	workspace-index		Trace JSON with the sum of per-chain classic ESS for each selected parameter
+trace	workspace-index		Trace JSON with scalar summaries for each chain and the pooled sample
+trace	workspace-columns		With workspace, emit up to eight parameters in column then chain order
+trace	workspace-range	START..END	Inclusive integer state window for drawing only, preserving full statistics
+trace	pool-marginals		Plot pooled marginals only without assuming a joint state grid
 trace	column-batch	N	Read at most N parameters per pass for exact low-memory reports
 trace	recursive		Discover .log, .txt and gzip logs recursively in lexical order
 trace	independent		Separate reports for inputs with different parameter sets
@@ -275,6 +290,9 @@ trace	title	TITLE	Chart title
 trace	x-range	MIN..MAX	Visible horizontal bounds
 trace	y-range	MIN..MAX	Visible vertical bounds
 trace	style	MARK	Line or points on traces, cross or points on scatter plots
+trace	numeric-kde		Plot integer parameters as numeric curves on density panels
+trace	plot-slots	N,...	Persistent chain colours in input order, one positive slot per file
+trace	plot-columns	START/TOTAL	Preserve parameter colours on a marginal page, starting at one
 trace	group-by	KEY	Colour by trace (default), file or both
 trace	group-style	STYLE	Interval and grouped distributions as box, violin or interval
 trace	legend	POSITION	none, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left
