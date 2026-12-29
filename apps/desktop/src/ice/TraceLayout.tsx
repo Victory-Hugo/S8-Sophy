@@ -1,4 +1,12 @@
-import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type UIEvent } from "react"
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type UIEvent,
+} from "react"
 import { create } from "zustand"
 import type { SortKey } from "./traceIndex"
 
@@ -66,6 +74,26 @@ export function resetTracerUI() {
 }
 export function clearScroll(key: string) {
   scrolls.delete(key)
+}
+
+// Reversing WebKit's animated End with Home can strand a chain viewport
+// one pixel from the edge. Jump only when the viewport itself has focus.
+// Plots inside it use these keys to inspect their first and last samples.
+export function jumpChainEdge(e: KeyboardEvent<HTMLDivElement>) {
+  const node = e.currentTarget
+  if (
+    (e.key !== "Home" && e.key !== "End") ||
+    e.target !== node ||
+    e.defaultPrevented ||
+    e.shiftKey ||
+    e.altKey ||
+    e.ctrlKey ||
+    e.metaKey ||
+    node.scrollHeight <= node.clientHeight
+  )
+    return
+  e.preventDefault()
+  node.scrollTo({ top: e.key === "Home" ? 0 : node.scrollHeight, behavior: "instant" })
 }
 
 // These keys identify a fixed number of panels, never individual log files

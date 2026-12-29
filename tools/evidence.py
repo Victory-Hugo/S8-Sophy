@@ -440,8 +440,11 @@ def gui_checks(env):
     for case,check in scroll['checks'].items():
         layout=check['layout']
         require(6<=layout['rail']<=16 and layout['focus']==layout['top']==0 and layout['extra']>25
+                and check['trips']==[[layout['extra'],0]]*8
                 and all(abs(check[key]-layout['extra'])<=1 for key in ('drag','end')),
                 'native chain scrolling '+case)
+    require(set(scroll['probes'])=={'light','dark'} and
+            all(0<=first<last for first,last in scroll['probes'].values()),'nested sample inspection')
     interaction=native['interaction']
     require(len(interaction['screens'])>=25 and interaction['drag']['deferred_until_release']
             and interaction['inputs']['retained']==8827 and interaction['inputs']['parameters']==77

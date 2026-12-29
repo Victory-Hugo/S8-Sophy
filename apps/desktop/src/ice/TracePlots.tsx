@@ -10,7 +10,7 @@ import {
   type PointerEvent,
 } from "react"
 import { useApp } from "@/lib/store"
-import { lanePositions, usePanelScroll, useTracerUI } from "./TraceLayout"
+import { jumpChainEdge, lanePositions, usePanelScroll, useTracerUI } from "./TraceLayout"
 import { useTraceBrush } from "./TraceZoom"
 import { drawingBudget } from "./traceZoom"
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
@@ -530,6 +530,7 @@ export const TracePlot = memo(function TracePlot({
         ref={element}
         data-overlay={overlay}
         {...brush.events}
+        onKeyDown={jumpChainEdge}
         onScroll={(e) => {
           const value = e.currentTarget.scrollTop
           if (!overlay) lanePositions.set(scrollKey, value)

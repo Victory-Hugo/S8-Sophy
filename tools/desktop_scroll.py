@@ -43,21 +43,42 @@ def exercise(ui, display, selector):
     app.wait(box+'.scrollTop >= '+str(start['extra']-1))
     dragged = geometry(app, selector)
     assert dragged['extra'] == start['extra'] and dragged['rail'] == start['rail']
-    # Set focus to test scrolling independently of traversal order. Both
-    # key presses use the actual X11 keyboard and the browser's own handler.
+    # Isolate scrolling from traversal order. Reverse as soon as the end
+    # is visible, since native smooth scrolling could strand Home at 1px.
     display.move(35, 42)
     app.js('document.querySelector(arguments[0]).focus({preventScroll:true})', selector)
     app.wait('document.activeElement === '+box)
     xdo('key', '--clearmodifiers', 'Home')
     app.wait(box+'.scrollTop === 0')
-    xdo('key', '--clearmodifiers', 'End')
-    app.wait(box+'.scrollTop >= '+str(start['extra']-1))
-    keyboard = geometry(app, selector)
-    xdo('key', '--clearmodifiers', 'Home')
-    app.wait(box+'.scrollTop === 0')
+    trips = []
+    for _ in range(8):
+        xdo('key', '--clearmodifiers', 'End')
+        app.wait(box+'.scrollTop >= '+str(start['extra']-1))
+        keyboard = geometry(app, selector)
+        xdo('key', '--clearmodifiers', 'Home')
+        app.wait(box+'.scrollTop === 0')
+        trips.append([keyboard['top'], geometry(app, selector)['top']])
     time.sleep(.25)
     assert start == geometry(app, selector), 'chain geometry changed'
-    return dict(layout=start, drag=dragged['top'], end=keyboard['top'])
+    assert trips == [[start['extra'], 0]] * 8
+    return dict(layout=start, drag=dragged['top'], end=keyboard['top'], trips=trips)
+
+
+def probe_samples(app):
+    """The plot itself must keep its existing first/last sample shortcuts."""
+    svg = 'document.querySelector(".ice-trace-row svg")'
+    spot = svg + """.querySelector('circle[r="3.5"]')"""
+    app.js(svg+'.focus({preventScroll:true})')
+    app.wait('document.activeElement === '+svg)
+    xdo('key', '--clearmodifiers', 'End')
+    app.wait(spot)
+    last = app.eval(spot+'.cx.baseVal.value')
+    assert app.eval('document.querySelector(".ice-trace-scroll").scrollTop===0')
+    xdo('key', '--clearmodifiers', 'Home')
+    app.wait(spot+'.cx.baseVal.value < '+str(last))
+    first = app.eval(spot+'.cx.baseVal.value')
+    assert app.eval('document.querySelector(".ice-trace-scroll").scrollTop===0')
+    return [first, last]
 
 
 def run(a):
@@ -69,7 +90,7 @@ def run(a):
         files, names, info = prepare(root, 'raw', a.burn)
         with sophy(root, files, names, a) as ui:
             app = ui.app
-            result = dict(driver_sha256=sha(Path(__file__)), input=info, checks={}, **ui.report())
+            result = dict(driver_sha256=sha(Path(__file__)), input=info, checks={}, probes={}, **ui.report())
             xdo('windowfocus', '--sync', find('Sophy'))
             hover(display, ui.rows()[1])
             display.click()
@@ -86,6 +107,8 @@ def run(a):
                     ui.check(1, 'trace')
                     assert app.eval("""Math.abs(document.querySelector('.ice-trace-scroll').clientWidth -
                         document.querySelector('.ice-trace-row svg').getBoundingClientRect().width) <= 1""")
+                result['probes'][mode] = probe_samples(app)
+                ui.check(1, 'trace')
     result['status'] = 'PASS'
     write(a.out/'summary.json', result)
     print('Native chain scrolling and numeric regression PASS', len(result['checks']))

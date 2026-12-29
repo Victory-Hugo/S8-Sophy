@@ -728,6 +728,33 @@ try {
     await openLogs(many.slice(0, count))
     await ready("x", count)
     const viewport = page.locator(".ice-trace-scroll")
+    if (count === 32) {
+      await viewport.focus()
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("End")
+        assert.ok(
+          await viewport.evaluate(
+            (el) => el.scrollTop > 0 && Math.abs(el.scrollTop + el.clientHeight - el.scrollHeight) <= 1,
+          ),
+        )
+        await page.keyboard.press("Home")
+        assert.equal(await viewport.evaluate((el) => el.scrollTop), 0)
+      }
+      const first = viewport.locator('[data-slot-id="1"] svg')
+      await first.focus()
+      await page.keyboard.press("End")
+      const end = Number(await first.locator('circle[r="3.5"]').getAttribute("cx"))
+      await page.keyboard.press("Home")
+      await wait(
+        (x) =>
+          Number(
+            document.querySelector('.ice-trace-row[data-slot-id="1"] circle[r="3.5"]')?.getAttribute("cx"),
+          ) < x,
+        end,
+      )
+      assert.equal(await viewport.evaluate((el) => el.scrollTop), 0)
+      await viewport.focus()
+    }
     await viewport.evaluate((el) => (el.scrollTop = el.scrollHeight))
     await wait((n) => document.querySelector(".ice-trace-row[data-slot-id='" + n + "']"), count)
     const rendered = await page.locator(".ice-trace-row").count()
