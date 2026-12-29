@@ -129,7 +129,14 @@ fn x_full(r: &Request, f: &Frame, rows: &[Value], w: &mut dyn Write) -> Result<(
     }
     writeln!(w)?;
     if warned {
-        writeln!(w, " * WARNING: low effective sample size (ESS below 100)")?
+        writeln!(
+            w,
+            " * WARNING: The results of this MCMC analysis may be invalid as "
+        )?;
+        writeln!(
+            w,
+            "            one or more statistics had very low effective sample sizes (ESS)"
+        )?
     }
     if let Some(name) = r.opt("marginal") {
         let m = &rows

@@ -1,0 +1,208 @@
+id	reference	entry	source	requirement
+UP-X-AN-INPUT	beastx-analyse	LogAnalyser INPUT.log	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:48-71	按原始列序报告统计量
+UP-X-AN-OUTPUT	beastx-analyse	LogAnalyser INPUT.log OUTPUT.txt	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:56-71	文件写入完整报告，Sophy 拒绝覆盖已有文件
+UP-X-AN-RECURSE	beastx-analyse	LogAnalyser DIRECTORY	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:97-132	目录逐文件报告，Sophy 采用词典序
+UP-X-AN-CHOOSER	beastx-analyse	LogAnalyser 无位置参数	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:245-268	每个文件使用本身列定义，独立报告
+UP-X-AN-DEFAULT	beastx-analyse	LogAnalyser report / implicit burn-in	8691cf47e94334cb0548aed45da269955d78422c:src/dr/inference/trace/TraceAnalysis.java:82-100	实际状态数除以采样步长得到丢弃条数
+UP-X-AN-BURNIN	beastx-analyse	LogAnalyser -burnin N	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196,220-224	步长 1000 时丢弃两条，超过链长时诊断失败
+UP-X-AN-LONG-BURNIN	beastx-analyse	LogAnalyser --burnin N	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196,220-224	步长 1000 时丢弃两条，超过链长时诊断失败
+UP-X-AN-B	beastx-analyse	LogAnalyser -b N	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196,220-224	步长 1000 时丢弃两条，超过链长时诊断失败
+UP-X-AN-SHORT-DEFAULT	beastx-analyse	LogAnalyser shortReport / implicit burn-in	8691cf47e94334cb0548aed45da269955d78422c:src/dr/inference/trace/TraceAnalysis.java:242-253	列均值、最低 ESS、末状态与规范文件标识
+UP-X-AN-SHORT	beastx-analyse	LogAnalyser -short	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:197,228	每文件一行，递归仅首文件打印表头
+UP-X-AN-LONG-SHORT	beastx-analyse	LogAnalyser --short	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:197,228	每文件一行，递归仅首文件打印表头
+UP-X-AN-S-COLLISION	beastx-analyse	LogAnalyser -s	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:197,200	原版 -short -s 按 stdErr 解释，使用明确选项重放
+UP-X-AN-STD-INVALID	beastx-analyse	LogAnalyser -std	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:171-182	上游拒绝 -std，使用注册的 -stdErr
+UP-X-AN-STDERR	beastx-analyse	LogAnalyser -short -stdErr	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196-227	短表为均值标准误，完整报告同名列为标准差
+UP-X-AN-LONG-STDERR	beastx-analyse	LogAnalyser -short --stdErr	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196-227	短表使用自相关修正后的均值标准误
+UP-X-AN-ESS	beastx-analyse	LogAnalyser -short -ess	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196-227	每列有效样本数与整表最低 ESS
+UP-X-AN-E	beastx-analyse	LogAnalyser -short -e	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196-227	每列有效样本数
+UP-X-AN-LONG-ESS	beastx-analyse	LogAnalyser -short --ess	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196-227	每列有效样本数
+UP-X-AN-HPD	beastx-analyse	LogAnalyser -short -hpd	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196-227	每列 95% HPD 端点
+UP-X-AN-LONG-HPD	beastx-analyse	LogAnalyser -short --hpd	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:196-227	每列 95% HPD 端点
+UP-X-AN-M	beastx-analyse	LogAnalyser -m COLUMN	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:201,230-234	AICM 和 1000 次重采样标准误，固定索引另比
+UP-X-AN-MARGINAL	beastx-analyse	LogAnalyser -marginal COLUMN	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:201,230-234	AICM 和 1000 次重采样标准误，固定索引另比
+UP-X-AN-LONG-MARGINAL	beastx-analyse	LogAnalyser --marginal COLUMN	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:201,230-234	AICM 和 1000 次重采样标准误，固定索引另比
+UP-X-AN-H	beastx-analyse	LogAnalyser -h	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:204-219	帮助与选项名称
+UP-X-AN-HELP	beastx-analyse	LogAnalyser -help	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:204-219	帮助与选项名称
+UP-X-AN-LONG-HELP	beastx-analyse	LogAnalyser --help	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/LogAnalyser.java:204-219	帮助与选项名称
+UP-X-AN-FULL	beastx-analyse	LogAnalyser report / statistic	8691cf47e94334cb0548aed45da269955d78422c:src/dr/inference/trace/TraceAnalysis.java:103-144	均值、标准差、中位数、95% 和 50% HPD、ESS
+UP-X-AN-WARNING	beastx-analyse	LogAnalyser report / ESS warning	8691cf47e94334cb0548aed45da269955d78422c:src/dr/inference/trace/TraceAnalysis.java:132-148	低 ESS 星号与告警
+UP-X-AN-UNITS	beastx-analyse	LogAnalyser report / sample interval	8691cf47e94334cb0548aed45da269955d78422c:src/dr/inference/trace/TraceAnalysis.java:80-127	ACT 用状态单位，ESS 为保留条数除以相关时间倍数
+UP-X-AN-CONSTANT	beastx-analyse	LogAnalyser report / constant	8691cf47e94334cb0548aed45da269955d78422c:src/dr/inference/trace/TraceAnalysis.java:109-143	兼容常量分支和不可用 ESS
+UP-FX-AN-INPUT	beast2-analyse	LogAnalyser INPUT.log ...	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:725-735,786-844	多文件按输入顺序报告，列重排按名称对齐
+UP-FX-AN-CHOOSER	beast2-analyse	LogAnalyser 无位置参数	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:794-803	提供一个日志输入，按实际选择重放
+UP-FX-AN-DEFAULT	beast2-analyse	LogAnalyser implicit burn-in	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:213-244	默认按条数百分比丢弃
+UP-FX-AN-BURNIN	beast2-analyse	LogAnalyser -burnin P	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:739-748	丢弃 floor(NP/100) 条，Sophy 拒绝越界
+UP-FX-AN-LONG-BURNIN	beast2-analyse	LogAnalyser --burnin P	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:739-748	丢弃 floor(NP/100) 条，Sophy 拒绝越界
+UP-FX-AN-B	beast2-analyse	LogAnalyser -b P	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:739-748	丢弃 floor(NP/100) 条，Sophy 拒绝越界
+UP-FX-AN-TAG	beast2-analyse	LogAnalyser -tag A,B	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:607-623,749-758	按首文件表头选列并检查缺列
+UP-FX-AN-LONG-TAG	beast2-analyse	LogAnalyser --tag A,B	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:607-623,749-758	按首文件表头选列并检查缺列
+UP-FX-AN-T	beast2-analyse	LogAnalyser -t A,B	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:607-623,749-758	按首文件表头选列并检查缺列
+UP-FX-AN-H	beast2-analyse	LogAnalyser -h	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:657-675,777-781	帮助及默认值
+UP-FX-AN-HELP	beast2-analyse	LogAnalyser -help	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:657-675,777-781	帮助及默认值
+UP-FX-AN-LONG-HELP	beast2-analyse	LogAnalyser --help	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:657-675,777-781	帮助及默认值
+UP-FX-AN-ONELINE	beast2-analyse	LogAnalyser -oneline	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:582-653,759-763	一行一文件，首文件生成表头，样本文件编号从 0 起
+UP-FX-AN-QUIET	beast2-analyse	LogAnalyser -quiet	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:764-768	关闭进度信息，保留结果及错误
+UP-FX-AN-THREADS	beast2-analyse	LogAnalyser -threads T	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:769-776,806-836	限制并发，结果按输入顺序，原版并行打印顺序需单查
+UP-FX-AN-SERIAL	beast2-analyse	LogAnalyser -oneline -threads 0	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:820-835	确定性顺序，Sophy 使用正整数线程数
+UP-FX-AN-FULL	beast2-analyse	LogAnalyser print	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:539-580	stderr 表示均值标准误，stddev 为总体标准差
+UP-FX-AN-SHORT-NAME	beast2-analyse	LogAnalyser print / item	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:539-580	标签均短于 4 时原版崩溃，Sophy 将表头宽度下限设为 4
+UP-FX-AN-MEDIAN	beast2-analyse	LogAnalyser calcStats / median	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:295-415	排序分位点为 floor(N/2)
+UP-FX-AN-HPD	beast2-analyse	LogAnalyser calcStats / 95% HPD	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:295-415	最短有序窗口，等宽保留首个
+UP-FX-AN-CATEGORY	beast2-analyse	LogAnalyser calcStats / categorical	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:244-380	布尔及分类分支，原版不适用值以空字段或 null 记录
+UP-FX-AN-ESS	beast2-analyse	LogAnalyser calcStats / ESS	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogAnalyser.java:295-415	直接乘积与两端窗口和，非正相邻滞后对停止
+UP-TRACER-NEW	tracer	File / New	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	新建独立请求并选择输入
+UP-TRACER-IMPORT	tracer	File / Import Trace File	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	解析状态与全部参数，计算默认烧入后的统计
+UP-TRACER-IMPORT-MULTI	tracer	File / Import Trace File / multi-select	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	逐链并列摘要，共享参数选择
+UP-TRACER-RELOAD	tracer	File / Reload Trace File(s)	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	从文件重新读入和计算
+UP-TRACER-REMOVE	tracer	Trace files / minus	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	移除选中的链后重新计算组合与诊断
+UP-TRACER-BURNIN	tracer	Trace files / Burn-In	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	重算首条保留状态和样本数
+UP-TRACER-PER-CHAIN	tracer	Trace files / individual Burn-In	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	按链号覆盖默认烧入，保留各自状态轴
+UP-TRACER-COMBINED	tracer	Trace files / Combined	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	链 0 为传统合并，逐链和跨链诊断另列
+UP-TRACER-COLUMNS	tracer	Traces / select one or several	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	面板只使用所选列及同一批保留记录
+UP-TRACER-RAW-EXPORT	tracer	File / Export Raw Data	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	原始拼写与状态，完整保留全部行，记录上游截断异常
+UP-TRACER-TABLE	tracer	File / Export Data Table	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	图层数值、分组和区间，缺失为 NA
+UP-TRACER-PDF	tracer	File / Export PDF	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	内嵌字体的矢量 PDF，支持无显示器导出
+UP-TRACER-PRINT	tracer	File / Print	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	交付可打印矢量页面，不向打印机发送作业
+UP-TRACER-PAGE	tracer	File / Page Setup	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	按图层和标签自动适配页面，外部打印工具可设置纸张
+UP-TRACER-EXIT	tracer	File / Exit	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	退出会话
+UP-TRACER-CUT	tracer	Edit / Cut	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	记录原版菜单可达性，通用文本编辑由终端提供
+UP-TRACER-PASTE	tracer	Edit / Paste	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	记录原版菜单可达性，通用文本编辑由终端提供
+UP-TRACER-DELETE	tracer	Edit / Delete	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	记录原版菜单可达性，通用文本编辑由终端提供
+UP-TRACER-SELECT-ALL	tracer	Edit / Select All	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	记录原版菜单可达性，通用文本编辑由终端提供
+UP-TRACER-FIND	tracer	Edit / Find	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	记录原版菜单可达性，通用文本编辑由终端提供
+UP-TRACER-COPY	tracer	Edit / Copy	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	可复制的完整 UTF-8 TSV 表，原版剪贴板内容与面板逐项核对
+UP-TRACER-PREFERENCES	tracer	Edit / Preferences	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	可保存可重放的请求参数
+UP-TRACER-ABOUT	tracer	Help / About Tracer	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	版本及来源
+UP-TRACER-HELP	tracer	Help / Help	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	按键与命令帮助
+UP-TRACER-WEBSITE	tracer	Help / Tracer website	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame menuBar	记录发行版链接，离线检查不访问网站
+UP-TRACER-TYPE-REAL	tracer	Traces / (R)eal	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame / type buttons	重建 real 视图，包括可用统计、分组与时间坐标
+UP-TRACER-TYPE-INT	tracer	Traces / (I)nt	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame / type buttons	重建 integer 视图，包括可用统计、分组与时间坐标
+UP-TRACER-TYPE-CATEGORY	tracer	Traces / (C)at	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame / type buttons	重建 categorical 视图，包括可用统计、分组与时间坐标
+UP-TRACER-TYPE-TIME	tracer	Traces / (T)ime	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame / type buttons	重建 time 视图，包括可用统计、分组与时间坐标
+UP-TRACER-FILTER	tracer	Analysis / Find Conditional Posterior Distributions	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterDialog.java:40-109	筛选后全部列同步刷新
+UP-TRACER-FILTER-RANGE	tracer	Conditional / lower and upper bound	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterNumericPanel.java:48-111	数值上下界均包含
+UP-TRACER-FILTER-SET	tracer	Conditional / select categories	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterDiscretePanel.java	用原标签保留集合内记录
+UP-TRACER-FILTER-AND	tracer	Conditional / Apply Filter Changes	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterListPanel.java:213-234	逐行取多条件交集，保留原始索引
+UP-TRACER-FILTER-CLEAR	tracer	Conditional / Remove All Filters	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterDialog.java:97-109	恢复烧入后的统计和图形，核对清空前后未过滤结果
+UP-TRACER-EST-MEAN	tracer	Estimates / 算术均值	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	算术均值 的舍入前值
+UP-TRACER-EST-MCSE	tracer	Estimates / 均值标准误	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	均值标准误 的舍入前值
+UP-TRACER-EST-SD	tracer	Estimates / 样本标准差	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	样本标准差 的舍入前值
+UP-TRACER-EST-VAR	tracer	Estimates / 样本方差	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	样本方差 的舍入前值
+UP-TRACER-EST-MEDIAN	tracer	Estimates / 经验中位数	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	经验中位数 的舍入前值
+UP-TRACER-EST-RANGE	tracer	Estimates / 全距	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	全距 的舍入前值
+UP-TRACER-EST-GM	tracer	Estimates / 正值几何均值	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	正值几何均值 的舍入前值
+UP-TRACER-EST-HPD	tracer	Estimates / 95% HPD	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	95% HPD 的舍入前值
+UP-TRACER-EST-ACT	tracer	Estimates / 自相关时间，状态单位	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	自相关时间，状态单位 的舍入前值
+UP-TRACER-EST-ESS	tracer	Estimates / 有效样本数	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	有效样本数 的舍入前值
+UP-TRACER-EST-N	tracer	Estimates / 保留样本数	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	保留样本数 的舍入前值
+UP-TRACER-EST-MODE	tracer	Estimates / 众数	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	众数 和类别出现顺序
+UP-TRACER-EST-MODE-FREQUENCY	tracer	Estimates / 众数频数	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	众数频数 和类别出现顺序
+UP-TRACER-EST-MODE-PROBABILITY	tracer	Estimates / 众数概率	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	众数概率 和类别出现顺序
+UP-TRACER-EST-UNIQUE	tracer	Estimates / 唯一值与原标签	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	唯一值与原标签 和类别出现顺序
+UP-TRACER-EST-CREDIBLE	tracer	Estimates / 95% 可信集	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	95% 可信集 和类别出现顺序
+UP-TRACER-EST-COMPLEMENT	tracer	Estimates / 可信集补集	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	可信集补集 和类别出现顺序
+UP-TRACER-EST-CONSTANT	tracer	Estimates / constant	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/SummaryStatisticsPanel.java	保留 v1.7.2 常量分支的零分位点与不可用 ESS
+UP-TRACER-EST-FREQUENCY	tracer	Estimates / frequency bins	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FrequencyPanel.java	数值分箱频率与概率
+UP-TRACER-EST-INTERVAL	tracer	Estimates / intervals	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/IntervalsPanel.java	HPD 箱、全距须端和均值
+UP-TRACER-EST-VIOLIN	tracer	Estimates / intervals / violin	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/IntervalsPanel.java	并排小提琴及可信区间
+UP-TRACER-MARGINAL-KDE	tracer	Marginal Density / KDE	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousDensityPanel.java	正态参照带宽、边缘扩展与插值密度
+UP-TRACER-MARGINAL-HIST	tracer	Marginal Density / Histogram	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousDensityPanel.java	自适应箱宽、概率密度、两端零点
+UP-TRACER-MARGINAL-VIOLIN	tracer	Marginal Density / Violin	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousDensityPanel.java	密度缩放到 ±0.4 后镜像，含 HPD
+UP-TRACER-MARGINAL-BOX	tracer	Marginal Density / Box and whisker	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousDensityPanel.java	全距须端与均值，另记原版表格空引用错误
+UP-TRACER-MARGINAL-BAR	tracer	Marginal Density / discrete	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/DiscreteDensityPanel.java	保留原标签与频数概率
+UP-TRACER-MARGINAL-MULTI	tracer	Marginal Density / overlay	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousDensityPanel.java	独立网格与参数图例
+UP-TRACER-MARGINAL-BINS	tracer	Marginal Density / bins	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousDensityPanel.java	按给定最小箱数重新构造网格
+UP-TRACER-MARGINAL-SETUP	tracer	Marginal Density / Setup	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousDensityPanel.java	裁剪显示坐标，底层表保持完整
+UP-TRACER-JOINT-SCATTER	tracer	Joint-Marginal / scatter	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java	连续散点，保留配对索引与状态
+UP-TRACER-JOINT-BUBBLE	tracer	Joint-Marginal / bubble	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/DiscreteJointDensityPanel.java	联合频数、两边缘和零频单元格
+UP-TRACER-JOINT-GROUP	tracer	Joint-Marginal / group	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/DiscreteContinuousJointDensityPanel.java	按标签分组，保留每组样本数及数值分布
+UP-TRACER-JOINT-SAMPLE	tracer	Joint-Marginal / Sample only	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java	预览与绘图显示设置，完整配对行仍可导出
+UP-TRACER-JOINT-POINTS	tracer	Joint-Marginal / Draw as points	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java	预览与绘图显示设置，完整配对行仍可导出
+UP-TRACER-JOINT-ALPHA	tracer	Joint-Marginal / Use translucency	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java	预览与绘图显示设置，完整配对行仍可导出
+UP-TRACER-JOINT-SETUP	tracer	Joint-Marginal / Setup	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java	预览与绘图显示设置，完整配对行仍可导出
+UP-TRACER-JOINT-VIOLIN	tracer	Joint-Marginal / grouped violin	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/DiscreteContinuousJointDensityPanel.java	各类别条件分布
+UP-TRACER-JOINT-MATRIX	tracer	Joint-Marginal / correlation grid 	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/GridJointDensityPanel.java	Pearson 相关与每格配对数
+UP-TRACER-JOINT-POINT-MATRIX	tracer	Joint-Marginal / correlation grid --show-points	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/GridJointDensityPanel.java	逐格叠加散点
+UP-TRACER-TRACE-STATES	tracer	Trace / state axis	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/RawTracePanel.java	以 i128 保存状态，预览大整数轴记录原点
+UP-TRACER-TRACE-BURN	tracer	Trace / Show Burn-in	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/RawTracePanel.java	隐藏仅影响绘图，调整烧入后样本数改变
+UP-TRACER-TRACE-SAMPLE	tracer	Trace / Sample only	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/RawTracePanel.java	预览采样与统计独立，精确表保持完整
+UP-TRACER-TRACE-LINES	tracer	Trace / Draw line plot	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/RawTracePanel.java	点线切换与缺失间隙
+UP-TRACER-COLOUR-TRACE	tracer	Trace or Marginal Density / colour by trace	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	不同颜色按参数、链文件或二者组合分配
+UP-TRACER-COLOUR-FILE	tracer	Trace or Marginal Density / colour by file	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	不同颜色按参数、链文件或二者组合分配
+UP-TRACER-COLOUR-BOTH	tracer	Trace or Marginal Density / colour by both	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	不同颜色按参数、链文件或二者组合分配
+UP-TRACER-LEGEND-NONE	tracer	Trace or Marginal Density / legend / none	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-TOP	tracer	Trace or Marginal Density / legend / top	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-TOP-RIGHT	tracer	Trace or Marginal Density / legend / top-right	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-RIGHT	tracer	Trace or Marginal Density / legend / right	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-BOTTOM-RIGHT	tracer	Trace or Marginal Density / legend / bottom-right	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-BOTTOM	tracer	Trace or Marginal Density / legend / bottom	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-BOTTOM-LEFT	tracer	Trace or Marginal Density / legend / bottom-left	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-LEFT	tracer	Trace or Marginal Density / legend / left	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-LEGEND-TOP-LEFT	tracer	Trace or Marginal Density / legend / top-left	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/TraceChartPanel.java	图例位置与颜色标签对应
+UP-TRACER-MODEL-01	tracer	Analysis / Demographic Reconstruction / Constant Population	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-02	tracer	Analysis / Demographic Reconstruction / Exponential Growth (Growth Rate)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-03	tracer	Analysis / Demographic Reconstruction / Exponential Growth (Doubling Time)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-04	tracer	Analysis / Demographic Reconstruction / Logistic Growth (Growth Rate)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-05	tracer	Analysis / Demographic Reconstruction / Logistic Growth (Doubling Time)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-06	tracer	Analysis / Demographic Reconstruction / Expansion (Growth Rate)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-07	tracer	Analysis / Demographic Reconstruction / Expansion (Doubling Time)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-08	tracer	Analysis / Demographic Reconstruction / Constant-Exponential	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-09	tracer	Analysis / Demographic Reconstruction / Constant-Logistic	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-10	tracer	Analysis / Demographic Reconstruction / Constant-Exponential-Constant (Ancestral Size)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-11	tracer	Analysis / Demographic Reconstruction / Constant-Exponential-Constant (Growth Rate)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-12	tracer	Analysis / Demographic Reconstruction / Exponential-Exponential	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-13	tracer	Analysis / Demographic Reconstruction / Exponential-Logistic	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点，记录前一条速率导致的首点非有限值
+UP-TRACER-MODEL-14	tracer	Analysis / Demographic Reconstruction / Boom-Bust	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MODEL-15	tracer	Analysis / Demographic Reconstruction / Two Epoch Exponential	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点，重现 v1.7.2 参数次序错误
+UP-TRACER-MODEL-16	tracer	Analysis / Demographic Reconstruction / Three Epoch Exponential	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	逐格均值、中位数及 2.5% 和 97.5% 分位点
+UP-TRACER-MAP-N0	tracer	Analysis / Demographic Reconstruction / n0	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 n0 对应的数值列名或变换表达式
+UP-TRACER-MAP-PROPORTION	tracer	Analysis / Demographic Reconstruction / proportion	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 proportion 对应的数值列名或变换表达式
+UP-TRACER-MAP-RATE	tracer	Analysis / Demographic Reconstruction / rate	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 rate 对应的数值列名或变换表达式
+UP-TRACER-MAP-DOUBLING	tracer	Analysis / Demographic Reconstruction / doubling	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 doubling 对应的数值列名或变换表达式
+UP-TRACER-MAP-SHAPE	tracer	Analysis / Demographic Reconstruction / shape	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 shape 对应的数值列名或变换表达式
+UP-TRACER-MAP-SPIKE	tracer	Analysis / Demographic Reconstruction / spike	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 spike 对应的数值列名或变换表达式
+UP-TRACER-MAP-SPIKE-TIME	tracer	Analysis / Demographic Reconstruction / spike-time	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 spike-time 对应的数值列名或变换表达式
+UP-TRACER-MAP-TRANSITION	tracer	Analysis / Demographic Reconstruction / transition	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 transition 对应的数值列名或变换表达式
+UP-TRACER-MAP-LOGISTIC-RATE	tracer	Analysis / Demographic Reconstruction / logistic-rate	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 logistic-rate 对应的数值列名或变换表达式
+UP-TRACER-MAP-N2	tracer	Analysis / Demographic Reconstruction / n2	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 n2 对应的数值列名或变换表达式
+UP-TRACER-MAP-RATE2	tracer	Analysis / Demographic Reconstruction / rate2	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 rate2 对应的数值列名或变换表达式
+UP-TRACER-MAP-ANCESTRAL	tracer	Analysis / Demographic Reconstruction / ancestral	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 ancestral 对应的数值列名或变换表达式
+UP-TRACER-MAP-DURATION	tracer	Analysis / Demographic Reconstruction / duration	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 duration 对应的数值列名或变换表达式
+UP-TRACER-MAP-ANCESTRAL-RATE	tracer	Analysis / Demographic Reconstruction / ancestral-rate	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 ancestral-rate 对应的数值列名或变换表达式
+UP-TRACER-MAP-RATE3	tracer	Analysis / Demographic Reconstruction / rate3	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 rate3 对应的数值列名或变换表达式
+UP-TRACER-MAP-TRANSITION2	tracer	Analysis / Demographic Reconstruction / transition2	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	保存 transition2 对应的数值列名或变换表达式
+UP-TRACER-TIME-ROOT	tracer	Analysis / Demographic Reconstruction / Root height	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	根高均值、中位数、95% HPD
+UP-TRACER-TIME-BINS	tracer	Analysis / Demographic Reconstruction / Number of bins	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	含两端的逐格后验
+UP-TRACER-TIME-RANGE	tracer	Analysis / Demographic Reconstruction / Manual time range	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	固定显示范围和没有观测的时间格
+UP-TRACER-TIME-YOUNGEST	tracer	Analysis / Demographic Reconstruction / Age of youngest tip	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	日历时刻递减，自动转换闰年
+UP-TRACER-TIME-LOWER	tracer	Analysis / Demographic Reconstruction / Lower 95% HPD	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	根高 95% HPD 下界
+UP-TRACER-TIME-MEDIAN	tracer	Analysis / Demographic Reconstruction / Median	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	根高中位数
+UP-TRACER-TIME-MEAN	tracer	Analysis / Demographic Reconstruction / Mean	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	根高后验均值
+UP-TRACER-TIME-UPPER	tracer	Analysis / Demographic Reconstruction / Upper 95% HPD	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	根高 95% HPD 上界
+UP-TRACER-TIME-FIXED	tracer	Analysis / Demographic Reconstruction / Fixed value	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	设定数值最大高度
+UP-TRACER-SKYLINE-STEPWISE	tracer	Analysis / Bayesian Skyline Reconstruction / Stepwise (Constant)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	每组一个正值人口参数，在边界保留前一组
+UP-TRACER-SKYLINE-LINEAR	tracer	Analysis / Bayesian Skyline Reconstruction / Linear Change	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	组数加一，原版忽略最后区间
+UP-TRACER-SKYLINE-RATE	tracer	Analysis / Bayesian Skyline Reconstruction / Linear Change / Plot growth rate	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	每单位时间的对数大小差
+UP-TRACER-SKYLINE-EXPONENTIAL	tracer	Analysis / Bayesian Skyline Reconstruction / Exponential Change	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	原版空分支产生空格，Sophy 以对数线性插值独立计算
+UP-TRACER-SKYLINE-EXP-RATE	tracer	Analysis / Bayesian Skyline Reconstruction / Exponential Change / Plot growth rate	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	兼容模式保持空格，Sophy 使用区间增长率
+UP-TRACER-SKYLINE-POP	tracer	Analysis / Bayesian Skyline / Population sizes	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	顺序匹配每组人口大小
+UP-TRACER-SKYLINE-GROUP	tracer	Analysis / Bayesian Skyline / Group sizes	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	检测组大小为正整数，组和应覆盖合并事件
+UP-TRACER-SKYLINE-TREES	tracer	Analysis / Bayesian Skyline / Choose File	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	链、重启分段、状态与缺项审计，禁用行号硬配
+UP-TRACER-SKYRIDE	tracer	Analysis / GMRF Skyride Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/GMRFSkyrideDialog.java	逐次合并，指数还原后按时间插值
+UP-TRACER-SKYRIDE-TREES	tracer	Analysis / GMRF Skyride / Choose File	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/GMRFSkyrideDialog.java	合并区间与原始状态对齐
+UP-TRACER-SKYGRID	tracer	Analysis / SkyGrid Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/SkyGridDialog.java	按每格对数人口的摘要取指数，保留原版末段重复点
+UP-TRACER-SKYGRID-CUTOFF	tracer	Analysis / SkyGrid / Cutoff	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/SkyGridDialog.java	独立于丢弃记录，Sophy 使用逐样本 cutoff
+UP-TRACER-LINEAGES	tracer	Analysis / Lineages Through Time	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/LineagesThroughTimeDialog.java	重建每格谱系数，Sophy 处理异时采样
+UP-TRACER-LINEAGES-TREES	tracer	Analysis / Lineages Through Time / Choose File	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/LineagesThroughTimeDialog.java	逐状态分支时刻和叶采样时刻
+UP-TRACER-TEMPORAL	tracer	Analysis / Create Temporal Analysis	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/NewTemporalAnalysisDialog.java	多模型共享时间轴
+UP-TRACER-ADD-MODEL	tracer	Analysis / Add Demographic Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/DemographicDialog.java	共享网格添加参数曲线
+UP-TRACER-ADD-SKYLINE	tracer	Analysis / Add Bayesian Skyline Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/BayesianSkylineDialog.java	按原状态配树，添加 Skyline 曲线
+UP-TRACER-ADD-DENSITY	tracer	Analysis / Add Time Density	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/TimeDensityDialog.java	时间参数直方图，记录原版反向时间退化
+UP-TRACER-TEMPORAL-CENTER	tracer	Analysis / Temporal Analysis / Median or Mean	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/TemporalAnalysisPlotPanel.java	可切换均值或中位数，逐格表始终含二者
+UP-TRACER-TEMPORAL-SOLID	tracer	Analysis / Temporal Analysis / Solid interval	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/TemporalAnalysisPlotPanel.java	区间边界与半透明带切换
+UP-TRACER-TEMPORAL-TABLE	tracer	Analysis / Temporal Analysis / Export Data Table	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/TemporalAnalysisFrame.java	逐时间格的均值、中位数、人数、上下界、状态范围
+UP-TRACER-TEMPORAL-PDF	tracer	Analysis / Temporal Analysis / Export PDF	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/analysis/TemporalAnalysisFrame.java	矢量重建图及内嵌文字
+UP-TRACER-EXTENDED	tracer	Analysis / Extended Bayesian Skyline Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/AnalysisMenuFactory.java:60-103	发行包含类或处理方法，主窗口各选择状态与独立时间窗均无此菜单命令，不列为可调用功能
+UP-TRACER-ADD-EXTENDED	tracer	Analysis / Add Extended Bayesian Skyline Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/AnalysisMenuFactory.java:60-103	发行包含类或处理方法，主窗口各选择状态与独立时间窗均无此菜单命令，不列为可调用功能
+UP-TRACER-TRAIT	tracer	Analysis / Trait Through Time	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/AnalysisMenuFactory.java:60-103	发行包含类或处理方法，主窗口各选择状态与独立时间窗均无此菜单命令，不列为可调用功能

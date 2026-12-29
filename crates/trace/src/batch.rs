@@ -73,6 +73,9 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
                 if names.is_empty() {
                     names = header[1..].to_vec();
                 }
+                if total == 0 && r.compat == sophy_model::Compat::Beast2 && r.opt("tag").is_some() {
+                    names.sort_by_key(|name| header.iter().position(|c| c == name));
+                }
                 ensure!(
                     names.iter().all(|s| header[1..].contains(s))
                         && (!discover || names.len() + 1 == header.len()),

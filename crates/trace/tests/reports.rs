@@ -305,3 +305,35 @@ fn block_decoder_matches_streaming_for_finite_and_mixed_types() -> anyhow::Resul
     }
     Ok(())
 }
+
+#[test]
+fn fx_tag_filter_preserves_first_header_order() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let a = dir.path().join("A.log");
+    let b = dir.path().join("B.log");
+    write(
+        &a,
+        "Sample\talpha\tignored\tbeta\n0\t1.1\t-1\t2.2\n1000\t1.2\t0\t2.3\n",
+    )?;
+    write(
+        &b,
+        "Sample\tbeta\talpha\tignored\n0\t2.2\t1.1\t-2\n1000\t2.3\t1.2\t0\n",
+    )?;
+    let mut r = Request {
+        inputs: vec![a, b],
+        threads: 1,
+        compat: Compat::Beast2,
+        ..Request::default()
+    };
+    r.options.insert("tag".into(), "beta,alpha".into());
+    let table = rows(&r);
+    assert_eq!(table[0]["column"], "alpha");
+    assert_eq!(table[2]["column"], "alpha");
+    assert_eq!(table[0]["mean"], table[2]["mean"]);
+    assert_eq!(table[0]["compat_version"], "2.7.8");
+    r.options.insert("column-batch".into(), "1".into());
+    assert_eq!(rows(&r), table);
+    r.options.insert("tag".into(), "missing".into());
+    assert!(run(&r).is_err());
+    Ok(())
+}

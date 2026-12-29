@@ -702,7 +702,11 @@ pub(crate) fn load(r: &Request, ctx: &Context) -> Result<Vec<Frame>> {
         if !r.flag("quiet") {
             ctx.update("read traces", i as u64, Some(paths.len() as u64))?;
         }
-        let frame = load_one(r, ctx, i + 1, p, &requested, remaining)?;
+        let mut frame = load_one(r, ctx, i + 1, p, &requested, remaining)?;
+        if i == 0 && r.compat == Compat::Beast2 && r.opt("tag").is_some() {
+            frame.columns.sort_by_key(|c| c.index);
+            requested = frame.columns.iter().map(|c| c.name.clone()).collect();
+        }
         remaining = remaining
             .checked_sub(frame.memory())
             .context("memory budget exceeded by trace data")?;
