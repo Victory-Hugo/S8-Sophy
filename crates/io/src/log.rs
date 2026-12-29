@@ -230,6 +230,7 @@ fn with_fields<T>(s: &str, sep: Delimiter, f: impl FnOnce(&[&str]) -> Result<T>)
 pub struct LogDecoder {
     pending: Vec<u8>,
     names: Vec<String>,
+    headers: usize,
     offset: u64,
     line: usize,
     count: usize,
@@ -257,6 +258,11 @@ impl LogDecoder {
     }
     pub fn names(&self) -> &[String] {
         &self.names
+    }
+    /// Number of complete headers seen, including exact repetitions. A
+    /// repeated header alone does not change analysis or burn-in semantics.
+    pub fn header_count(&self) -> usize {
+        self.headers
     }
     pub fn count(&self) -> usize {
         self.count
@@ -340,6 +346,7 @@ impl LogDecoder {
                     self.names.push((*v).to_owned());
                 }
                 self.delphy = crate::delphy::is_header(&self.names);
+                self.headers += 1;
                 return Ok(());
             }
             let terminator = self.trailing_tab
@@ -356,6 +363,7 @@ impl LogDecoder {
                 cells.len()
             );
             if self.names.as_slice() == cells {
+                self.headers += 1;
                 return Ok(());
             }
             let state = parse_state(cells[0])?;
@@ -537,6 +545,7 @@ mod tests {
                 })?
             }
             assert_eq!(values, ["first, second", "二\"类"]);
+            assert_eq!(d.header_count(), 2);
             assert!(d.finish().is_err());
             d.finish_static(|_, r| {
                 assert_eq!(r.state, 5);
