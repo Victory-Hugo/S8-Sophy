@@ -145,3 +145,11 @@ select option:disabled {
     transform: scaleX(1);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  /* The kit's 0.01 ms fallback still schedules inherited SVG colour changes. */
+  .sp-app .tool-nav [data-screen] > .sp-icon,
+  .sp-app .tracer-tabs [role="tab"],
+  .sp-app .tracer-tabs [role="tab"]::after {
+    transition-property: none;
+  }
+}
