@@ -8,6 +8,7 @@ sessions with isolated HOME and preferences. The Java entry points are real,
 without patched JARs, CLI substitutes or reimplementations of the UI.
 """
 import argparse
+import csv
 import datetime as dt
 import hashlib
 import json
@@ -35,6 +36,27 @@ def clean(value):
     return str(value).replace(str(ROOT),".").replace(str(Path.home()),"<home>")
 def save_json(path,record):
     path.write_text(json.dumps(record,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+
+def catalogue():
+    """Fail closed if a matrix entry, test, or reference mapping was removed."""
+    def load(name):
+        with (ROOT/"docs"/name).open(encoding="utf-8",newline="") as handle:
+            rows=list(csv.DictReader(handle,delimiter="\t"))
+        table={row["id"]:row for row in rows}
+        require(len(rows)==len(table)>0,"duplicate or missing catalogue identifiers")
+        return table
+    discovery=load("io-discovery.tsv")
+    matrix=load("io-matrix.tsv")
+    require(matrix.keys()==discovery.keys(),"discovery and matrix identifiers differ")
+    index={c.code:[] for c in CASES}
+    for key,row in matrix.items():
+        prefix=key.split("-")[1]
+        require(discovery[key]["reference"]=={"X":"beastx-combine","FX":"beast2-combine"}[prefix],"wrong upstream")
+        for code in row["tests"].split(","):
+            require(code in index and code.startswith(prefix+"-"),"unknown test or wrong reference: "+code)
+            index[code].append(key)
+    require(all(index.values()),"test case missing from discovery matrix")
+    return index
 
 def fixtures(folder):
     folder.mkdir()
@@ -239,6 +261,7 @@ def main():
           (args.scope=="all" or (args.scope=="gui")==bool(case.gui))]
     require(jobs,"no matching test cases")
     require(ROOT in args.out.resolve().parents,"output must be local to the project")
+    index=catalogue()
     exe=args.exe.resolve()
     require(exe.is_file(),"missing executable")
     out=args.out
@@ -250,12 +273,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="io-controls-",dir=scratch) as temp:
         releases=Releases(args.refs,Path(temp))
         environment={"start":now(),"platform":platform.platform(),"sophy_sha256":sha(exe.read_bytes()),"releases":releases.release,
-                     "driver_sha256":{p.name:sha(p.read_bytes()) for p in [*Path("tools").glob("io_*.py"),*Path("tools/io_gui").glob("*.java")]},
+                     "driver_sha256":{p.name:sha(p.read_bytes()) for p in [*Path("tools").glob("io_*.py"),*Path("tools/io_gui").glob("*.java"),*Path("docs").glob("io-*.tsv")]},
                      "suite":[c.code for c in jobs]}
         save_json(out/"environment.json",environment)
         done=[];failures=[]
         for n,case in enumerate(jobs,1):
-            record={"started":now(),"replay":["python3","tools/io_compare.py","--case",case.code],
+            record={"started":now(),"discovery_ids":index[case.code],"replay":["python3","tools/io_compare.py","--case",case.code],
                     "environment_sha256":sha((out/"environment.json").read_bytes())}
             try:
                 run_case(case,exe,inputs,out/case.code,releases,record)
