@@ -70,6 +70,18 @@ impl Statements {
         limit: u64,
         mut f: impl FnMut(u64, &str) -> Result<()>,
     ) -> Result<()> {
+        self.push_until(bytes, limit, |i, s| {
+            f(i, s)?;
+            Ok(false)
+        })?;
+        Ok(())
+    }
+    pub fn push_until(
+        &mut self,
+        bytes: &[u8],
+        limit: u64,
+        mut f: impl FnMut(u64, &str) -> Result<bool>,
+    ) -> Result<bool> {
         let mut start = 0;
         for (i, &b) in bytes.iter().enumerate() {
             if !self.delimiter(b).with_context(|| {
@@ -95,17 +107,20 @@ impl Statements {
                     self.offset + e.valid_up_to() as u64
                 )
             })?;
-            f(self.offset, text)?;
+            let stop = f(self.offset, text)?;
             self.offset += size as u64;
             start = i + 1;
             self.pending.clear();
+            if stop {
+                return Ok(true);
+            }
         }
         ensure!(
             (self.pending.len() + bytes.len() - start) as u64 <= limit,
             "tree statement exceeds memory budget"
         );
         self.pending.extend_from_slice(&bytes[start..]);
-        Ok(())
+        Ok(false)
     }
     pub fn finish(&self) -> Result<()> {
         let mut tail = Cursor::new(std::str::from_utf8(&self.pending)?);

@@ -547,3 +547,41 @@ pub fn parse(s: &str) -> Result<Vec<Tree>> {
     decoder.finish()?;
     Ok(trees)
 }
+
+/// Seek logically by zero-based record number, including burned trees. This
+/// consumes the header and statement boundaries up to the requested tree,
+/// including prior Translate declarations, but decodes only the desired body.
+/// Run a full visit separately when whole-file validation is required.
+pub fn read_at(path: &Path, ctx: &Context, index: usize, max_bytes: u64) -> Result<Tree> {
+    let mut input = reader(path)?;
+    let mut statements = Statements::default();
+    let mut doc = Document::default();
+    loop {
+        ctx.check()?;
+        let bytes = input.fill_buf()?;
+        if bytes.is_empty() {
+            statements.finish()?;
+            bail!("requested tree index {index} outside {} records", doc.count)
+        }
+        let mut selected = None;
+        let stop = statements.push_until(bytes, max_bytes, |offset, raw| {
+            if let Some(rec) = doc
+                .classify(offset, raw)
+                .with_context(|| format!("statement at byte {offset}"))?
+                && rec.index == index
+            {
+                selected = Some(
+                    decode::<true, true>(rec, &mut doc.taxa, |_, _, _| Ok(()))
+                        .with_context(|| format!("tree at byte {offset}"))?,
+                );
+                return Ok(true);
+            }
+            Ok(false)
+        })?;
+        if stop {
+            return selected.context("tree not decoded");
+        }
+        let n = bytes.len();
+        input.consume(n);
+    }
+}
