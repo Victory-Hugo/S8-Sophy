@@ -461,3 +461,25 @@ fn narrow_axis_has_distinct_tick_text() -> Result<()> {
     assert_eq!(ticks.len(), 6);
     Ok(())
 }
+
+#[test]
+fn cell_labels_have_visible_ink_on_light_and_dark_fills() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["int", "cat"])?;
+    let mut rows = String::from("state\tint\tcat\n");
+    for i in 0..48 {
+        rows.push_str(&format!(
+            "{i}\t{}\t{}\n",
+            i % 3,
+            if i % 7 == 0 { "cold" } else { "hot" }
+        ));
+    }
+    write(&r.inputs[0], rows)?;
+    r.burnin = Some(Burnin::Samples(0));
+    set(&mut r, "panel", "bubble");
+    let (_, svg) = exported_svg(&mut r, dir.path(), "ink")?;
+    assert!(svg.contains("<g fill=\"#ffffff\"><text"));
+    assert!(svg.contains("<g fill=\"#000000\"><text"));
+    assert_eq!(svg.matches("<circle ").count(), 6);
+    Ok(())
+}
