@@ -20,3 +20,7 @@ sha2 = "0.10"
 [[example]]
 name = "stream_witness"
 path = "../../tools/stream_witness.rs"
+
+[[example]]
+name = "scale_oracle"
+path = "../../tools/scale_oracle.rs"

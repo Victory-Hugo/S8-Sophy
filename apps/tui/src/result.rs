@@ -120,8 +120,13 @@ impl View {
         self.text
             .push_str("\nMappings · t for complete column or taxon order\n");
         for row in chains {
+            let source = row["source_width"]
+                .as_u64()
+                .or_else(|| row["width"].as_u64());
             let order = row["order"].as_array().map_or("unavailable", |values| {
-                if values
+                if source != row["width"].as_u64() {
+                    "subset"
+                } else if values
                     .iter()
                     .enumerate()
                     .all(|(i, n)| n.as_u64() == Some(i as u64))
@@ -133,13 +138,27 @@ impl View {
             });
             let _ = writeln!(
                 self.text,
-                "chain {}   width {} · {} · {} segment(s) · {} step change(s)",
+                "chain {}   width {} → {} · {} · {} segment(s) · {} step change(s)",
                 field(&row["chain"]),
+                source.unwrap_or_default(),
                 field(&row["width"]),
                 order,
                 field(&row["segments"]),
                 field(&row["interval_changes"])
             );
+            if let Some(roles) = row["delphy_columns"].as_array().filter(|v| !v.is_empty()) {
+                let shown = roles
+                    .iter()
+                    .take(8)
+                    .map(field)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(
+                    self.text,
+                    "  Delphy · {shown}{}",
+                    if roles.len() > 8 { " …" } else { "" }
+                );
+            }
             for warning in row["warnings"].as_array().into_iter().flatten() {
                 let _ = writeln!(self.text, "  warning · {}", field(warning));
             }
