@@ -10,7 +10,7 @@ import {
   type PointerEvent,
 } from "react"
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
-import { chainTitle, exact, pretty, type Chain, type Snapshot } from "./traceModel"
+import { chainTitle, exact, essLabel, type Chain, type Snapshot } from "./traceModel"
 
 function useBox() {
   const element = useRef<HTMLDivElement>(null)
@@ -321,7 +321,7 @@ const TraceRow = memo(function TraceRow({
           />
         )}
       </svg>
-      <div className="ice-chain" title={chainTitle(chain)}>
+      <div className="ice-chain" title={chainTitle(chain)} data-compact={compact}>
         <strong>
           <span className="sp-dot" style={{ backgroundColor: color }} />
           {compact ? "C" : "Chain "}
@@ -331,7 +331,7 @@ const TraceRow = memo(function TraceRow({
           className="sp-muted"
           title={chain.workspace.ess_reason || chain.workspace.ess_method + " · " + exact(chain.ess)}
         >
-          ESS {pretty(chain.ess)}
+          ESS {essLabel(chain.ess)}
         </span>
         {(view.restarts > 0 || view.gaps > 0 || chain.warnings?.length > 0) && (
           <span className="sp-warning">! Check</span>
@@ -558,7 +558,7 @@ export function DensityPlot({ snapshot }: { snapshot: Snapshot }) {
           </text>
         ))}
         <text className="ice-tick" x={width / 2} y={height - 3} textAnchor="middle">
-          {unit ? unit + " · Density per " + unit : "Parameter value · Density"}
+          {unit ? unit + " · Density" : "Parameter value · Density"}
         </text>
       </>
     )

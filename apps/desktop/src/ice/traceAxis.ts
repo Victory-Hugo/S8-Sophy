@@ -75,6 +75,7 @@ function compact(value: number, digits: number) {
   const suffix = absolute >= 1e3 && absolute < 1e12 ? (absolute >= 1e9 ? 3 : absolute >= 1e6 ? 2 : 1) : 0
   const scaled = value / 1000 ** suffix
   const text = Number(scaled.toPrecision(digits))
+  if (!Number.isFinite(text)) return value.toExponential(digits - 1).replace("e+", "e")
   if (absolute >= 1e12 || absolute < 0.001) return text.toExponential().replace("e+", "e")
   return String(text) + ["", "k", "M", "B"][suffix]
 }

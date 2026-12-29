@@ -7,7 +7,7 @@ import { useApp, change, get } from "@/lib/store"
 import { amendOption } from "@/lib/workspace"
 import { useEssIndex } from "./useEssIndex"
 import { TraceDialog } from "./TraceDialog"
-import { exact, parameterName, pretty } from "./traceModel"
+import { exact, parameterName, pretty, essLabel } from "./traceModel"
 
 export function TraceParameters({ compact, toggle }: { compact: boolean; toggle: (open: boolean) => void }) {
   const [search, setSearch] = useState("")
@@ -225,6 +225,7 @@ export function TraceParameters({ compact, toggle }: { compact: boolean; toggle:
       </div>
       <div
         className="sp-param-list"
+        data-empty={!visible.length}
         data-testid="parameters"
         id="parameterList"
         aria-busy={query.loading}
@@ -243,7 +244,7 @@ export function TraceParameters({ compact, toggle }: { compact: boolean; toggle:
           >
             <span className="sp-ellipsis">{parameterName(name)}</span>
             <span className="sp-param-value" data-ess={score == null ? undefined : String(score)}>
-              {ess.loading ? "…" : pretty(score)}
+              {ess.loading ? "…" : essLabel(score)}
             </span>
           </button>
         ))}
