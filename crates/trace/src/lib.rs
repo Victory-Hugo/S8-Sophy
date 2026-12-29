@@ -10,6 +10,7 @@ mod numeric;
 mod panel;
 mod report;
 mod stats;
+mod workspace;
 use anyhow::{Result, ensure};
 pub use data::{first_input_path, paths as input_paths};
 pub use diagnostic::{Diagnostics, diagnostics};
@@ -18,6 +19,16 @@ pub use stats::{Lag, Marginal, Summary, bootstrap_indices, marginal, summarize};
 use std::io::Write;
 
 pub const SPECS: &[Spec] = &[
+    Spec::new(
+        "workspace",
+        "",
+        "Trace JSON for one parameter with exact states, burn-in, density and pooled summary",
+    ),
+    Spec::new(
+        "workspace-index",
+        "",
+        "Trace JSON with the sum of per-chain classic ESS for each selected parameter",
+    ),
     Spec::new(
         "column-batch",
         "N",
@@ -343,6 +354,7 @@ fn version(profile: Compat) -> &'static str {
     }
 }
 pub fn validate_options(r: &Request) -> Result<()> {
+    workspace::validate(r)?;
     ensure!(
         r.thin > 0 && r.threads > 0,
         "thin and threads must be positive"
@@ -449,6 +461,9 @@ pub fn validate_options(r: &Request) -> Result<()> {
 pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     validate_options(r)?;
     ctx.check()?;
+    if workspace::enabled(r) {
+        return workspace::run(r, ctx, w);
+    }
     if batch::run(r, ctx, w)? {
         return Ok(());
     }

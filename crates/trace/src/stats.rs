@@ -102,6 +102,7 @@ fn compensated(it: impl Iterator<Item = f64>) -> f64 {
     sum + adjustment
 }
 
+#[derive(Default)]
 struct Correlation {
     act: Option<f64>,
     ess: Option<f64>,
@@ -238,12 +239,83 @@ pub fn summarize(values: &[f64], step: f64, compat: Compat) -> Result<Summary> {
     Ok(analyze(values, step, compat, 0, &Context::default())?.0)
 }
 
+fn center(v: &[f64], min: f64, max: f64, compat: Compat) -> (bool, bool, f64) {
+    let constant = match compat {
+        Compat::Beastx => (max / min - 1.).abs() <= f64::EPSILON.sqrt(),
+        _ => max == min,
+    };
+    let upstream_constant = constant && matches!(compat, Compat::Beastx | Compat::Tracer);
+    let mean = if upstream_constant {
+        v[0]
+    } else if compat == Compat::Sophy {
+        stable_mean(v)
+    } else {
+        v.iter().sum::<f64>() / v.len() as f64
+    };
+    (constant, upstream_constant, mean)
+}
+
+/// Pooled descriptive statistics have no meaningful concatenated-chain ACT.
+pub(crate) fn pooled(v: &mut [f64], compat: Compat) -> (Option<f64>, Option<[f64; 2]>) {
+    if v.is_empty() {
+        return (None, None);
+    }
+    let (min, max) = extremes(v);
+    let (_, upstream, mean) = center(v, min, max, compat);
+    v.sort_unstable_by(f64::total_cmp);
+    (
+        finite(mean),
+        Some(if upstream {
+            [0.; 2]
+        } else {
+            hpd(v, 0.95, compat)
+        }),
+    )
+}
+
+fn extremes(v: &[f64]) -> (f64, f64) {
+    v.iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
+            (lo.min(x), hi.max(x))
+        })
+}
+
+/// Same classic positive-sequence sum as the full report, without sorting
+/// an entire trace for quantiles when only a parameter index was requested.
+pub(crate) fn classic_ess(
+    v: &[f64],
+    step: f64,
+    compat: Compat,
+    ctx: &Context,
+) -> Result<Option<f64>> {
+    if v.len() < 2 {
+        return Ok(None);
+    }
+    let (min, max) = extremes(v);
+    let (_, upstream, mean) = center(v, min, max, compat);
+    if upstream {
+        return Ok(None);
+    }
+    Ok(correlation(v, mean, step, compat, 0, ctx)?.ess)
+}
+
 pub(crate) fn analyze(
     v: &[f64],
     step: f64,
     compat: Compat,
     show_lags: usize,
     ctx: &Context,
+) -> Result<(Summary, Vec<Lag>)> {
+    analyze_selected(v, step, compat, show_lags, ctx, true)
+}
+
+pub(crate) fn analyze_selected(
+    v: &[f64],
+    step: f64,
+    compat: Compat,
+    show_lags: usize,
+    ctx: &Context,
+    contiguous: bool,
 ) -> Result<(Summary, Vec<Lag>)> {
     ensure!(!v.is_empty(), "empty chain");
     ensure!(
@@ -258,18 +330,7 @@ pub(crate) fn analyze(
     ctx.check()?;
     let (min, max) = (sorted[0], sorted[n - 1]);
     let mut warnings = vec![];
-    let constant = match compat {
-        Compat::Beastx => (max / min - 1.).abs() <= f64::EPSILON.sqrt(),
-        _ => max == min,
-    };
-    let upstream_constant = constant && matches!(compat, Compat::Beastx | Compat::Tracer);
-    let mean = if upstream_constant {
-        v[0]
-    } else if compat == Compat::Sophy {
-        stable_mean(v)
-    } else {
-        v.iter().sum::<f64>() / nf
-    };
+    let (constant, upstream_constant, mean) = center(v, min, max, compat);
     let variance = if upstream_constant {
         0.
     } else if compat == Compat::Beast2 {
@@ -314,11 +375,15 @@ pub(crate) fn analyze(
             hpd(&sorted, p, compat)
         }
     };
-    let mut corr = correlation(v, mean, step, compat, show_lags, ctx)?;
+    let mut corr = if contiguous {
+        correlation(v, mean, step, compat, show_lags, ctx)?
+    } else {
+        Correlation::default()
+    };
     if upstream_constant || n < 2 {
         corr.act = None;
         corr.ess = None;
-        corr.mcse = Some(0.);
+        corr.mcse = contiguous.then_some(0.);
         if upstream_constant {
             warnings.push("upstream constant trace reports zero quantiles and HPD endpoints");
         }
@@ -326,7 +391,7 @@ pub(crate) fn analyze(
     if n < 2 {
         warnings.push("single sample")
     }
-    if corr.ess.is_none() {
+    if contiguous && corr.ess.is_none() {
         warnings.push("ACT or ESS unavailable: degenerate trace or non-finite autocovariance")
     }
     if corr.ess.is_some_and(|e| e < 100.) {

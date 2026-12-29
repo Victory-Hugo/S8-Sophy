@@ -197,7 +197,8 @@ pub(super) fn read(
         };
         let total = table.states.len() + blocks.iter().map(|b| b.states.len()).sum::<usize>();
         let expected = total.next_power_of_two().max(4);
-        let bytes = (expected as u128) * (25 + 8 * indices.len()) as u128;
+        let overhead = if crate::workspace::enabled(r) { 41 } else { 25 };
+        let bytes = (expected as u128) * (overhead + 8 * indices.len()) as u128;
         if bytes + block_size as u128 * 12 > limit as u128 {
             return Ok(None);
         }

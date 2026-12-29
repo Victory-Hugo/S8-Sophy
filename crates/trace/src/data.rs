@@ -44,6 +44,10 @@ impl Column {
             ..Self::default()
         }
     }
+    /// A requested parameter absent from this particular workspace input.
+    pub fn absent(&self) -> bool {
+        self.index == usize::MAX
+    }
     pub fn categorical(&self) -> bool {
         matches!(self.kind, Kind::Categorical | Kind::Boolean)
     }
@@ -270,6 +274,8 @@ pub(crate) struct Frame {
     pub delphy: bool,
     /// Original state sequence for identity-based log/tree pairing before selection.
     pub original_states: Vec<i128>,
+    /// Workspace boundaries before displayed rows, including hidden restarts under thinning.
+    pub breaks: Vec<bool>,
     pub first_values: Vec<f64>,
     pub raw_first: i128,
     pub raw_last: i128,
@@ -295,6 +301,7 @@ impl Frame {
             .sum();
         (data
             + self.original_states.capacity() * 16
+            + self.breaks.capacity()
             + self.first_values.capacity() * 8
             + self.states.capacity() * 16
             + self.indices.capacity() * size_of::<usize>()) as u64
@@ -405,6 +412,7 @@ fn selection(
     states: &[i128],
     step: i128,
     irregular: bool,
+    restarted: bool,
 ) -> Result<(Burnin, usize)> {
     let burn = r
         .chain_burnin
@@ -412,6 +420,7 @@ fn selection(
         .copied()
         .or(r.burnin)
         .unwrap_or_else(|| match r.compat {
+            _ if restarted => Burnin::Percent(10),
             Compat::Beastx if r.flag("short") => Burnin::States(0),
             Compat::Beastx | Compat::Tracer if states.len() > 1 => {
                 Burnin::States((states[states.len() - 1] / 10).max(0))
@@ -431,11 +440,11 @@ fn selection(
         _ => burn.removed(states.len(), false),
     };
     ensure!(
-        count < states.len(),
+        count < states.len() || crate::workspace::enabled(r),
         "chain {chain}: burn-in removes all {} records",
         states.len()
     );
-    Ok((burn, count))
+    Ok((burn, count.min(states.len())))
 }
 
 /// Enforce the caller's limit while accumulating partial lines as well as
@@ -485,7 +494,8 @@ fn load_one(
     let mut delphy = false;
     let mut irregular = false;
     let paired = r.action == Action::Demography && r.opt("trees").is_some();
-    let overhead = if paired { 41 } else { 25 };
+    let workspace = crate::workspace::enabled(r);
+    let overhead = if paired || workspace { 41 } else { 25 };
     let mut restarted = false;
     let mut past_cutoff = false;
     let mut code_bytes = 0usize;
@@ -512,11 +522,12 @@ fn load_one(
             }
             if let Some(prev) = states.last() {
                 ensure!(
-                    row.state > *prev || (paired && row.state < *prev),
+                    workspace || row.state > *prev || (paired && row.state < *prev),
                     "chain {chain}: duplicate or decreasing state at record {}",
                     row.index + 1
                 );
-                restarted |= row.state < *prev;
+                restarted |= row.state <= *prev;
+                irregular |= workspace && restarted;
                 if states.len() >= 2
                     && row.state.checked_sub(*prev) != states[1].checked_sub(states[0])
                 {
@@ -524,7 +535,7 @@ fn load_one(
                 }
             }
             ensure!(
-                row.segment == 1 || delphy || paired,
+                row.segment == 1 || delphy || paired || workspace,
                 "chain {chain}: state rollback, duplicate or step change at record {} (segment {})",
                 row.index + 1,
                 row.segment
@@ -533,7 +544,8 @@ fn load_one(
                 column_count = names.len() - 1;
                 for &name in overrides.keys() {
                     ensure!(
-                        names.iter().skip(1).any(|s| s == name),
+                        names.iter().skip(1).any(|s| s == name)
+                            || (workspace && requested.iter().any(|n| n == name)),
                         "unknown column for --types: {name}"
                     )
                 }
@@ -546,10 +558,13 @@ fn load_one(
                     let index = names
                         .iter()
                         .position(|v| v == name)
+                        .or_else(|| workspace.then_some(usize::MAX))
                         .with_context(|| format!("chain {chain}: missing parameter {name}"))?;
                     ensure!(index > 0, "state is the sample axis, not a parameter");
                     ensure!(
-                        !columns.iter().any(|c| c.index == index),
+                        !columns
+                            .iter()
+                            .any(|c| c.index == index && (!c.absent() || c.name == *name)),
                         "duplicate parameter {name}"
                     );
                     let kind = overrides.get(name.as_str()).copied().unwrap_or_default();
@@ -584,6 +599,10 @@ fn load_one(
             accepted.push(take);
             let width = columns.len();
             for c in &mut columns {
+                if c.absent() {
+                    c.data.push(f64::from_bits(ABSENT_BITS));
+                    continue;
+                }
                 let before = c.codes.len();
                 c.append(row.values[c.index], row.line)?;
                 if c.codes.len() != before {
@@ -608,13 +627,13 @@ fn load_one(
         !states.is_empty(),
         "chain {chain}: no records before cutoff"
     );
-    if r.columns.is_empty() && r.opt("tag").is_none() {
+    if r.columns.is_empty() && r.opt("tag").is_none() && !workspace {
         ensure!(
             column_count == columns.len(),
             "chain {chain}: unexpected additional columns"
         )
     }
-    let step = if states.len() == 1 || restarted {
+    let step = if states.len() == 1 || (restarted && (!workspace || states[1] <= states[0])) {
         1
     } else {
         states[1]
@@ -625,7 +644,11 @@ fn load_one(
     if restarted {
         let explicit = r.chain_burnin.get(&chain).copied().or(r.burnin);
         ensure!(
-            matches!(explicit, Some(Burnin::Samples(_) | Burnin::Percent(_))),
+            matches!(explicit, Some(Burnin::Samples(_) | Burnin::Percent(_)))
+                || (workspace
+                    && (explicit.is_none()
+                        || (explicit == Some(Burnin::States(0))
+                            && states.iter().all(|s| *s >= 0)))),
             "chain {chain}: restarted states require explicit sample or percent burn-in"
         );
         ensure!(
@@ -633,8 +656,13 @@ fn load_one(
             "state cutoff is ambiguous on restarted logs"
         );
     }
-    let (burn, burn_count) = selection(r, chain, &states, step, irregular)?;
-    let original_states = if paired { states.clone() } else { vec![] };
+    let (burn, burn_count) = selection(r, chain, &states, step, irregular, restarted)?;
+    // Keep an unthinned axis only when a discontinuity could be hidden by selection.
+    let original_states = if paired || (workspace && irregular) {
+        states.clone()
+    } else {
+        vec![]
+    };
     let first_values = if r.action == Action::Demography {
         columns.iter().map(|c| c.data[0]).collect()
     } else {
@@ -644,7 +672,8 @@ fn load_one(
     let raw_first = states[0];
     let raw_last = states[raw_count - 1];
     let mut indices = Vec::with_capacity(states.len());
-    if r.flag("display-burnin")
+    if r.flag("workspace")
+        || r.flag("display-burnin")
         || (r.compat == Compat::Tracer && r.opt("panel") == Some("trace") && !r.flag("hide-burnin"))
     {
         indices.extend(0..burn_count)
@@ -656,13 +685,13 @@ fn load_one(
             .filter(|&i| accepted.is_empty() || accepted[i]),
     );
     ensure!(
-        indices.len() > start,
+        workspace || indices.len() > start,
         "chain {chain}: empty selection after conditions"
     );
     // Compact after the sample count is known. The input need not be seekable for
     // a numeric trace. This keeps the burn-in anchor independent of filtering.
     let compact = |v: &mut Vec<f64>| {
-        if indices[0] + indices.len() == indices[indices.len() - 1] + 1 {
+        if !indices.is_empty() && indices[0] + indices.len() == indices[indices.len() - 1] + 1 {
             v.copy_within(indices[0]..indices[0] + indices.len(), 0);
         } else {
             for (dst, &src) in indices.iter().enumerate() {
@@ -751,6 +780,7 @@ fn load_one(
                 .context("step after thinning overflows")?
         },
         original_states,
+        breaks: vec![],
         first_values,
         raw_first,
         raw_last,
@@ -789,6 +819,7 @@ pub(crate) fn load(r: &Request, ctx: &Context) -> Result<Vec<Frame>> {
             );
         }
         if !r.flag("independent")
+            && !crate::workspace::enabled(r)
             && let Some(first) = frames.first()
         {
             for (a, b) in first.columns.iter().zip(&frame.columns) {

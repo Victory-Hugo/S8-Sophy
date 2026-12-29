@@ -46,6 +46,7 @@ pub(crate) struct Datum {
     pub index: Option<usize>,
     pub peer_index: Option<usize>,
     pub burn: bool,
+    pub break_before: bool,
     pub weight: Option<f64>,
 }
 impl Datum {
@@ -104,6 +105,7 @@ enum Data<'a> {
         f: &'a Frame,
         c: &'a Column,
         origin: i128,
+        skip: usize,
     },
     Paired {
         x: Series<'a>,
@@ -115,28 +117,33 @@ impl Data<'_> {
     fn len(&self) -> usize {
         match self {
             Self::Owned(v) => v.len(),
-            Self::Trace { f, .. } => f.states.len(),
+            Self::Trace { f, skip, .. } => f.states.len() - skip,
             Self::Paired { count, .. } => *count,
         }
     }
     fn iter(&self) -> Box<dyn Iterator<Item = Datum> + '_> {
         match self {
             Self::Owned(v) => Box::new(v.iter().copied()),
-            Self::Trace { f, c, origin } => {
-                Box::new(f.states.iter().enumerate().map(move |(i, &state)| {
-                    let delta = state
-                        .checked_sub(*origin)
-                        .map_or_else(|| state as f64 - *origin as f64, |x| x as f64);
-                    Datum {
-                        x: delta,
-                        y: c.data[i],
-                        state: Some(state),
-                        index: Some(f.indices[i]),
-                        burn: i < f.start,
-                        ..Datum::default()
-                    }
-                }))
-            }
+            Self::Trace { f, c, origin, skip } => Box::new(
+                f.states
+                    .iter()
+                    .enumerate()
+                    .skip(*skip)
+                    .map(move |(i, &state)| {
+                        let delta = state
+                            .checked_sub(*origin)
+                            .map_or_else(|| state as f64 - *origin as f64, |x| x as f64);
+                        Datum {
+                            x: delta,
+                            y: c.data[i],
+                            state: Some(state),
+                            index: Some(f.indices[i]),
+                            burn: i < f.start,
+                            break_before: f.breaks.get(i).copied().unwrap_or_default(),
+                            ..Datum::default()
+                        }
+                    }),
+            ),
             Self::Paired { x, y, .. } => Box::new(x.pairs(*y).map(move |(i, j, u, v)| Datum {
                 x: u,
                 y: v,
@@ -376,6 +383,9 @@ pub(crate) fn run(r: &Request, ctx: &Context, frames: &[Frame], rows: &mut [Valu
         ctx.atomic(Path::new(path), |w| tsv(panel, &layers, ctx, w))?;
     }
     draw(r, ctx, panel, &layers)?;
+    if r.flag("workspace") {
+        return Ok(());
+    }
     let first = rows.first_mut().context("empty panel")?;
     first["preview"] = preview(r, &layers)?;
     first["panel"] = json!(panel);
