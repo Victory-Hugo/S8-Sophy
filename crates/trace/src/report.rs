@@ -1,0 +1,314 @@
+//! Statistics tables, discrete summaries and between-chain diagnostics.
+use crate::{
+    data::{Column, Frame, Kind},
+    diagnostics,
+    stats::{analyze, marginal},
+};
+use anyhow::{Context as _, Result, ensure};
+use rayon::prelude::*;
+use serde_json::{Value, json};
+use sophy_model::{Compat, Context, Request};
+use std::collections::BTreeMap;
+
+pub(crate) fn integer(x: i128) -> Value {
+    if let Ok(i) = i64::try_from(x) {
+        i.into()
+    } else if let Ok(u) = u64::try_from(x) {
+        u.into()
+    } else {
+        x.to_string().into()
+    }
+}
+
+fn frequencies(c: &Column, data: &[f64]) -> Result<Value> {
+    let mut counts = BTreeMap::new();
+    for &v in data {
+        *counts.entry(v as i64).or_insert(0usize) += 1
+    }
+    let mut ranked: Vec<_> = counts.iter().map(|(&code, &count)| (code, count)).collect();
+    ranked.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    let mut cumulative = 0usize;
+    let mut credible = vec![];
+    let mut excluded = vec![];
+    for &(code, count) in &ranked {
+        let label = c.label(code as f64);
+        if (cumulative as u128) * 100 < (data.len() as u128) * 95 {
+            credible.push(label);
+        } else {
+            excluded.push(label);
+        }
+        cumulative += count;
+    }
+    let (mode, n) = *ranked.first().context("empty category set")?;
+    let frequencies:Vec<_>=counts.iter().map(|(&code,&frequency)|{
+    json!({"label":c.label(code as f64),"frequency":frequency,"probability":frequency as f64/data.len() as f64})
+ }).collect();
+    Ok(
+        json!({"unique":counts.len(),"mode":c.label(mode as f64),"mode_frequency":n,"mode_probability":n as f64/data.len() as f64,"credible95":credible,"complement95":excluded,"frequencies":frequencies}),
+    )
+}
+
+fn extend(dst: &mut Value, extra: Value) {
+    if let Value::Object(src) = extra {
+        dst.as_object_mut().expect("summary object").extend(src)
+    }
+}
+
+fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<Value> {
+    ctx.check()?;
+    let values = col.clean(frame.start);
+    let missing = frame.rows() - values.len();
+    ensure!(
+        missing == 0 || r.opt("missing") != Some("error"),
+        "missing value in {} (chain {})",
+        col.name,
+        frame.chain
+    );
+    let mut row = json!({
+       "chain":frame.chain,"file":frame.path.file_name().unwrap_or_default().to_string_lossy(),"column":col.name,
+       "kind":col.kind,"compat":r.compat,"input_format":r.input_format,"raw":frame.raw_count,"burnin":frame.burn,
+       "removed":frame.burn_count,"thin":r.thin,"retained":frame.rows(),"count":values.len(),"missing":missing,
+       "first_state":integer(frame.selected()[0]),"last_state":integer(*frame.states.last().unwrap()),
+       "first_index":frame.indices[frame.start],"last_index":frame.indices.last(),"input_step":integer(frame.step),
+       "raw_first_state":integer(frame.raw_first),"raw_last_state":integer(frame.raw_last),"segment":1,
+       "step_states":if frame.irregular {Value::Null}else{integer(frame.sample_step)},"act_unit":if frame.irregular{"retained_draws"}else{"states"}
+    });
+    if values.is_empty() {
+        row["warnings"] = json!(["no finite observations"]);
+        return Ok(row);
+    }
+    if !col.categorical() {
+        let lags = if r.opt("panel") == Some("acf") {
+            r.opt("lags")
+                .unwrap_or("1999")
+                .parse::<usize>()?
+                .saturating_add(1)
+                .min(values.len())
+        } else {
+            0
+        };
+        let (s, acf) = analyze(&values, frame.sample_step as f64, r.compat, lags, ctx)?;
+        extend(&mut row, serde_json::to_value(&s)?);
+        if !acf.is_empty() {
+            row["acf"] = serde_json::to_value(acf)?
+        }
+        if missing > 0 || r.opt("filter").is_some() {
+            row["warnings"].as_array_mut().unwrap().push(json!(
+                "ACT uses nominal sample step on retained observations"
+            ))
+        }
+        if r.opt("marginal") == Some(&col.name) {
+            row["marginal"] = serde_json::to_value(marginal(
+                &values,
+                r.opt("seed").unwrap_or("20261229").parse()?,
+                ctx,
+            )?)?;
+        }
+        if let Some(runtime) = r.opt("runtime-seconds") {
+            let secs: Vec<f64> = runtime
+                .split(',')
+                .map(str::parse)
+                .collect::<std::result::Result<_, _>>()?;
+            let seconds = *secs
+                .get(frame.chain - 1)
+                .context("need one runtime per chain")?;
+            ensure!(
+                seconds.is_finite() && seconds > 0.,
+                "runtime must be positive seconds"
+            );
+            row["runtime_seconds"] = json!(seconds);
+            row["runtime_source"] = json!(
+                r.opt("runtime-source")
+                    .context("give elapsed-time source for the retained interval")?
+            );
+            row["ess_per_hour"] = json!(s.ess.map(|e| e * 3600. / seconds));
+        } else {
+            row["ess_per_hour"] = Value::Null;
+            row["runtime_source"] = json!("unavailable (no elapsed time for retained interval)");
+        }
+    } else {
+        row["constant"] = json!(values.iter().all(|x| *x == values[0]));
+        if col.kind == Kind::Boolean && r.compat == Compat::Beast2 {
+            // FX assigns 0 to the first boolean it encounters after burn-in.
+            let p = values.iter().filter(|&&x| x != values[0]).count() as f64 / values.len() as f64;
+            row["mean"] = p.into();
+            row["sd"] = (p * (1. - p)).sqrt().into();
+        }
+        row["warnings"] = json!(["categorical parameter: numerical ACT and ESS unavailable"]);
+    }
+    if col.categorical() || col.kind == Kind::Integer {
+        extend(&mut row, frequencies(col, &values)?);
+    }
+    Ok(row)
+}
+
+fn by_state(
+    r: &Request,
+    ctx: &Context,
+    frames: &[Frame],
+    k: usize,
+    delta: i128,
+) -> Result<Vec<Value>> {
+    ensure!(delta > 0, "diagnostic-step must be positive");
+    let first = frames.iter().map(|f| f.selected()[0]).max().unwrap();
+    let end = frames
+        .iter()
+        .map(|f| *f.states.last().unwrap())
+        .min()
+        .unwrap();
+    ensure!(first <= end, "chains have no overlapping states");
+    let mut out = vec![];
+    let mut state = first;
+    loop {
+        ctx.check()?;
+        ensure!(
+            (out.len() as u64 + 1).saturating_mul(1024 + frames.len() as u64 * 128)
+                < r.memory_limit,
+            "diagnostic series exceeds memory budget; increase diagnostic-step"
+        );
+        let mut ess = vec![];
+        let mut cutoff = vec![];
+        let mut retained = Vec::new();
+        for frame in frames {
+            let count = frame.selected().partition_point(|s| *s <= state);
+            let x = &frame.columns[k].data[frame.start..frame.start + count];
+            ess.push(if x.len() >= 2 && x.iter().all(|v| v.is_finite()) {
+                analyze(x, frame.sample_step as f64, r.compat, 0, ctx)?
+                    .0
+                    .ess
+            } else {
+                None
+            });
+            cutoff.push(integer(frame.selected()[count - 1]));
+            retained.push(x)
+        }
+        out.push(json!({"state":integer(state),"cutoff":cutoff,"ess":ess,"diagnostics":diagnostics(&retained,r.flag("common-prefix"))}));
+        if state == end {
+            break;
+        }
+        state = state.checked_add(delta).unwrap_or(end).min(end);
+    }
+    Ok(out)
+}
+
+fn combine_parameter(r: &Request, ctx: &Context, frames: &[Frame], k: usize) -> Result<Value> {
+    let first = &frames[0].columns[k];
+    let mut merged = Column {
+        name: first.name.clone(),
+        kind: first.kind,
+        ..Column::default()
+    };
+    for frame in frames {
+        let c = &frame.columns[k];
+        let data = c.clean(frame.start);
+        if c.categorical() {
+            for &x in data.iter() {
+                let label = &c.codes[x as usize];
+                let idx = merged.code(label);
+                merged.data.push(idx);
+            }
+        } else {
+            merged.data.extend_from_slice(&data)
+        }
+    }
+    ensure!(
+        !merged.data.is_empty(),
+        "combined parameter {} has no valid values",
+        first.name
+    );
+    let mut row = json!({"column":first.name,"kind":first.kind,"chain":0,"combined":true,"count":merged.data.len(),"compat":r.compat});
+    if merged.categorical() {
+        extend(&mut row, frequencies(&merged, &merged.data)?)
+    } else {
+        extend(
+            &mut row,
+            serde_json::to_value(
+                analyze(&merged.data, frames[0].sample_step as f64, r.compat, 0, ctx)?.0,
+            )?,
+        )
+    }
+    Ok(row)
+}
+
+pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<Vec<Value>> {
+    let tasks: Vec<_> = frames
+        .iter()
+        .flat_map(|frame| frame.columns.iter().map(move |col| (frame, col)))
+        .collect();
+    let stored = frames.iter().map(Frame::memory).sum::<u64>();
+    let remaining = r.memory_limit.saturating_sub(stored);
+    let width = frames.iter().map(Frame::rows).max().unwrap();
+    let scratch = (width as u64) * if r.opt("marginal").is_some() { 24 } else { 16 };
+    ensure!(
+        remaining >= scratch,
+        "insufficient memory for exact sort: need {} additional bytes",
+        scratch
+    );
+    let parallel = (remaining / scratch).min(r.threads as u64).max(1) as usize;
+    let mut rows = Vec::with_capacity(tasks.len());
+    for batch in tasks.chunks(parallel) {
+        if !r.flag("quiet") {
+            ctx.update(
+                "parameter summaries",
+                rows.len() as u64,
+                Some(tasks.len() as u64),
+            )?
+        }
+        let results = batch
+            .par_iter()
+            .map(|&(f, c)| parameter(r, ctx, f, c))
+            .collect::<Result<Vec<_>>>()?;
+        rows.extend(results);
+    }
+    if !r.flag("independent") {
+        let ncols = frames[0].columns.len();
+        for k in 0..ncols {
+            ctx.check()?;
+            let c = &frames[0].columns[k];
+            let sum = rows
+                .iter()
+                .skip(k)
+                .step_by(ncols)
+                .take(frames.len())
+                .map(|v| v["ess"].as_f64())
+                .sum::<Option<f64>>();
+            let row = &mut rows[k];
+            row["ess_sum"] = json!(sum);
+            if !c.categorical() {
+                let series: Vec<_> = frames
+                    .iter()
+                    .map(|frame| &frame.columns[k].data[frame.start..])
+                    .collect();
+                if frames.len() > 1 {
+                    let required = series.iter().map(|x| x.len() as u64).sum::<u64>() * 56;
+                    ensure!(
+                        remaining >= required,
+                        "insufficient memory for rank diagnostics, need {required} additional bytes"
+                    );
+                }
+                let d = diagnostics(&series, r.flag("common-prefix"));
+                let used: Vec<_> = frames
+                    .iter()
+                    .zip(&d.used)
+                    .map(|(f, &n)| {
+                        if n == 0 {
+                            Value::Null
+                        } else {
+                            json!([integer(f.selected()[0]), integer(f.selected()[n - 1])])
+                        }
+                    })
+                    .collect();
+                row["diagnostics"] = serde_json::to_value(d)?;
+                row["diagnostics"]["state_ranges"] = Value::Array(used);
+                if let Some(delta) = r.opt("diagnostic-step") {
+                    row["diagnostic_series"] =
+                        Value::Array(by_state(r, ctx, frames, k, delta.parse()?)?);
+                }
+            }
+            if r.flag("combined") {
+                rows.push(combine_parameter(r, ctx, frames, k)?)
+            }
+        }
+    }
+    Ok(rows)
+}
