@@ -68,10 +68,15 @@ export interface Page {
   offset: number
   pages: number
 }
-interface Columns {
+export interface Columns {
   names: string[]
   total: number
+  offset: number
   delphy: boolean
+}
+export interface ColumnJob extends Pick<Job, "id" | "elapsed_ms" | "progress" | "error"> {
+  status: "running" | "ready" | "failed" | "cancelled"
+  result: Columns | null
 }
 // A host switch must wait for outstanding reads and cancellations. The native
 // bridge serializes requests, but arrival order depends on the thread pool.
@@ -88,8 +93,10 @@ export const engine = {
     while (outstanding.size) await Promise.allSettled(outstanding)
   },
   catalog: () => rpc<Catalog>("catalog"),
-  columns: (task: Task, offset: number, limit: number, search: string) =>
-    rpc<Columns>("columns", { task, offset, limit, search }),
+  columnsStart: (task: Task, offset: number, limit: number, search: string, timeout_ms = 30000) =>
+    rpc<{ id: number }>("columns_start", { task, offset, limit, search, timeout_ms }),
+  columnsPoll: (id: number) => rpc<ColumnJob>("columns_poll", { id }),
+  columnsCancel: (id: number) => rpc<{ cancelled: true }>("columns_cancel", { id }),
   start: (task: Task, mode: Mode) => rpc<{ id: number }>("start", { task, mode }),
   poll: (id: number) => rpc<Job>("poll", { id }),
   page: (id: number, index: number) => rpc<Page>("page", { id, index }),
