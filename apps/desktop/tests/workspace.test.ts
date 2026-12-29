@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest"
 import { actions, type Action, type Catalog, type Spec, type Task } from "../src/lib/engine"
 import { translator } from "../src/lib/i18n"
+import { display } from "../src/lib/format"
 import { inputSpecs, outputSpecs, setField } from "../src/lib/options"
 import { palette } from "../src/lib/palette"
 import { openProject } from "../src/lib/project"
 import { readRequest, taskJson } from "../src/lib/request"
-import { action, fileName, guessKind, initial, makeTask, type Workspace } from "../src/lib/workspace"
+import {
+  action,
+  columnTask,
+  fileName,
+  guessKind,
+  initial,
+  makeTask,
+  type Workspace,
+} from "../src/lib/workspace"
 
 // Transport metadata only. The separate browser suite exercises the released
 // executable and compares the actual result cells against an independent CLI run.
@@ -114,6 +123,25 @@ describe("workspace → Rust request", () => {
     }
     expect(guessKind("quoted name.log.gz")).toBe("logs")
   })
+  it("keeps the directory resolution contract in header requests", () => {
+    const task = makeTask(workspace, catalog)
+    const options = { recursive: "true", "particle-dir": "/data", particles: "8", filter: "n0=1..2" }
+    expect(columnTask({ ...task, options })).toMatchObject({
+      options: { recursive: "true" },
+      columns: [],
+      burnin: null,
+      chain_burnin: {},
+      thin: 1,
+    })
+    expect(columnTask({ ...task, action: "combine", options }).options).toEqual({
+      "particle-dir": "/data",
+      particles: "8",
+    })
+    const discovery = setField(options, "discover", "true")
+    expect(columnTask({ ...task, action: "combine", options: discovery }).options).toEqual({
+      discover: "true",
+    })
+  })
   it("keeps conflicting controls exclusive", () => {
     expect(setField({ renumber: "true" }, "renumber-step", "500")).toEqual({ "renumber-step": "500" })
     expect(setField({ external: "true" }, "fixed-topology", "true")).toEqual({ "fixed-topology": "true" })
@@ -163,6 +191,17 @@ describe("CLI request exchange", () => {
     const name = 'a file "states": 98765432100123456789, end'
     expect(readRequest(taskJson({ ...defaults, inputs: [name] }), catalog).inputs).toEqual([name])
   })
+  it("canonicalizes leading zeroes without rounding exact state anchors", () => {
+    const source = taskJson({
+      ...defaults,
+      burnin: { states: "-0001" },
+      chain_burnin: { "1": { states: "009007199254740993" } },
+    })
+    expect(readRequest(source, catalog)).toMatchObject({
+      burnin: { states: -1 },
+      chain_burnin: { "1": { states: "9007199254740993" } },
+    })
+  })
   it("suppresses pasted destinations, never rounds other unsafe numbers", () => {
     expect(readRequest('{"output":"x","options":{"mapping":"y","filter":"a"}}', catalog)).toEqual({
       options: { filter: "a" },
@@ -172,6 +211,20 @@ describe("CLI request exchange", () => {
   })
 })
 describe("presentation", () => {
+  it("distinguishes credibility intervals from lists of clades", () => {
+    expect(display([1, 2], false, "hpd95")).toBe("1 – 2")
+    expect(display([1, 2], false, "clade")).toBe("[1, 2]")
+    expect(
+      display(
+        [
+          [1, 2],
+          [3, 4],
+        ],
+        false,
+        "rf",
+      ),
+    ).toBe("[[1, 2], [3, 4]]")
+  })
   it("allows translated labels with an English fallback", () => {
     const t = translator({ Trees: "Arbres" })
     expect(t("Trees")).toBe("Arbres")

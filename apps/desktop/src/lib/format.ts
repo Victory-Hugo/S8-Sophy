@@ -1,7 +1,11 @@
 import { locale } from "./i18n"
-export function display(value: unknown, compact = true): string {
+export function display(value: unknown, compact = true, key = ""): string {
   if (value == null || value === "") return "—"
-  if (Array.isArray(value)) return value.map((v) => display(v, compact)).join(" – ")
+  if (Array.isArray(value)) {
+    const fields = value.map((item) => display(item, compact))
+    if (/^(hpd|cpd)\d+$/.test(key)) return fields.join(" – ")
+    return "[" + fields.join(", ") + "]"
+  }
   if (typeof value === "object") return JSON.stringify(value)
   if (compact && typeof value === "number" && !Number.isInteger(value))
     return Number(value.toPrecision(6)).toString()

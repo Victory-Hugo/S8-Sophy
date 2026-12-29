@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { FolderOpen, Globe2, HardDrive, Save, Server, Unplug } from "lucide-react"
+import { useRef, useState } from "react"
+import { FolderOpen, Globe2, HardDrive, LoaderCircle, Save, Server, Unplug } from "lucide-react"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import {
@@ -13,7 +13,7 @@ import {
 import { DialogError, PathField } from "./Options"
 import { Field } from "./Common"
 import { engine } from "@/lib/engine"
-import { change, get, stop, update, useApp } from "@/lib/store"
+import { change, get, retireSession, stop, update, useApp } from "@/lib/store"
 import { openProject } from "@/lib/project"
 import { initial, type Theme, type Workspace } from "@/lib/workspace"
 
@@ -109,20 +109,43 @@ export function ProjectDialog() {
 // engines parks the old workspace in memory. Project I/O always remains local.
 const parked = new Map<string, Workspace>()
 function Connection() {
-  const { host } = useApp()
+  const { host, modal } = useApp()
   const [target, setTarget] = useState("")
   const [exe, setExe] = useState("sophy")
-  const [busy, setBusy] = useState(false)
+  const busy = modal === "connection"
+  const cancelled = useRef(false)
+  const [cancelling, setCancelling] = useState(false)
   const [error, setError] = useState("")
+  function cancel() {
+    if (host) return
+    cancelled.current = true
+    setCancelling(true)
+  }
   async function connect() {
-    setBusy(true)
+    if (get().modal) return
+    cancelled.current = false
+    setCancelling(false)
+    update({ modal: "connection", error: "", notice: "" })
     setError("")
     try {
+      await retireSession()
+      if (cancelled.current) return
       const next = host ? "" : target.trim()
       const catalog = host ? await engine.disconnect() : await engine.connect(next, exe)
+      // The SSH handshake cannot be interrupted halfway through a version
+      // check. Keep the window isolated until the active host is known.
+      if (!host && cancelled.current) {
+        try {
+          const local = await engine.disconnect()
+          update({ catalog: local, notice: "Connection cancelled" })
+          return
+        } catch (e) {
+          // The remote session remains active if dropping it failed.
+          setError("Still connected. Try Disconnect again. " + String(e))
+        }
+      }
       const { w } = get()
       parked.set(host, w)
-      stop()
       const workspace = { ...(parked.get(next) ?? initial), theme: w.theme, screen: "Settings" as const }
       update({
         host: next,
@@ -133,14 +156,50 @@ function Connection() {
         publication: false,
       })
     } catch (err) {
-      setError(String(err))
+      if (cancelled.current) update({ notice: "Connection cancelled" })
+      else setError(String(err))
     } finally {
-      setBusy(false)
+      update({ modal: null })
     }
   }
   return (
     <section className="section setting">
       <h3>{host ? <Server /> : <HardDrive />}Compute location</h3>
+      {busy && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) cancel()
+          }}
+        >
+          <DialogContent showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle className="row">
+                <LoaderCircle className="animate-spin" size={16} />
+                {host
+                  ? "Returning to this computer"
+                  : cancelling
+                    ? "Cancelling connection"
+                    : "Connecting via SSH"}
+              </DialogTitle>
+              <DialogDescription>
+                {host
+                  ? "Closing the server session."
+                  : cancelling
+                    ? "Waiting for the SSH handshake to finish before restoring the local workspace."
+                    : "Verifying the Sophy version on " + target + ". The server keeps all data and exports."}
+              </DialogDescription>
+            </DialogHeader>
+            {!host && (
+              <DialogFooter>
+                <Button variant="outline" disabled={cancelling} onClick={cancel}>
+                  Cancel connection
+                </Button>
+              </DialogFooter>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
       <div>
         <p className="engine-name">{host || "This computer"}</p>
         <p className="hint">

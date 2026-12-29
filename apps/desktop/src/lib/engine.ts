@@ -73,10 +73,20 @@ interface Columns {
   total: number
   delphy: boolean
 }
+// A host switch must wait for outstanding reads and cancellations. The native
+// bridge serializes requests, but arrival order depends on the thread pool.
+const outstanding = new Set<Promise<unknown>>()
 function rpc<T>(op: string, args: Row = {}) {
-  return invoke<T>("rpc", { request: { op, ...args } })
+  const reply = invoke<T>("rpc", { request: { op, ...args } })
+  outstanding.add(reply)
+  const settled = () => outstanding.delete(reply)
+  void reply.then(settled, settled)
+  return reply
 }
 export const engine = {
+  async idle() {
+    while (outstanding.size) await Promise.allSettled(outstanding)
+  },
   catalog: () => rpc<Catalog>("catalog"),
   columns: (task: Task, offset: number, limit: number, search: string) =>
     rpc<Columns>("columns", { task, offset, limit, search }),

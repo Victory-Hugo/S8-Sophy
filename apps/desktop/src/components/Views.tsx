@@ -56,7 +56,7 @@ export function PlotMode() {
   )
 }
 export function ViewSelect() {
-  const { w, paused, job } = useApp()
+  const { w, paused, job, reading } = useApp()
   switch (w.screen) {
     case "Demography":
       return <strong className="truncate">{w.options.demography?.model || "constant"}</strong>
@@ -146,7 +146,7 @@ export function ViewSelect() {
             <Button
               size="xs"
               variant="outline"
-              disabled={job?.status !== "watching"}
+              disabled={reading || job?.status !== "watching"}
               onClick={() => update({ paused: !paused })}
             >
               {paused ? (
