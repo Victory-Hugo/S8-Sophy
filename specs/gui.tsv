@@ -1,0 +1,22 @@
+id	area	requirement
+GUI-01	build	Independent desktop lock and headless workspace builds with one Rust computation engine
+GUI-02	desktop	Launch packaged local UI, navigate ten views and inspect actual rendered screenshots
+GUI-03	import	Choose and drop files, inspect headers, add and remove chains and recover from invalid data
+GUI-04	traces	Real Delphy import, parameter list and trace plot with matching original states and values
+GUI-05	selection	Change global or per-chain burn-in and verify automatic refresh of ESS, HPD and selected states
+GUI-06	comparison	Compare multiple chains and preserve missing diagnostics and chain identifiers
+GUI-07	estimates	Inspect, filter and export summaries in all supported analysis modes
+GUI-08	distributions	Interact with marginal and joint plots, legends, zoom and data inspection
+GUI-09	diagnostics	Modern and compatibility diagnostics including temporal and multichain views
+GUI-10	demography	Select histories, pair trees, inspect curves and intervals and export their data
+GUI-11	trees	Annotate and inspect trees, fixed topology, external mode, topology metrics and tree ESS
+GUI-12	combine	Preview and merge logs or trees with mappings, show selection and guard output paths
+GUI-13	monitor	Refresh growing inputs, pause, resume and export a pinned snapshot
+GUI-14	project	Save and restore workspace state, reject unknown versions and avoid embedding large inputs
+GUI-15	exports	Vector SVG and PDF, machine data and native outputs use core writers and never overwrite sources
+GUI-16	jobs	Asynchronous progress, bounded pages, cancellation, stale requests and error recovery
+GUI-17	design	English and translation support, light and dark themes, compact layout and collapsible inspector
+GUI-18	ssh	SSH request transport, handshake, recovery, remote execution and remote file retention
+GUI-19	parity	Compare CLI, TUI, desktop and core results on the same cases with upstream evidence
+GUI-20	resources	Measure native startup, interaction latency, memory and transfer limits with large inputs
+GUI-21	portability	Build and test configurations on Linux, Windows and macOS with actual execution labelled independently
