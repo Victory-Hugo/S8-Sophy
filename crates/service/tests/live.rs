@@ -235,3 +235,44 @@ fn preview_preserves_order_when_maximum_precedes_minimum() {
         vec![(0, 2.), (1, 9.), (3, -5.), (8, 2.)]
     );
 }
+
+#[test]
+fn bounded_history_uses_original_states_and_the_complete_last_prefix() -> anyhow::Result<()> {
+    use sophy_model::{Action, Context, Request};
+    use sophy_service::monitor::Monitor;
+    let dir = tempfile::tempdir()?;
+    let mut r = Request {
+        action: Action::Monitor,
+        ..Default::default()
+    };
+    for i in [0, 1] {
+        let path = dir.path().join(format!("chain-{i}.log"));
+        let mut text = "state\tx\n".to_owned();
+        for j in 0..31 {
+            text.push_str(&format!(
+                "{}\t{}\n",
+                9007199254740993_i128 + j * 1000,
+                (j * 11 + i * 5) % 17
+            ));
+        }
+        std::fs::write(&path, text)?;
+        r.inputs.push(path);
+    }
+    r.options.insert("curve-points".into(), "7".into());
+    let frame = Monitor::new(&r)?.poll(&Context::default())?.unwrap();
+    let value = &frame.parameters[0];
+    let curve = value["history"].as_array().unwrap();
+    assert_eq!(curve.len(), 7);
+    let last = curve.last().unwrap();
+    assert_eq!(last["state"], 9007199254770993_i64);
+    assert_eq!(last["diagnostics"], value["diagnostics"]);
+    assert_eq!(last["ess"][0], value["chains"][0]["summary"]["ess"]);
+    r.options.insert("curve-every".into(), "2".into());
+    assert!(Monitor::new(&r).is_err());
+    r.options.remove("curve-every");
+    for n in ["0", "513"] {
+        r.options.insert("curve-points".into(), n.into());
+        assert!(Monitor::new(&r).is_err());
+    }
+    Ok(())
+}
