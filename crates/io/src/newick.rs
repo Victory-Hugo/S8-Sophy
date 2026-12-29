@@ -85,3 +85,28 @@ pub fn parse(s: &str) -> Result<Vec<Tree>> {
     ensure!(!out.is_empty(), "no trees");
     Ok(out)
 }
+
+pub fn visit(
+    path: &std::path::Path,
+    ctx: &sophy_model::Context,
+    mut f: impl FnMut(usize, Tree) -> Result<()>,
+) -> Result<usize> {
+    use std::io::Read;
+    let mut text = String::new();
+    sophy_model::reader(path)?.read_to_string(&mut text)?;
+    let trees = parse(&text)?;
+    let count = trees.len();
+    for (index, tree) in trees.into_iter().enumerate() {
+        ctx.check()?;
+        f(index, tree)?;
+    }
+    Ok(count)
+}
+
+pub fn scan(
+    path: &std::path::Path,
+    ctx: &sophy_model::Context,
+    mut f: impl FnMut(usize, i128) -> Result<()>,
+) -> Result<usize> {
+    visit(path, ctx, |i, t| f(i, t.state))
+}

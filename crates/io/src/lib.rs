@@ -1,66 +1,9 @@
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use sophy_model::*;
-use std::{
-    io::{BufRead, Write},
-    path::Path,
-};
+use std::{io::Write, path::Path};
+mod log;
 pub mod newick;
-
-#[derive(Debug, Clone)]
-pub struct Row {
-    pub index: usize,
-    pub state: i128,
-    pub values: Vec<String>,
-}
-#[derive(Debug)]
-pub struct Table {
-    pub names: Vec<String>,
-    pub rows: Vec<Row>,
-}
-pub fn load(path: &Path, ctx: &Context) -> Result<Table> {
-    let mut it = reader(path)?.lines().enumerate();
-    let mut names = vec![];
-    let mut rows = vec![];
-    for (i, line) in &mut it {
-        ctx.check()?;
-        let line = line?;
-        let s = line.trim_start_matches('\u{feff}');
-        if s.trim().is_empty() || s.trim_start().starts_with('#') {
-            continue;
-        }
-        let fields: Vec<_> = if s.contains('\t') {
-            s.split('\t').map(str::to_owned).collect()
-        } else {
-            s.split_whitespace().map(str::to_owned).collect()
-        };
-        if names.is_empty() {
-            ensure!(
-                matches!(fields[0].to_lowercase().as_str(), "sample" | "state"),
-                "expected Sample or state"
-            );
-            names = fields;
-            continue;
-        }
-        if fields == names {
-            continue;
-        }
-        ensure!(
-            fields.len() == names.len(),
-            "wrong field count at line {}",
-            i + 1
-        );
-        let state = fields[0]
-            .parse()
-            .with_context(|| format!("invalid state at line {}", i + 1))?;
-        rows.push(Row {
-            index: rows.len(),
-            state,
-            values: fields,
-        });
-    }
-    ensure!(!rows.is_empty(), "no records");
-    Ok(Table { names, rows })
-}
+pub use log::{LogDecoder, LogRecord, Row, Table, load, parse_state, visit_log};
 pub const SPECS: &[Spec] = &[
     Spec::new("renumber", "", "Number output samples from zero"),
     Spec::new("mapping", "PATH", "Write source index and state"),
