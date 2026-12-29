@@ -720,8 +720,13 @@ try {
   }
   step("fixed axis and virtual scrolling through 2, 8 and 32 actual chain files")
   await click("Export")
-  const pinned = latest
-  const pinnedId = latestId
+  // The initial high-DPI layout can settle between the first visible
+  // frame and Export. Pin the actual job visible when the dialog opens.
+  await page.getByLabel("Primary output", { exact: true }).waitFor()
+  const pinnedId = Number(await attr("footer[role=status]", "data-job-id"))
+  const pinned = received.get(pinnedId)
+  assert.equal(pinned.length, 32)
+  assert.equal(pinned[0].column, "x")
   const pinnedWidth = pinned[0].workspace.width
   const dest = path("while-resizing.json")
   await page.getByLabel("Primary output", { exact: true }).fill(dest)
