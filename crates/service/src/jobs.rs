@@ -22,6 +22,7 @@ use tempfile::SpooledTempFile;
 /// between two structured pages, even when it crosses the nominal limit.
 pub const PAGE_BYTES: u64 = 128 * 1024;
 pub struct Pages {
+    inputs: super::Inputs,
     sections: sections::Sections,
     windows: Vec<std::ops::Range<u64>>,
     file: SpooledTempFile,
@@ -33,6 +34,7 @@ impl Pages {
     fn new(r: &Request) -> Self {
         let memory = (r.memory_limit / 16).min(4 << 20);
         Self {
+            inputs: vec![],
             sections: Default::default(),
             windows: Vec::new(),
             file: tempfile::spooled_tempfile_in(memory as usize, &r.temp_dir),
@@ -169,6 +171,47 @@ impl Pages {
         self.file.read_exact(&mut v)?;
         Ok(v)
     }
+    fn publish(&mut self, r: &Request, c: &Context) -> Result<()> {
+        if let Some(path) = &r.output
+            && r.format == sophy_model::Format::Json
+            && !super::AUX_OUTPUTS.iter().any(|key| r.opt(key).is_some())
+        {
+            self.file.rewind()?;
+            let batch = sophy_model::OutputBatch::default();
+            let staged = Context {
+                outputs: Some(batch.clone()),
+                ..c.clone()
+            };
+            staged.atomic(path, |w| {
+                let mut buf = [0; 65536];
+                let mut done = 0;
+                loop {
+                    staged.update("exporting snapshot", done, Some(self.bytes))?;
+                    let n = self.file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    w.write_all(&buf[..n])?;
+                    done += n as u64;
+                }
+                ensure!(done == self.bytes, "preview truncated before export");
+                Ok(())
+            })?;
+            c.check()?;
+            batch.publish()?;
+        } else {
+            ensure!(!self.inputs.is_empty(), "preview input stamps unavailable");
+            super::run_checked(
+                r,
+                c,
+                &mut io::empty(),
+                &mut io::sink(),
+                Some(&self.inputs),
+                None,
+            )?;
+        }
+        Ok(())
+    }
     pub fn export(&mut self, path: &std::path::Path) -> Result<()> {
         self.file.rewind()?;
         sophy_model::atomic(path, |w| {
@@ -207,6 +250,7 @@ enum Kind {
     Preview,
     Watch,
     Export,
+    Publish(Box<Pages>),
     Render,
 }
 struct Work {
@@ -260,6 +304,9 @@ impl Worker {
                                 anyhow::anyhow!("no vector plot available for this request")
                             })?;
                             publish(Ok(Product::Vector(svg)), started.elapsed());
+                        } else if let Kind::Publish(mut pages) = kind {
+                            pages.publish(&r, &c)?;
+                            publish(Ok(Product::Written), started.elapsed());
                         } else if matches!(kind, Kind::Export) {
                             ensure!(
                                 r.output.is_some()
@@ -293,7 +340,20 @@ impl Worker {
                             }
                         } else {
                             let mut pages = Pages::new(&r);
-                            run(&r, &c, &mut pages)?;
+                            if r.action == Action::Trace && r.flag("workspace") {
+                                let mut inputs = vec![];
+                                super::run_checked(
+                                    &r,
+                                    &c,
+                                    &mut io::empty(),
+                                    &mut pages,
+                                    None,
+                                    Some(&mut inputs),
+                                )?;
+                                pages.inputs = inputs;
+                            } else {
+                                run(&r, &c, &mut pages)?;
+                            }
                             if r.output.is_none()
                                 && r.format == sophy_model::Format::Json
                                 && r.action != Action::Combine
@@ -348,6 +408,9 @@ impl Worker {
     /// Run an explicit file export. The client can choose auxiliary outputs alone.
     pub fn export(&mut self, r: Request) -> u64 {
         self.schedule(r, Kind::Export)
+    }
+    pub(crate) fn publish(&mut self, r: Request, pages: Pages) -> u64 {
+        self.schedule(r, Kind::Publish(Box::new(pages)))
     }
     pub(crate) fn render(&mut self, r: Request) -> u64 {
         self.schedule(r, Kind::Render)
@@ -443,6 +506,46 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5));
             thread::sleep(Duration::from_millis(5));
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pinned_tests {
+    use super::*;
+    use sophy_model::Format;
+
+    #[test]
+    fn displayed_json_is_immutable_and_other_formats_require_stable_inputs() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("in.log");
+        let output = dir.path().join("out.json");
+        let mut r = Request {
+            action: Action::Trace,
+            inputs: vec![file.clone()],
+            format: Format::Json,
+            output: Some(output.clone()),
+            ..Default::default()
+        };
+        std::fs::write(&file, "state\tx\n0\t1\n")?;
+        let mut pages = Pages::new(&r);
+        pages.inputs = crate::track(&r)?;
+        let bytes = br#"[{"first_state":9007199254740999,"count":1}]"#;
+        pages.write_all(bytes)?;
+        std::fs::write(&file, "state\tx\n0\t1\n1000\t2\n")?;
+        pages.publish(&r, &Context::default())?;
+        assert_eq!(std::fs::read(&output)?, bytes);
+        assert!(pages.publish(&r, &Context::default()).is_err());
+        r.output = Some(dir.path().join("out.tsv"));
+        r.format = Format::Tsv;
+        assert!(
+            pages
+                .publish(&r, &Context::default())
+                .unwrap_err()
+                .to_string()
+                .contains("inputs changed")
+        );
+        assert!(!r.output.unwrap().exists());
         Ok(())
     }
 }

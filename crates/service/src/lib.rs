@@ -1,5 +1,6 @@
 //! The only orchestration layer. All interactivity, terminal I/O and argument parsing
 //! live outside this crate. Callers may supply a streaming source and output sink.
+pub mod channels;
 pub mod jobs;
 pub mod monitor;
 pub mod session;
@@ -76,7 +77,7 @@ pub fn validate(r: &Request) -> Result<()> {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Stamp(monitor::feed::Identity, u64, Option<SystemTime>);
 fn stamp(p: &Path) -> Result<Stamp> {
     let meta = p.metadata()?;
@@ -123,6 +124,20 @@ pub fn run_with_input(
     stream: &mut dyn Read,
     out: &mut dyn Write,
 ) -> Result<()> {
+    run_checked(request, c, stream, out, None, None)
+}
+
+// A structured result can be exported exactly as displayed, or rendered to
+// a different format after verifying that its input set has not changed.
+type Inputs = Vec<(PathBuf, Stamp)>;
+fn run_checked(
+    request: &Request,
+    c: &Context,
+    stream: &mut dyn Read,
+    out: &mut dyn Write,
+    expected: Option<&Inputs>,
+    capture: Option<&mut Inputs>,
+) -> Result<()> {
     validate(request)?;
     c.check()?;
     c.mark("load_start");
@@ -168,6 +183,13 @@ pub fn run_with_input(
         r
     };
     let files = track(r)?;
+    ensure!(
+        expected.is_none_or(|prev| prev == &files),
+        "inputs changed since preview, refresh before exporting"
+    );
+    if let Some(captured) = capture {
+        captured.clone_from(&files);
+    }
     let outputs = OutputBatch::default();
     let session = Context {
         outputs: Some(outputs.clone()),

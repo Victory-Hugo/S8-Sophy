@@ -53,6 +53,11 @@ pub const SPECS: &[Spec] = &[
         "N",
         "Compute diagnostic history every N retained observations by original state",
     ),
+    Spec::new(
+        "curve-points",
+        "N",
+        "Up to N diagnostic cutoffs including the latest retained state (1..512)",
+    ),
     Spec::new("cutoffs", "JSON", "Replay verified committed prefixes only"),
     Spec::new(
         "snapshot-config",
@@ -287,6 +292,7 @@ pub struct Monitor {
     budget: u64,
     elapsed: Vec<f64>,
     curve: Option<usize>,
+    curve_points: Option<usize>,
     points: usize,
     pub interval: Duration,
     pub frames: Option<u64>,
@@ -362,6 +368,15 @@ impl Monitor {
         );
         let curve = r.opt("curve-every").map(str::parse::<usize>).transpose()?;
         ensure!(curve != Some(0), "curve interval must be positive");
+        let curve_points = r.opt("curve-points").map(str::parse::<usize>).transpose()?;
+        ensure!(
+            curve_points.is_none_or(|n| (1..=512).contains(&n)),
+            "curve-points must be 1..512"
+        );
+        ensure!(
+            curve_points.is_none() || curve.is_none(),
+            "choose either curve-every or curve-points"
+        );
         let points = r.opt("preview-points").unwrap_or("200").parse()?;
         ensure!(
             (4..=1_000_000).contains(&points),
@@ -408,6 +423,7 @@ impl Monitor {
             budget,
             elapsed,
             curve,
+            curve_points,
             points,
             interval: Duration::from_millis(interval),
             frames,
@@ -493,10 +509,28 @@ impl Monitor {
             let refs: Vec<_> = values.iter().map(Vec::as_slice).collect();
             let cross = sophy_trace::diagnostics(&refs, r.flag("common-prefix"));
             let mut history = vec![];
-            if let Some(stride) = self.curve
-                && let Some(axis) = axes.first()
-            {
-                for &state in axis.iter().skip(stride - 1).step_by(stride) {
+            // Fixed intervals retain the original contract. A bounded display
+            // uses actual states on the chain reaching furthest, always
+            // including its final draw. Every prefix uses all selected values.
+            let axis = if self.curve_points.is_some() {
+                axes.iter().max_by_key(|a| a.last().copied())
+            } else {
+                axes.first()
+            };
+            if let Some(axis) = axis {
+                let (count, stride) = match (self.curve_points, self.curve) {
+                    (Some(n), _) => (n.min(axis.len()), None),
+                    (_, Some(step)) => (axis.len() / step, Some(step)),
+                    _ => (0, None),
+                };
+                for pos in 1..=count {
+                    let end = match stride {
+                        Some(step) => pos * step,
+                        None => {
+                            ((pos as u128) * (axis.len() as u128)).div_ceil(count as u128) as usize
+                        }
+                    };
+                    let state = axis[end - 1];
                     c.check()?;
                     let prefixes: Vec<_> = axes
                         .iter()

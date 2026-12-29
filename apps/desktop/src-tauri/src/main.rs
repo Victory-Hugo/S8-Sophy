@@ -6,7 +6,10 @@ mod remote;
 use anyhow::{Context as _, Result, ensure};
 use remote::Remote;
 use serde_json::{Value, json};
-use sophy_service::session::{PROTOCOL, REQUEST_BYTES, Session};
+use sophy_service::{
+    channels::Channels,
+    session::{PROTOCOL, REQUEST_BYTES},
+};
 use std::{
     fs::File,
     io::Read,
@@ -16,7 +19,7 @@ use std::{
 use tauri::Manager;
 
 enum Engine {
-    Local(Box<Session>),
+    Local(Box<Channels>),
     Ssh(Remote),
 }
 
@@ -63,7 +66,7 @@ fn open_project(path: &Path) -> Result<Value> {
 
 impl Engine {
     fn local() -> Result<Self> {
-        Ok(Self::Local(Box::new(Session::new()?)))
+        Ok(Self::Local(Box::new(Channels::new()?)))
     }
 
     fn dispatch(&mut self, request: Value) -> Result<Value> {

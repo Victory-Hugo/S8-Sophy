@@ -26,6 +26,7 @@ const check = {
   controls: {},
   comparisons: [],
   requests: [],
+  columnRequests: [],
   maxReplyBytes: 0,
   frontend: hash(await readFile(join(dist, "index.html"))),
   engine: hash(await readFile(exe)),
@@ -48,6 +49,12 @@ function send(request) {
     const { value } = await lines.next()
     assert.ok(value, "worker stopped")
     const result = JSON.parse(value)
+    if (["columns_start", "columns_cancel"].includes(request.op))
+      check.columnRequests.push({
+        op: request.op,
+        id: result.result?.id ?? request.id,
+        accepted: result.ok,
+      })
     check.maxReplyBytes = Math.max(check.maxReplyBytes, Buffer.byteLength(value))
     if (["start", "snapshot", "render", "cancel"].includes(request.op))
       check.requests.push({
@@ -75,24 +82,25 @@ page.setDefaultTimeout(7500)
 // The engine processes the real request before this gate delays one IPC
 // reply. A newer request can finish first, as can happen over SSH.
 let gate
-function withholdNextPage() {
+function withholdNextPage(op = "page") {
   let release
   const held = new Promise((resolve) => {
     release = resolve
   })
   const intercepted = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("No page to withhold")), 7500)
+    const timer = setTimeout(() => reject(new Error("No " + op + " to withhold")), 7500)
     gate = async () => {
       clearTimeout(timer)
       resolve()
       await held
     }
+    gate.op = op
   })
   return { intercepted, release }
 }
 await page.exposeFunction("realWorker", async (request) => {
   const reply = await send(request)
-  if (gate && request.op === "page") {
+  if (gate && request.op === gate.op) {
     const intercept = gate
     gate = undefined
     await intercept()
@@ -539,6 +547,30 @@ try {
   const option = (name) => parameters.getByRole("button", { name, exact: true })
   const next = parameters.getByRole("button", { name: "Next page", exact: true })
   assert.equal(await parameters.locator(".param-name").count(), 100)
+  const search = parameters.getByLabel("Filter parameters")
+  const delayed = withholdNextPage("columns_poll")
+  await search.fill("param.125")
+  await delayed.intercepted
+  const readId = check.columnRequests.at(-1).id
+  assert.ok(await search.isEnabled())
+  await parameters.getByRole("progressbar", { name: "Column query progress" }).waitFor()
+  await click("Cancel column query")
+  await click("Retry column query")
+  await option("param.125").waitFor()
+  delayed.release()
+  assert.ok(check.columnRequests.some((r) => r.id === readId && r.op === "columns_cancel" && r.accepted))
+  const oldSearch = withholdNextPage("columns_poll")
+  await search.fill("param.150")
+  await oldSearch.intercepted
+  await search.fill("param.167")
+  await option("param.167").waitFor()
+  oldSearch.release()
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  assert.deepEqual(await parameters.locator(".param-name").allTextContents(), ["param.167"])
+  await search.clear()
+  await option("param.000").waitFor()
+  assert.ok(!check.calls.columns)
+  step("cancellable column queries, retry and stale search replies")
   await next.click()
   await option("param.100").waitFor()
   await parameters.getByRole("checkbox", { name: "Include param.100", exact: true }).click()

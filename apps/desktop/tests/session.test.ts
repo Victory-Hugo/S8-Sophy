@@ -45,7 +45,7 @@ it("waits for a late job ID and cancellation before replacing an engine", async 
 it("drains outstanding header reads and ignores imports until the host switch completes", async () => {
   const columns = pending()
   send.mockReturnValueOnce(columns.reply)
-  const read = engine.columns(emptyRequest, 0, 100, "")
+  const read = engine.columnsStart(emptyRequest, 0, 100, "")
   const previous = get().w
   update({ modal: "connection" })
   const retired = vi.fn()
@@ -56,7 +56,7 @@ it("drains outstanding header reads and ignores imports until the host switch co
   expect(retired).not.toHaveBeenCalled()
   expect(get().w).toBe(previous)
   expect(send).toHaveBeenCalledTimes(1)
-  columns.resolve({ names: [], total: 0, delphy: false })
+  columns.resolve({ id: 31 })
   await Promise.all([read, closing])
   expect(retired).toHaveBeenCalledOnce()
 })
