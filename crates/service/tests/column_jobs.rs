@@ -32,6 +32,7 @@ fn paginated_columns_share_the_decoder_and_do_not_replace_analysis() -> Result<(
     let mut q = json!({"op":"columns","task":{"action":"trace","inputs":[dir.path()],"options":{"recursive":"true"},"chain_burnin":{"1":{"states":"9007199254740995"}}},"search":"A","limit":1,"offset":1});
     let expected = session.call(q.clone())?;
     assert_eq!(expected["names"], json!(["delta X"]));
+    assert_eq!(expected["indexes"], json!([1]));
     q["op"] = json!("columns_start");
     let id = session.call(q.clone())?["id"].clone();
     let ready = wait(&mut session, &id)?;
@@ -44,6 +45,12 @@ fn paginated_columns_share_the_decoder_and_do_not_replace_analysis() -> Result<(
     assert!(ready["error"].is_null());
     assert!(ready["elapsed_ms"].as_f64().unwrap() >= 0.);
     assert_eq!(ready, wait(&mut session, &id)?);
+    q["search"] = json!("ETA");
+    q["offset"] = json!(0);
+    let selected = session.call(q.clone())?["id"].clone();
+    let filtered = wait(&mut session, &selected)?;
+    assert_eq!(filtered["result"]["indexes"], json!([2]));
+    q["search"] = json!("A");
     q["offset"] = json!(100);
     let replacement = session.call(q)?["id"].clone();
     let blank = wait(&mut session, &replacement)?;

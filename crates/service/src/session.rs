@@ -172,6 +172,7 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) 
     let count = decoder.names().len().saturating_sub(1) as u64;
     let pattern = search.to_lowercase();
     let mut names = Vec::new();
+    let mut indexes = Vec::new();
     let mut total = 0;
     for (i, name) in decoder.names().iter().skip(1).enumerate() {
         if i.is_multiple_of(256) {
@@ -180,12 +181,15 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) 
         if pattern.is_empty() || name.to_lowercase().contains(&pattern) {
             if total >= offset && names.len() < limit {
                 names.push(name);
+                indexes.push(i);
             }
             total += 1;
         }
     }
     scan.update("filter columns", count, Some(count))?;
-    Ok(json!({"names":names,"total":total,"offset":offset,"delphy":decoder.is_delphy()}))
+    Ok(
+        json!({"names":names,"indexes":indexes,"total":total,"offset":offset,"delphy":decoder.is_delphy()}),
+    )
 }
 
 pub struct Session {
