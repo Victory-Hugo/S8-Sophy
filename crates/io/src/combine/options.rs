@@ -184,8 +184,11 @@ fn detect(path: &Path) -> Result<Kind> {
         }
     }
 }
-pub fn expand(r: &Request) -> Result<Vec<PathBuf>> {
-    let mut paths = vec![];
+fn visit_inputs(
+    r: &Request,
+    mut check: impl FnMut() -> Result<()>,
+    mut accept: impl FnMut(PathBuf),
+) -> Result<()> {
     if let Some(dir) = r.opt("particle-dir") {
         ensure!(
             !r.flag("discover") && r.inputs.len() == 1,
@@ -202,9 +205,10 @@ pub fn expand(r: &Request) -> Result<Vec<PathBuf>> {
             .parse::<usize>()?;
         ensure!(n > 0, "particle count must be positive");
         for i in 0..n {
+            check()?;
             let path = Path::new(dir).join(format!("particle{i}")).join(name);
             ensure!(path.is_file(), "missing particle {i} input");
-            paths.push(path);
+            accept(path);
         }
     } else if r.flag("discover") {
         ensure!(
@@ -216,19 +220,24 @@ pub fn expand(r: &Request) -> Result<Vec<PathBuf>> {
         } else {
             "chain.log"
         };
-        let mut dirs = r.inputs.clone();
-        while let Some(dir) = dirs.pop() {
-            for entry in fs::read_dir(&dir)? {
+        for dir in &r.inputs {
+            check()?;
+            let mut stack = vec![fs::read_dir(dir)?];
+            while let Some(entries) = stack.last_mut() {
+                check()?;
+                let Some(entry) = entries.next() else {
+                    stack.pop();
+                    continue;
+                };
                 let entry = entry?;
                 let kind = entry.file_type()?;
                 if kind.is_dir() {
-                    dirs.push(entry.path())
+                    stack.push(fs::read_dir(entry.path())?);
                 } else if kind.is_file() && entry.file_name() == target {
-                    paths.push(entry.path())
+                    accept(entry.path());
                 }
             }
         }
-        paths.sort();
     } else {
         if let Some(value) = r.opt("particles") {
             ensure!(
@@ -237,11 +246,36 @@ pub fn expand(r: &Request) -> Result<Vec<PathBuf>> {
             );
             value.parse::<i32>().context("invalid FX particle count")?;
         }
-        paths = r.inputs.clone();
+        for path in &r.inputs {
+            check()?;
+            accept(path.clone());
+        }
+    }
+    Ok(())
+}
+
+pub fn expand(r: &Request) -> Result<Vec<PathBuf>> {
+    let mut paths = vec![];
+    visit_inputs(r, || Ok(()), |path| paths.push(path))?;
+    if r.flag("discover") {
+        paths.sort();
     }
     ensure!(!paths.is_empty(), "no matching input files");
     Ok(paths)
 }
+/// Keep only one path while validating every particle and walking all roots.
+/// Discovery sorts globally, explicit and numbered inputs keep their order.
+pub fn first_combine_input(r: &Request, check: impl FnMut() -> Result<()>) -> Result<PathBuf> {
+    let sorted = r.flag("discover");
+    let mut first = None;
+    visit_inputs(r, check, |path| {
+        if first.as_ref().is_none_or(|old| sorted && &path < old) {
+            first = Some(path);
+        }
+    })?;
+    first.context("no matching input files")
+}
+
 fn output_key(path: &Path) -> Result<PathBuf> {
     ensure!(
         matches!(fs::symlink_metadata(path),Err(ref e) if e.kind()==std::io::ErrorKind::NotFound),

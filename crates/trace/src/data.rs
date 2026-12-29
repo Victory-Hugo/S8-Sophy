@@ -304,49 +304,99 @@ impl Frame {
     }
 }
 
-fn collect_logs(dir: &Path, result: &mut Vec<PathBuf>, compat: Compat) -> Result<()> {
-    let mut entries = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|p| p.file_name());
-    for entry in entries {
+// Walk without collecting or sorting a potentially enormous directory before
+// the first cancellation check. Path ordering compares lexical components, so
+// sorting each input's matches yields the same depth-first filename order.
+fn walk_logs(
+    dir: &Path,
+    compat: Compat,
+    check: &mut impl FnMut() -> Result<()>,
+    mut accept: impl FnMut(PathBuf),
+) -> Result<()> {
+    let suffixes = if compat == Compat::Beastx {
+        &[".log", ".p"][..]
+    } else {
+        &[".log", ".txt", ".p", ".log.gz", ".txt.gz"][..]
+    };
+    let mut stack = vec![std::fs::read_dir(dir)?];
+    while let Some(entries) = stack.last_mut() {
+        check()?;
+        let Some(entry) = entries.next() else {
+            stack.pop();
+            continue;
+        };
+        let entry = entry?;
         let t = entry.file_type()?;
         if t.is_dir() {
-            collect_logs(&entry.path(), result, compat)?
-        } else if t.is_file()
-            && (if compat == Compat::Beastx {
-                &[".log", ".p"][..]
-            } else {
-                &[".log", ".txt", ".p", ".log.gz", ".txt.gz"][..]
-            })
-            .iter()
-            .any(|suffix| entry.file_name().to_string_lossy().ends_with(suffix))
-        {
-            result.push(entry.path());
+            stack.push(std::fs::read_dir(entry.path())?);
+        } else if t.is_file() {
+            let name = entry.file_name();
+            if suffixes
+                .iter()
+                .any(|suffix| name.to_string_lossy().ends_with(suffix))
+            {
+                accept(entry.path());
+            }
         }
     }
+    Ok(())
+}
+
+fn expand_root(
+    r: &Request,
+    p: &Path,
+    check: &mut impl FnMut() -> Result<()>,
+    mut accept: impl FnMut(PathBuf),
+) -> Result<()> {
+    check()?;
+    if p.is_dir() {
+        ensure!(
+            r.flag("recursive") || r.compat == Compat::Beastx,
+            "directory input requires --recursive"
+        );
+        walk_logs(p, r.compat, check, accept)
+    } else {
+        accept(p.to_owned());
+        Ok(())
+    }
+}
+
+fn check_count(r: &Request, count: usize) -> Result<()> {
+    ensure!(count > 0, "no log files found");
+    ensure!(
+        r.chain_burnin.keys().all(|&k| (1..=count).contains(&k)),
+        "chain burn-in must refer to an available input after directory expansion"
+    );
     Ok(())
 }
 
 pub fn paths(r: &Request) -> Result<Vec<PathBuf>> {
     let mut paths = vec![];
     for p in &r.inputs {
-        if p.is_dir() {
-            ensure!(
-                r.flag("recursive") || r.compat == Compat::Beastx,
-                "directory input requires --recursive"
-            );
-            collect_logs(p, &mut paths, r.compat)?
-        } else {
-            paths.push(p.clone())
-        }
+        let start = paths.len();
+        expand_root(r, p, &mut || Ok(()), |path| paths.push(path))?;
+        paths[start..].sort_unstable();
     }
-    ensure!(!paths.is_empty(), "no log files found");
-    ensure!(
-        r.chain_burnin
-            .keys()
-            .all(|&k| (1..=paths.len()).contains(&k)),
-        "chain burn-in must refer to an available input after directory expansion"
-    );
+    check_count(r, paths.len())?;
     Ok(paths)
+}
+
+/// Select the first analysis input, with identical expansion and chain checks.
+/// A metadata query needs just the minimum of the first nonempty input root.
+pub fn first_input_path(r: &Request, mut check: impl FnMut() -> Result<()>) -> Result<PathBuf> {
+    let mut first = None;
+    let mut count = 0;
+    for p in &r.inputs {
+        let selecting = first.is_none();
+        expand_root(r, p, &mut check, |path| {
+            count += 1;
+            if selecting && first.as_ref().is_none_or(|old| &path < old) {
+                first = Some(path);
+            }
+        })?;
+    }
+    check_count(r, count)?;
+    first.context("no log files found")
 }
 
 fn selection(
