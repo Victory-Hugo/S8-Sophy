@@ -1,0 +1,18 @@
+{
+  "format": "insert one LF immediately before the Translate semicolon",
+  "frozen": {
+    "paths": [
+      "tree-10000-1000-1.trees"
+    ],
+    "sha256": "7b0fcc93d0391f3308795ec4cd028b989059c271cc91d11b8c332bbc0fd096fb"
+  },
+  "generator_sha256": "f709a54acd5ca131e0a8964d7c60a3e4090c485e2f2a6615262389a672c4e97a",
+  "offset": 15758,
+  "shared": {
+    "paths": [
+      "tree-10000-1000-1-translate-lf.trees"
+    ],
+    "sha256": "8a3de0bf97978743dfccb409929fa1fea844f1517c3143dcb65284d2a8d978e7"
+  },
+  "tree_rows_sha256": "9e2f24030e5e1bab630f2a49b3c17a619694a85d99564a8ba575f68f2c16da61"
+}

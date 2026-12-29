@@ -9,6 +9,7 @@ import tempfile
 from measure import date, host, run, save, sha, lock
 from prepare_bench import BASE, digest
 from bench_compare import annotation
+import bench_nexus
 
 SPECS={c['case']:c for c in csv.DictReader(open('specs/benchmarks.tsv'),delimiter='\t')}
 HEAP=8<<30
@@ -41,10 +42,14 @@ class Bench:
         self.classes=Path(classes)
         self.threads=threads
         self.inputs=json.loads(Path('reports/workload-v1.json').read_text())['batches']
+        # Same verified NEXUS layout for all X/FX and Sophy annotation cases.
+        layout=json.loads(bench_nexus.LAYOUT.read_text())
+        self.inputs['annotate']=bench_nexus.check(layout)
         self.out.mkdir(parents=True,exist_ok=False)
         self.env=os.environ.copy()
         self.env.update(LC_ALL='C.UTF-8',LANG='C.UTF-8')
         self.system=host()
+        self.system["annotation_layout"]=layout
         self.system.update(version='0.0.1',threads=threads,heap_bytes=HEAP,sha256={
             str(p):sha(p) for p in (self.exe,X,*FX,TRACER,JDK/'java',FXJAVA)})
         save(self.out/'machine.json',self.system)
@@ -113,8 +118,9 @@ class Bench:
                 target=folder/'reference.out'
             info=run(cmd,folder/side,paths=paths,cache=cache,temp=temp,env=self.env)
         if side=='reference' and spec['workload']=='annotate':
-            stderr=(folder/'reference.err').read_text(errors='replace').lower()
-            if 'out of memory' in stderr or 'outofmemoryerror' in stderr:
+            with (folder/'reference.err').open('rb') as log:
+                oom=any(b'out of memory' in line.lower() or b'outofmemoryerror' in line.lower() for line in log)
+            if oom:
                 info['reported_failure']='reference exhausted memory'
             elif not target.is_file() or not target.stat().st_size:
                 info['reported_failure']='reference returned no annotated tree'
