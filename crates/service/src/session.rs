@@ -1,6 +1,7 @@
 //! Transport-independent v1 queries for a local window or a remote worker.
 //! Analysis and metadata use independent workers. No command can run shell text,
 //! and no public operation returns an input file or an unbounded result set.
+mod inspection;
 mod metadata;
 use crate::{
     AUX_OUTPUTS,
@@ -68,6 +69,13 @@ enum Query {
     },
     ColumnsCancel {
         id: u64,
+    },
+    InspectStart {
+        task: Value,
+        #[serde(default)]
+        offset: usize,
+        limit: Option<usize>,
+        timeout_ms: Option<u64>,
     },
     Start {
         task: Value,
@@ -429,7 +437,23 @@ impl Session {
             }
             Query::ColumnsPoll { id } => self.metadata.poll(id)?,
             Query::ColumnsCancel { id } => self.metadata.cancel(id)?,
-
+            Query::InspectStart {
+                task,
+                offset,
+                limit,
+                timeout_ms,
+            } => {
+                let task = decode_task(task)?;
+                let limit = limit.unwrap_or(inspection::PAGE);
+                ensure!(
+                    (1..=inspection::PAGE).contains(&limit),
+                    "inspection page limit must be 1..=256"
+                );
+                ensure!(!task.inputs.is_empty(), "choose inputs to inspect");
+                self.metadata.start(timeout_ms, move |scan| {
+                    inspection::inspect(&task, offset, limit, scan)
+                })?
+            }
             Query::Render { task } => self.start(decode_task(task)?, Mode::Render)?,
             Query::Start { task, mode } => self.start(decode_task(task)?, mode)?,
             Query::Poll { id } => self.poll(id)?,
