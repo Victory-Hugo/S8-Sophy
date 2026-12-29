@@ -117,6 +117,13 @@ impl Request {
             && !matches!(burn,Burnin::States(s) if state<s)
             && (index - start).is_multiple_of(self.thin)
     }
+    pub fn validate_chain_count(&self, count: usize) -> Result<()> {
+        ensure!(
+            self.chain_burnin.keys().all(|&k| (1..=count).contains(&k)),
+            "chain numbers start at 1 and must refer to an available input"
+        );
+        Ok(())
+    }
     pub fn validate(&self) -> Result<()> {
         ensure!(self.version == 1, "unsupported request version");
         ensure!(
@@ -127,12 +134,21 @@ impl Request {
             self.thin > 0 && self.threads > 0 && self.threads <= 1024,
             "thin must be positive and threads in 1..=1024"
         );
-        ensure!(
-            self.chain_burnin
-                .keys()
-                .all(|&k| k > 0 && k <= self.inputs.len()),
-            "chain numbers start at 1"
-        );
+        // A directory or particle template can expand to several chains.
+        // Callers validate the upper bound once discovery is complete.
+        let expands = match self.action {
+            Action::Combine => self.flag("discover") || self.opt("particle-dir").is_some(),
+            Action::Analyse | Action::Trace | Action::Demography => {
+                self.flag("recursive")
+                    || self.compat == Compat::Beastx && self.inputs.iter().any(|p| p.is_dir())
+            }
+            _ => false,
+        };
+        self.validate_chain_count(if expands {
+            usize::MAX
+        } else {
+            self.inputs.len()
+        })?;
         for b in self.chain_burnin.values().chain(self.burnin.iter()) {
             ensure!(
                 !matches!(b,Burnin::Percent(p) if *p>100),
@@ -267,5 +283,27 @@ impl std::fmt::Display for Burnin {
             Self::States(n) => write!(f, "states:{n}"),
             Self::Samples(n) => write!(f, "samples:{n}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+
+    #[test]
+    fn discovered_chain_indices_are_checked_after_expansion() {
+        let mut r = Request {
+            inputs: vec!["directory".into()],
+            action: Action::Combine,
+            ..Default::default()
+        };
+        r.chain_burnin.insert(2, Burnin::Samples(5));
+        assert!(r.validate().is_err());
+        r.options.insert("discover".into(), "true".into());
+        assert!(r.validate().is_ok());
+        assert!(r.validate_chain_count(1).is_err());
+        assert!(r.validate_chain_count(2).is_ok());
+        r.chain_burnin.insert(0, Burnin::Samples(1));
+        assert!(r.validate().is_err());
     }
 }
