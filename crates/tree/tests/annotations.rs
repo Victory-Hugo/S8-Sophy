@@ -163,3 +163,65 @@ fn posterior_limit_and_negative_edges() {
             .contains("negative")
     );
 }
+
+#[test]
+fn fixed_preserves_all_heights_and_ancestry_under_permutation() {
+    let dir = TempDir::new().unwrap();
+    let text = "((A:1,B:1)[&rate=2.0]:3,(C:2,D:2):2);((D:3,C:3):2,(B:2,A:2)[&rate=4.0]:3);";
+    for compat in [Compat::Sophy, Compat::Beast2, Compat::Beastx] {
+        let mut r = fixture(&dir, text, compat);
+        r.threads = 3;
+        for setting in ["ca", "mean", "keep", "median"] {
+            r.options.insert("heights".into(), setting.into());
+            r.options.remove("fixed-topology");
+            let ordinary: Value = serde_json::from_str(&run(&r)).unwrap();
+            r.options.insert("fixed-topology".into(), "true".into());
+            let fixed: Value = serde_json::from_str(&run(&r)).unwrap();
+            assert_eq!(fixed, ordinary);
+            assert_eq!(fixed[0]["attributes"]["rate"], 3.);
+        }
+    }
+}
+
+#[test]
+fn fixed_rejects_changed_clade_polytomy_or_sampled_ancestor_with_source() {
+    let dir = TempDir::new().unwrap();
+    for next in ["((A:0,C:1):1,B:2);", "(A:0,B:1,C:2);", "((B:0,A:1):1,C:2);"] {
+        let mut r = fixture(&dir, &format!("((A:0,B:1):1,C:2);{next}"), Compat::Beast2);
+        r.options.insert("heights".into(), "mean".into());
+        r.options.insert("fixed-topology".into(), "true".into());
+        let mut result = Vec::new();
+        let e = sophy_tree::run(&r, &Context::default(), &mut result).unwrap_err();
+        let reason = format!("{e:#}");
+        assert!(
+            reason.contains("--fixed-topology mismatch") && reason.contains("chain 1, tree 2"),
+            "{reason}"
+        );
+        assert!(result.is_empty());
+    }
+}
+
+#[test]
+fn fixed_retained_tree_uses_state_cutoff_and_original_index() {
+    let d = TempDir::new().unwrap();
+    let mut req = fixture(
+        &d,
+        "#NEXUS\nBegin trees;\ntree STATE_7=((A,B),C);\ntree STATE_13=(A,(C,B));\ntree STATE_16=((A,B),C);\ntree STATE_19=((B,C),A);\nEnd;",
+        Compat::Sophy,
+    );
+    req.burnin = Some(Burnin::States(9));
+    req.thin = 2;
+    req.options.insert("fixed-topology".into(), "true".into());
+    req.options.insert("compact-clades".into(), "true".into());
+    let summary = d.path().join("overview.json");
+    output(&mut req, "tree-summary", &summary);
+    let rows: Vec<Value> = serde_json::from_str(&run(&req)).unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0]["taxon"], "A");
+    assert_eq!(rows[3]["children"], json!([2, 1]));
+    assert_eq!(rows[3]["count"], 2);
+    let meta: Value = serde_json::from_slice(&std::fs::read(&summary).unwrap()).unwrap();
+    assert_eq!(meta["source"]["index"], 1);
+    assert_eq!(meta["source"]["state"], 13);
+    assert_eq!(meta["chains"][0]["last"]["state"], 19);
+}

@@ -4,6 +4,7 @@ mod collect;
 mod distribution;
 mod export;
 pub mod frechet;
+mod matching;
 mod metrics;
 mod options;
 mod selection;
@@ -32,7 +33,7 @@ pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
         }
         return Ok(());
     }
-    let opt = Settings::read(r)?;
+    let mut opt = Settings::read(r)?;
     let mut plan = Plan::new(r, c)?;
     if r.action == Action::Treetrace {
         return treetrace::run(&mut plan, &opt, w);
@@ -44,6 +45,12 @@ pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
     let keep_splits = matches!(opt.topology, Topology::Hipstr | Topology::Mrhipstr);
     let mut cat = Catalog::new(keep_splits, opt.sampled_ancestors, r.memory_limit);
     let mut target = topology::choose(&mut plan, &mut cat, &opt)?;
+    // A comb expands to quadratic output if each clade contains its leaf list.
+    // Keep a self-contained, linear-size DAG including the tip dictionary.
+    if cat.names.len() > 4096 || cat.entries.iter().map(|c| c.size as u64).sum::<u64>() > 2_000_000
+    {
+        opt.compact = true;
+    }
     let comparison = if let Some(path) = r.opt("reference") {
         let layout = cat.map(&selection::single(path, c)?, false)?;
         let mut reference = layout

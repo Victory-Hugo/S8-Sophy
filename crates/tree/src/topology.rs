@@ -157,6 +157,43 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &Settings) -> 
     let method = opt.topology;
     let n = plan.count;
     let req = plan.req;
+    if opt.fixed {
+        let (source, tree) = match method {
+            Topology::Target => (None, single(req.opt("target").unwrap(), plan.ctx)?),
+            _ => {
+                let (source, tree) = plan.at(0)?;
+                (Some(source), tree)
+            }
+        };
+        let layout = cat.map(&tree, false).context("fixed topology")?;
+        ensure!(
+            !cat.has_sa || opt.heights != Heights::Ca,
+            "sampled ancestors are incompatible with FX common ancestor heights; choose mean, median, keep or --no-sa"
+        );
+        if matches!(method, Topology::Hipstr | Topology::Mrhipstr) {
+            ensure!(
+                tree.nodes.iter().all(|t| t.children.len() <= 2),
+                "HIPSTR requires bifurcating trees; use MCC or majority for multifurcations"
+            );
+        }
+        let branches = (tree.nodes.len() - cat.names.len()) as f64;
+        let score = match method {
+            Topology::Mscc => Some(branches),
+            Topology::Mcc | Topology::Hipstr => Some(0.),
+            Topology::Mrhipstr => Some(branches * 1e10),
+            _ => None,
+        };
+        // Counts are checked again against the observed draws on reduction.
+        for &id in &layout.ids {
+            cat.entries[id as usize].count = n;
+        }
+        return Ok(Target {
+            tree,
+            layout,
+            source,
+            score,
+        });
+    }
     let mut root = NONE;
     let mut stream = Vec::new();
     let mut cache = !opt.low_memory
