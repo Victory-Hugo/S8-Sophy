@@ -101,6 +101,7 @@ pub(crate) fn native_bytes(fields: &Summary, root: bool, compat: Compat) -> Resu
     Ok(data)
 }
 fn nexus(
+    ctx: &sophy_model::Context,
     cat: &Catalog,
     target: &Target,
     annotations: &Annotations,
@@ -114,7 +115,10 @@ fn nexus(
             "Begin taxa;\n  Dimensions ntax={};\n  Taxlabels",
             cat.names.len()
         )?;
-        for name in &cat.names {
+        for (i, name) in cat.names.iter().enumerate() {
+            if i.is_multiple_of(1024) {
+                ctx.check()?;
+            }
             write!(w, "    ")?;
             taxon(w, name)?;
             writeln!(w)?;
@@ -125,6 +129,9 @@ fn nexus(
     if opt.full_header {
         writeln!(w, "  Translate")?;
         for (i, name) in cat.names.iter().enumerate() {
+            if i.is_multiple_of(1024) {
+                ctx.check()?;
+            }
             write!(w, "    {} ", i + 1)?;
             taxon(w, name)?;
             writeln!(w, "{}", if i + 1 < cat.names.len() { "," } else { "" })?;
@@ -150,6 +157,9 @@ fn nexus(
     let root = target.tree.nodes.len() - 1;
     let mut todo = vec![(root, 0)];
     while let Some((i, k)) = todo.pop() {
+        if i.is_multiple_of(1024) {
+            ctx.check()?;
+        }
         let node = &target.tree.nodes[i];
         if k < node.children.len() {
             if k == 0 {
@@ -188,7 +198,7 @@ fn nexus(
         }
     }
     writeln!(w, ";\nEnd;")?;
-    Ok(())
+    ctx.check()
 }
 
 #[derive(Serialize)]
@@ -271,6 +281,9 @@ struct Overview<'a> {
     passes: usize,
     batches: usize,
     temp_peak_bytes: u64,
+    selection_peak_bytes: u64,
+    reduction_peak_bytes: u64,
+    partition_cleanup: &'static str,
     index_bytes: u64,
     batch_estimate_bytes: u64,
     negative_edges: &'a [usize],
@@ -348,7 +361,7 @@ impl Export<'_> {
     fn tsv(&self, w: &mut dyn Write) -> Result<()> {
         writeln!(
             w,
-            "id\tclade\tcount\ttotal\tsupport\tmean\tca\ton_target\theight\tlength\tattributes"
+            "id\tclade\tcount\ttotal\tsupport\tmean\tca\ton_target\theight\tlength\tattributes\tsampled_ancestor"
         )?;
         let show = |v: Option<f64>| v.map_or_else(|| "NA".into(), |x| x.to_string());
         for r in self.rows() {
@@ -356,7 +369,7 @@ impl Export<'_> {
             let r = r?;
             writeln!(
                 w,
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 r.id,
                 if let Some(name) = r.taxon {
                     serde_json::to_string(name)?
@@ -373,7 +386,8 @@ impl Export<'_> {
                 u8::from(r.on_target),
                 show(r.height),
                 show(r.length),
-                serde_json::to_string(&r.summary)?
+                serde_json::to_string(&r.summary)?,
+                serde_json::to_string(&r.sampled_ancestor)?
             )?;
         }
         Ok(())
@@ -382,7 +396,7 @@ impl Export<'_> {
         let r = self.plan.req;
         let a = self.annotations;
         let n = self.plan.count;
-        let tree = |s: &mut dyn Write| nexus(self.cat, self.target, a, self.opt, s);
+        let tree = |s: &mut dyn Write| nexus(self.plan.ctx, self.cat, self.target, a, self.opt, s);
         if let Some(path) = r.opt("tree-output") {
             atomic(path.as_ref(), tree)?;
         }
@@ -414,6 +428,15 @@ impl Export<'_> {
                 passes: self.plan.passes,
                 batches: a.batches,
                 temp_peak_bytes: self.plan.external_peak.max(a.peak),
+                selection_peak_bytes: self.plan.external_peak,
+                reduction_peak_bytes: a.peak,
+                // collect() returns only after the private partition directory
+                // has been successfully closed, or if it was never created.
+                partition_cleanup: if a.batches > 1 {
+                    "removed"
+                } else {
+                    "not_needed"
+                },
                 index_bytes: self.cat.bytes(),
                 batch_estimate_bytes: a.max_batch_bytes,
                 negative_edges: &a.negative,

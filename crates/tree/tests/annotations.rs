@@ -450,3 +450,55 @@ fn credibility_reports_strict_x_thresholds_and_exact_full_support() {
     );
     assert!((data["score"].as_f64().unwrap() - 2. * 0.6f64.ln()).abs() < 1e-12);
 }
+
+#[test]
+fn cancellation_while_writing_native_topology_and_partition_cleanup() {
+    struct Interrupt<'a>(&'a Context);
+    impl std::io::Write for Interrupt<'_> {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.cancel();
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let d = TempDir::new().unwrap();
+    let temp = TempDir::new().unwrap();
+    let mut r = fixture(&d, "((A:1,B:1):1,C:2);((B:2,A:2):2,C:4);", Compat::Sophy);
+    r.format = Format::Native;
+    r.temp_dir = temp.path().to_owned();
+    r.options.insert("fixed-topology".into(), "true".into());
+    r.options.insert("low-memory".into(), "true".into());
+    let ctx = Context::default();
+    let err = sophy_tree::run(&r, &ctx, &mut Interrupt(&ctx)).unwrap_err();
+    assert!(format!("{err:#}").contains("cancelled"));
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    let path = d.path().join("partition.json");
+    output(&mut r, "tree-summary", &path);
+    let _ = run(&r);
+    let summary: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(summary["selection_peak_bytes"], 0);
+    assert_eq!(summary["partition_cleanup"], "removed");
+    assert_eq!(summary["temp_peak_bytes"], summary["reduction_peak_bytes"]);
+    assert!(summary["temp_peak_bytes"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn external_selection_reports_minimum_disk_before_consuming_a_whole_posterior() {
+    let d = TempDir::new().unwrap();
+    let temp = TempDir::new().unwrap();
+    let mut r = fixture(&d, &"((A:1,B:1):1,C:2);".repeat(100), Compat::Sophy);
+    r.temp_dir = temp.path().to_owned();
+    r.temp_limit = 128;
+    r.options.insert("external".into(), "true".into());
+    let mut result = vec![];
+    let err = sophy_tree::run(&r, &Context::default(), &mut result).unwrap_err();
+    let diagnostic = format!("{err:#}");
+    assert!(
+        diagnostic.contains("at least 4000 bytes") && diagnostic.contains("--temp-limit"),
+        "{diagnostic}"
+    );
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    assert!(result.is_empty());
+}
