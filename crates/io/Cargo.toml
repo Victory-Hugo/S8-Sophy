@@ -12,3 +12,4 @@ sophy-model.workspace = true
 flate2.workspace = true
 tempfile.workspace = true
 rayon.workspace = true
+memchr = "2"

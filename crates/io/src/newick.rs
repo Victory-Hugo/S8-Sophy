@@ -49,6 +49,10 @@ impl std::ops::DerefMut for Taxa {
     }
 }
 impl Taxa {
+    pub(crate) fn direct_codes(&self) -> bool {
+        self.dense.len() == self.names.len() + 1
+            && self.dense[1..].iter().copied().eq(0..self.names.len())
+    }
     fn add(&mut self, name: &str) -> Result<usize> {
         ensure!(!name.is_empty(), "empty leaf label");
         let next = self.names.len();
