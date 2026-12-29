@@ -326,7 +326,7 @@ fn collect_logs(dir: &Path, result: &mut Vec<PathBuf>, compat: Compat) -> Result
     Ok(())
 }
 
-pub(crate) fn paths(r: &Request) -> Result<Vec<PathBuf>> {
+pub fn paths(r: &Request) -> Result<Vec<PathBuf>> {
     let mut paths = vec![];
     for p in &r.inputs {
         if p.is_dir() {

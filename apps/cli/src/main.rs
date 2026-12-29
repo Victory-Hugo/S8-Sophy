@@ -5,10 +5,27 @@ use anyhow::{Context as _, Result, ensure};
 use clap::{Arg, ArgAction, Command};
 use sophy_model::*;
 use std::{
+    ffi::OsString,
     io::{IsTerminal, Write},
     path::PathBuf,
 };
-fn command() -> Command {
+
+/// Some flags (e.g. --trees) require a path for one action and are boolean
+/// for another. Pick the form first and leave validation to the same parser.
+fn selected_action(raw: &[OsString]) -> Option<Action> {
+    let mut it = raw.iter().take_while(|arg| *arg != "--");
+    while let Some(arg) = it.next() {
+        if arg == "--action" {
+            return it.next()?.to_str()?.parse().ok();
+        }
+        if let Some(name) = arg.to_str().and_then(|a| a.strip_prefix("--action=")) {
+            return name.parse().ok();
+        }
+    }
+    None
+}
+
+fn command(active: Option<Action>) -> Command {
     let mut cmd = Command::new("sophy")
         .styles(display::styles())
         .color(display::choice())
@@ -113,6 +130,7 @@ fn command() -> Command {
             sub = sub.arg(
                 Arg::new("action")
                     .long("action")
+                    .help("Choose a workspace and enable its options. Try --action annotate --help")
                     .value_parser(Action::names()),
             );
         } else {
@@ -122,7 +140,14 @@ fn command() -> Command {
                     .action(ArgAction::SetTrue)
                     .help("Write monotonic phase timestamps in nanoseconds to stderr as JSON"),
             );
-            for s in sophy_service::specs(name.parse().unwrap()) {
+        }
+        let options = if name == "tui" {
+            active
+        } else {
+            name.parse().ok()
+        };
+        if let Some(action) = options {
+            for s in sophy_service::specs(action) {
                 let a = Arg::new(s.name).long(s.name).help(s.help);
                 sub = sub.arg(if s.value.is_empty() {
                     a.action(ArgAction::SetTrue)
@@ -143,14 +168,13 @@ fn command() -> Command {
 
 fn start() -> Result<()> {
     display::init();
-    let matches = command().get_matches_from(
-        aliases::normalize(std::env::args_os().collect()).context("invalid request")?,
-    );
+    let raw = aliases::normalize(std::env::args_os().collect()).context("invalid request")?;
+    let matches = command(selected_action(&raw)).get_matches_from(raw);
     let (name, m) = matches.subcommand().unwrap();
     if name == "completion" {
         clap_complete::generate(
             *m.get_one::<clap_complete::Shell>("shell").unwrap(),
-            &mut command(),
+            &mut command(None),
             "sophy",
             &mut std::io::stdout(),
         );
@@ -214,10 +238,10 @@ fn start() -> Result<()> {
             r.chain_burnin.insert(id, b.parse()?);
         }
     }
-    if tui {
-        return sophy_tui::run_colored(r, arg("save-config"), display::styled());
-    }
     for s in sophy_service::specs(r.action) {
+        if tui && arg("action").is_none() {
+            break;
+        }
         if m.value_source(s.name) == Some(clap::parser::ValueSource::CommandLine) {
             r.options.insert(
                 s.name.into(),
@@ -229,8 +253,21 @@ fn start() -> Result<()> {
             );
         }
     }
+    if tui {
+        return sophy_tui::run_colored(r, arg("save-config"), display::styled());
+    }
     sophy_service::validate(&r).context("invalid request")?;
     if let Some(p) = arg("save-config") {
+        validate_destinations(
+            std::iter::once(std::path::Path::new(p))
+                .chain(r.output.as_deref())
+                .chain(
+                    sophy_service::AUX_OUTPUTS
+                        .iter()
+                        .filter_map(|name| r.opt(name).map(std::path::Path::new)),
+                ),
+        )
+        .context("invalid request for --save-config")?;
         atomic(p.as_ref(), |w| Ok(serde_json::to_writer_pretty(w, &r)?))?
     }
     let mut c = Context {
@@ -300,6 +337,8 @@ fn main() {
             "temporary space",
             "temp-dir",
             "No space left",
+            "File too large",
+            "Disk quota exceeded",
             "out of memory",
             "budget",
         ]
@@ -329,6 +368,30 @@ mod argument_tests {
     use super::*;
 
     #[test]
+    fn workspace_uses_the_same_action_specific_flags() {
+        for invocation in [
+            "sophy tui --action=annotate --fixed-topology --heights mean a.trees",
+            "sophy tui --action monitor --trees a.trees a.log",
+            "sophy tui --action combine --trees a.trees",
+            "sophy tui --action trace --panel trace a.log",
+            "sophy tui --action treetrace --matrix rf.tsv a.trees",
+            "sophy tui --action demography --age-of-youngest -5.0 a.log",
+            "sophy tui --action analyse --until-state 200 a.log",
+        ] {
+            let raw = invocation
+                .split_whitespace()
+                .map(OsString::from)
+                .collect::<Vec<_>>();
+            let action = selected_action(&raw).unwrap();
+            command(Some(action)).try_get_matches_from(raw).unwrap();
+        }
+        assert!(
+            selected_action(&["sophy", "tui", "--", "--action", "monitor"].map(Into::into))
+                .is_none()
+        );
+    }
+
+    #[test]
     fn signed_dates_and_axes_are_values_and_flags_remain_exclusive() {
         for (name, value) in [
             ("--age-of-youngest", "-1.5"),
@@ -336,7 +399,7 @@ mod argument_tests {
             ("--x-range", "-3.0..5"),
             ("--time-range", "-420..-15"),
         ] {
-            let matches = command()
+            let matches = command(None)
                 .try_get_matches_from(["sophy", "demography", name, value, "x.log"])
                 .unwrap();
             assert_eq!(
@@ -349,7 +412,7 @@ mod argument_tests {
             );
         }
         assert!(
-            command()
+            command(None)
                 .try_get_matches_from([
                     "sophy",
                     "analyse",

@@ -534,7 +534,7 @@ pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
         event::EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
-    if !app.r.inputs.is_empty()
+    if (!app.r.inputs.is_empty() || app.r.flag("services"))
         && let Err(e) = app.start(false)
     {
         app.status = format!("Error · {e:#}")

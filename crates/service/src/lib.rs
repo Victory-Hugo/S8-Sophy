@@ -81,15 +81,23 @@ fn stamp(p: &Path) -> Result<Stamp> {
     ))
 }
 fn track(r: &Request) -> Result<Vec<(PathBuf, Stamp)>> {
-    if r.action == Action::Monitor || r.opt("particle-dir").is_some() {
+    // The combiner checks the *expanded* file list between passes and on close.
+    // Monitor handles truncations and file identity changes as live events.
+    if matches!(r.action, Action::Monitor | Action::Combine) {
         return Ok(vec![]);
     }
+    let extra = ["plot-font", "target", "reference", "version-file"]
+        .into_iter()
+        .filter_map(|key| r.opt(key));
+    let paired = r.opt("trees").into_iter().flat_map(|list| list.split(','));
     r.inputs
         .iter()
+        .map(PathBuf::as_path)
+        .chain(extra.chain(paired).map(Path::new))
         .enumerate()
         .map(|(i, p)| {
             Ok((
-                p.clone(),
+                p.to_owned(),
                 stamp(p).with_context(|| format!("cannot open input {}", i + 1))?,
             ))
         })
@@ -139,6 +147,19 @@ pub fn run_with_input(
         &staged
     } else {
         request
+    };
+    // Freeze directory expansion before opening any output in the same directory.
+    let mut expanded;
+    let r = if matches!(
+        r.action,
+        Action::Analyse | Action::Trace | Action::Demography
+    ) && r.inputs.iter().any(|p| p.is_dir())
+    {
+        expanded = r.clone();
+        expanded.inputs = sophy_trace::input_paths(r)?;
+        &expanded
+    } else {
+        r
     };
     let files = track(r)?;
     let outputs = OutputBatch::default();
@@ -220,6 +241,44 @@ mod tests {
         assert!(raw.exists());
         assert!(r.output.as_ref().unwrap().exists());
         assert_eq!(dir.path().read_dir()?.count(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn recursive_inputs_are_pinned_until_auxiliary_outputs_can_publish() -> Result<()> {
+        struct Replace(PathBuf);
+        impl Write for Replace {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if self.0.exists() {
+                    std::fs::rename(&self.0, self.0.with_extension("old"))?;
+                    std::fs::write(&self.0, "state\tx\n0\t2.0\n")?;
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("trace.log");
+        let aux = dir.path().join("raw.tsv");
+        std::fs::write(&input, "state\tx\n0\t1.0\n1\t2.0\n2\t3.0\n")?;
+        let req = Request {
+            inputs: vec![dir.path().into()],
+            options: [
+                ("raw-trace".into(), aux.to_string_lossy().to_string()),
+                ("recursive".into(), "true".into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let err = run(&req, &Context::default(), &mut Replace(input)).unwrap_err();
+        assert!(
+            err.to_string().contains("changed during processing"),
+            "{err}"
+        );
+        assert!(!aux.exists());
+        assert_eq!(dir.path().read_dir()?.count(), 2);
         Ok(())
     }
 

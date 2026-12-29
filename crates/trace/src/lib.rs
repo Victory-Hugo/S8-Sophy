@@ -11,6 +11,7 @@ mod panel;
 mod report;
 mod stats;
 use anyhow::{Result, ensure};
+pub use data::paths as input_paths;
 pub use diagnostic::{Diagnostics, diagnostics};
 use sophy_model::*;
 pub use stats::{Lag, Marginal, Summary, bootstrap_indices, marginal, summarize};
