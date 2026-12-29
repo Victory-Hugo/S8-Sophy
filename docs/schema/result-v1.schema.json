@@ -1,0 +1,1157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sophy:schema:result:v1",
+  "title": "Sophy JSON command output v1",
+  "$defs": {
+    "burnin": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"samples": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}},
+          "additionalProperties": false,
+          "required": ["samples"]
+        },
+        {
+          "type": "object",
+          "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}},
+          "additionalProperties": false,
+          "required": ["percent"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "states": {
+              "type": "integer",
+              "minimum": -170141183460469231731687303715884105728,
+              "maximum": 170141183460469231731687303715884105727
+            }
+          },
+          "additionalProperties": false,
+          "required": ["states"]
+        }
+      ]
+    },
+    "compat": {"enum": ["sophy", "tracer", "beastx", "beast2"]},
+    "inputFormat": {"enum": ["auto", "delphy", "beastx", "beast2"]},
+    "state": {"anyOf": [{"type": "integer"}, {"type": "string", "pattern": "^-?[0-9]+$"}]},
+    "interval": {
+      "type": "array",
+      "prefixItems": [{"type": ["number", "null"]}, {"type": ["number", "null"]}],
+      "items": false,
+      "minItems": 2
+    },
+    "warnings": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "meaning": {
+      "enum": [
+        "state",
+        "count",
+        "log_g",
+        "delphy_posterior",
+        "delphy_prior",
+        "relative_years",
+        "calendar_year",
+        "duration_years",
+        "per_year",
+        "population_years",
+        "log_population_years",
+        "unknown"
+      ]
+    },
+    "missingReasons": {
+      "type": "object",
+      "properties": {
+        "absent": {"type": "integer", "minimum": 0},
+        "nan": {"type": "integer", "minimum": 0},
+        "negative_infinity": {"type": "integer", "minimum": 0},
+        "positive_infinity": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false,
+      "required": ["absent", "nan", "negative_infinity", "positive_infinity"]
+    },
+    "diagnostics": {
+      "type": "object",
+      "properties": {
+        "rhat": {"type": ["number", "null"]},
+        "rhat_rank": {"type": ["number", "null"]},
+        "rhat_folded": {"type": ["number", "null"]},
+        "ess_bulk": {"type": ["number", "null"]},
+        "ess_tail": {"type": ["number", "null"]},
+        "ess_mean": {"type": ["number", "null"]},
+        "mcse_mean": {"type": ["number", "null"]},
+        "reason": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+        "used": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "discarded": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "split_length": {"type": "integer", "minimum": 0},
+        "state_ranges": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "array",
+                "prefixItems": [{"$ref": "#/$defs/state"}, {"$ref": "#/$defs/state"}],
+                "items": false,
+                "minItems": 2
+              },
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"reason": {"const": null}}, "required": ["reason"]},
+      "then": {
+        "properties": {
+          "rhat": {"type": "number"},
+          "rhat_rank": {"type": "number"},
+          "rhat_folded": {"type": "number"},
+          "ess_bulk": {"type": "number"},
+          "ess_tail": {"type": "number"},
+          "ess_mean": {"type": "number"},
+          "mcse_mean": {"type": "number"}
+        }
+      },
+      "required": [
+        "rhat",
+        "rhat_rank",
+        "rhat_folded",
+        "ess_bulk",
+        "ess_tail",
+        "ess_mean",
+        "mcse_mean",
+        "reason",
+        "used",
+        "discarded",
+        "split_length"
+      ]
+    },
+    "history": {
+      "type": "object",
+      "properties": {
+        "state": {"$ref": "#/$defs/state"},
+        "cutoff": {"type": "array", "items": {"$ref": "#/$defs/state"}},
+        "ess": {"type": "array", "items": {"type": ["number", "null"]}},
+        "diagnostics": {"$ref": "#/$defs/diagnostics"}
+      },
+      "additionalProperties": false,
+      "required": ["state", "ess", "diagnostics"]
+    },
+    "preview": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": {"type": "string"},
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [{"type": ["number", "null"]}, {"type": ["number", "null"]}],
+              "items": false,
+              "minItems": 2
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": ["label", "points"]
+      },
+      "maxItems": 64
+    },
+    "layer": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 0},
+        "label": {"type": "string"},
+        "kind": {"type": "string", "minLength": 1},
+        "column": {"type": "string"},
+        "group": {"type": ["string", "null"]},
+        "count": {"type": "integer", "minimum": 0},
+        "points": {"type": "integer", "minimum": 0},
+        "preview_count": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "source_chains": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+        "width": {"type": ["number", "null"]},
+        "bandwidth": {"type": ["number", "null"]},
+        "relative": {"type": "boolean"},
+        "summary": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "min": {"type": ["number", "null"]},
+                "low": {"type": ["number", "null"]},
+                "mean": {"type": ["number", "null"]},
+                "median": {"type": ["number", "null"]},
+                "high": {"type": ["number", "null"]},
+                "max": {"type": ["number", "null"]}
+              },
+              "additionalProperties": false,
+              "required": ["min", "low", "mean", "median", "high", "max"]
+            },
+            {"type": "null"}
+          ]
+        },
+        "cutoff": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "unit": {"type": "string"},
+        "state_origin": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+$"}, {"type": "null"}]}
+      },
+      "additionalProperties": false,
+      "required": [
+        "chain",
+        "label",
+        "kind",
+        "column",
+        "group",
+        "count",
+        "points",
+        "preview_count",
+        "source_chains",
+        "width",
+        "bandwidth",
+        "relative",
+        "summary",
+        "cutoff",
+        "unit",
+        "state_origin"
+      ]
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "count": {"type": "integer", "minimum": 0},
+        "mean": {"type": ["number", "null"]},
+        "variance": {"type": ["number", "null"]},
+        "sd": {"type": ["number", "null"]},
+        "median": {"type": ["number", "null"]},
+        "min": {"type": ["number", "null"]},
+        "max": {"type": ["number", "null"]},
+        "q1": {"type": ["number", "null"]},
+        "q3": {"type": ["number", "null"]},
+        "geometric_mean": {"type": ["number", "null"]},
+        "act": {"type": ["number", "null"]},
+        "ess": {"type": ["number", "null"]},
+        "mcse": {"type": ["number", "null"]},
+        "cpd95": {"$ref": "#/$defs/interval"},
+        "hpd50": {"$ref": "#/$defs/interval"},
+        "hpd95": {"$ref": "#/$defs/interval"},
+        "step": {"type": "number"},
+        "constant": {"type": "boolean"},
+        "last_lag": {"type": "integer", "minimum": 0},
+        "cutoff": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "warnings": {"$ref": "#/$defs/warnings"}
+      },
+      "additionalProperties": false,
+      "if": {
+        "anyOf": [
+          {"required": ["mean"], "properties": {"mean": {"const": null}}},
+          {"required": ["variance"], "properties": {"variance": {"const": null}}},
+          {"required": ["sd"], "properties": {"sd": {"const": null}}},
+          {"required": ["geometric_mean"], "properties": {"geometric_mean": {"const": null}}},
+          {"required": ["act"], "properties": {"act": {"const": null}}},
+          {"required": ["ess"], "properties": {"ess": {"const": null}}}
+        ]
+      },
+      "then": {"required": ["warnings"], "properties": {"warnings": {"minItems": 1}}},
+      "required": [
+        "count",
+        "mean",
+        "variance",
+        "sd",
+        "median",
+        "min",
+        "max",
+        "q1",
+        "q3",
+        "geometric_mean",
+        "act",
+        "ess",
+        "mcse",
+        "cpd95",
+        "hpd50",
+        "hpd95",
+        "step",
+        "constant",
+        "last_lag",
+        "cutoff",
+        "warnings"
+      ]
+    },
+    "parameter": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 0},
+        "column": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["real", "integer", "time", "boolean", "categorical"]},
+        "compat": {"$ref": "#/$defs/compat"},
+        "compat_version": {"type": "string", "minLength": 1},
+        "filter": {"type": ["string", "null"]},
+        "count": {"type": "integer", "minimum": 0},
+        "file": {"type": "string"},
+        "input_format": {"$ref": "#/$defs/inputFormat"},
+        "raw": {"type": "integer", "minimum": 1},
+        "burnin": {"$ref": "#/$defs/burnin"},
+        "removed": {"type": "integer", "minimum": 0},
+        "thin": {"type": "integer", "minimum": 1},
+        "retained": {"type": "integer", "minimum": 1},
+        "missing": {"type": "integer", "minimum": 0},
+        "first_state": {"$ref": "#/$defs/state"},
+        "last_state": {"$ref": "#/$defs/state"},
+        "raw_first_state": {"$ref": "#/$defs/state"},
+        "raw_last_state": {"$ref": "#/$defs/state"},
+        "first_index": {"type": "integer", "minimum": 0},
+        "last_index": {"type": "integer", "minimum": 0},
+        "input_step": {"anyOf": [{"$ref": "#/$defs/state"}, {"type": "null"}]},
+        "step_states": {"anyOf": [{"$ref": "#/$defs/state"}, {"type": "null"}]},
+        "segment": {"type": "integer", "minimum": 1},
+        "act_unit": {"enum": ["states", "retained_draws"]},
+        "warnings": {"$ref": "#/$defs/warnings"},
+        "unique": {"type": "integer", "minimum": 1},
+        "mode": {"type": "string"},
+        "mode_frequency": {"type": "integer", "minimum": 1},
+        "mode_probability": {"type": "number", "minimum": 0, "maximum": 1},
+        "credible95": {"type": "array", "items": {"type": "string"}},
+        "complement95": {"type": "array", "items": {"type": "string"}},
+        "frequencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {"type": "string"},
+              "frequency": {"type": "integer", "minimum": 1},
+              "probability": {"type": "number", "minimum": 0, "maximum": 1}
+            },
+            "additionalProperties": false,
+            "required": ["label", "frequency", "probability"]
+          },
+          "minItems": 1
+        },
+        "mean": {"type": ["number", "null"]},
+        "variance": {"type": ["number", "null"]},
+        "sd": {"type": ["number", "null"]},
+        "median": {"type": ["number", "null"]},
+        "min": {"type": ["number", "null"]},
+        "max": {"type": ["number", "null"]},
+        "q1": {"type": ["number", "null"]},
+        "q3": {"type": ["number", "null"]},
+        "geometric_mean": {"type": ["number", "null"]},
+        "act": {"type": ["number", "null"]},
+        "ess": {"type": ["number", "null"]},
+        "mcse": {"type": ["number", "null"]},
+        "cpd95": {"$ref": "#/$defs/interval"},
+        "hpd50": {"$ref": "#/$defs/interval"},
+        "hpd95": {"$ref": "#/$defs/interval"},
+        "step": {"type": "number"},
+        "constant": {"type": "boolean"},
+        "last_lag": {"type": "integer", "minimum": 0},
+        "cutoff": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "combined": {"const": true},
+        "source_column": {"type": "string", "minLength": 1},
+        "irregular": {"const": true},
+        "initial_step": {"$ref": "#/$defs/state"},
+        "burnin_rule": {"type": "string", "minLength": 1},
+        "missing_reasons": {"$ref": "#/$defs/missingReasons"},
+        "delphy_meaning": {"$ref": "#/$defs/meaning"},
+        "acf": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "lag": {"type": "integer", "minimum": 0},
+              "pairs": {"type": "integer", "minimum": 0},
+              "covariance": {"type": ["number", "null"]},
+              "correlation": {"type": ["number", "null"]}
+            },
+            "additionalProperties": false,
+            "required": ["lag", "pairs", "covariance", "correlation"]
+          }
+        },
+        "runtime_seconds": {"type": "number", "minimum": 0},
+        "runtime_source": {"type": "string", "minLength": 1},
+        "ess_per_hour": {"type": ["number", "null"]},
+        "marginal": {
+          "type": "object",
+          "properties": {
+            "aicm": {"type": ["number", "null"]},
+            "bootstrap_se": {"type": ["number", "null"]},
+            "replicates": {"type": "integer", "minimum": 1},
+            "seed": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false,
+          "required": ["aicm", "bootstrap_se", "replicates", "seed"]
+        },
+        "ess_sum": {"type": ["number", "null"]},
+        "diagnostics": {"$ref": "#/$defs/diagnostics"},
+        "diagnostic_series": {"type": "array", "items": {"$ref": "#/$defs/history", "required": ["cutoff"]}},
+        "panel": {
+          "enum": [
+            "estimates",
+            "interval",
+            "trace",
+            "density",
+            "kde",
+            "histogram",
+            "violin",
+            "box",
+            "bar",
+            "scatter",
+            "bubble",
+            "group",
+            "correlation",
+            "joint",
+            "acf",
+            "diagnostics"
+          ]
+        },
+        "preview": {"$ref": "#/$defs/preview"},
+        "preview_omitted_layers": {"type": "integer", "minimum": 1},
+        "layers": {"type": "array", "items": {"$ref": "#/$defs/layer"}, "minItems": 1}
+      },
+      "additionalProperties": false,
+      "dependentRequired": {
+        "panel": ["preview", "layers"],
+        "layers": ["panel"],
+        "preview": ["panel"],
+        "runtime_seconds": ["runtime_source", "ess_per_hour"]
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"chain": {"const": 0}}, "required": ["chain"]},
+          "then": {"required": ["combined"], "properties": {"count": {"type": "integer", "minimum": 1}}},
+          "else": {
+            "required": [
+              "file",
+              "input_format",
+              "raw",
+              "burnin",
+              "removed",
+              "thin",
+              "retained",
+              "missing",
+              "first_state",
+              "last_state",
+              "raw_first_state",
+              "raw_last_state",
+              "first_index",
+              "last_index",
+              "input_step",
+              "step_states",
+              "segment",
+              "act_unit",
+              "warnings"
+            ],
+            "not": {"required": ["combined"]}
+          }
+        },
+        {
+          "if": {"properties": {"missing": {"type": "integer", "minimum": 1}}, "required": ["missing"]},
+          "then": {"required": ["missing_reasons"]},
+          "else": {"not": {"required": ["missing_reasons"]}}
+        },
+        {
+          "if": {"properties": {"count": {"const": 0}}, "required": ["count"]},
+          "then": {
+            "properties": {"warnings": {"contains": {"const": "no finite observations"}}},
+            "not": {
+              "anyOf": [
+                {"required": ["mean"]},
+                {"required": ["ess"]},
+                {"required": ["act"]},
+                {"required": ["mode"]},
+                {"required": ["frequencies"]},
+                {"required": ["constant"]},
+                {"required": ["variance"]}
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {"kind": {"enum": ["real", "integer", "time"]}, "count": {"type": "integer", "minimum": 1}},
+            "required": ["kind", "count"]
+          },
+          "then": {
+            "required": [
+              "count",
+              "mean",
+              "variance",
+              "sd",
+              "median",
+              "min",
+              "max",
+              "q1",
+              "q3",
+              "geometric_mean",
+              "act",
+              "ess",
+              "mcse",
+              "cpd95",
+              "hpd50",
+              "hpd95",
+              "step",
+              "constant",
+              "last_lag",
+              "cutoff",
+              "warnings"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {"enum": ["boolean", "categorical", "integer"]},
+              "count": {"type": "integer", "minimum": 1}
+            },
+            "required": ["kind", "count"]
+          },
+          "then": {
+            "required": [
+              "unique",
+              "mode",
+              "mode_frequency",
+              "mode_probability",
+              "credible95",
+              "complement95",
+              "frequencies"
+            ]
+          }
+        },
+        {
+          "if": {"properties": {"irregular": {"const": true}}, "required": ["irregular"]},
+          "then": {
+            "required": ["initial_step"],
+            "properties": {
+              "input_step": {"const": null},
+              "step_states": {"const": null},
+              "act_unit": {"const": "retained_draws"}
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {"required": ["mean"], "properties": {"mean": {"const": null}}},
+              {"required": ["variance"], "properties": {"variance": {"const": null}}},
+              {"required": ["sd"], "properties": {"sd": {"const": null}}},
+              {"required": ["geometric_mean"], "properties": {"geometric_mean": {"const": null}}},
+              {"required": ["act"], "properties": {"act": {"const": null}}},
+              {"required": ["ess"], "properties": {"ess": {"const": null}}}
+            ]
+          },
+          "then": {"required": ["warnings"], "properties": {"warnings": {"minItems": 1}}}
+        }
+      ],
+      "required": ["chain", "column", "kind", "compat", "compat_version", "filter", "count"]
+    },
+    "analyse": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/parameter"},
+      "description": "Per-chain statistics, with optional combined rows and panel metadata.",
+      "minItems": 1
+    },
+    "trace": {
+      "$ref": "#/$defs/analyse",
+      "description": "Per-parameter statistics. The first row holds the panel and its preview when requested."
+    },
+    "combine": {
+      "type": "object",
+      "properties": {
+        "kind": {"enum": ["log", "tree"]},
+        "compat": {"enum": ["sophy", "beastx", "beast2"]},
+        "total": {"type": "integer", "minimum": 0},
+        "chains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "chain": {"type": "integer", "minimum": 1},
+              "burnin": {"$ref": "#/$defs/burnin"},
+              "input": {"type": "integer", "minimum": 0},
+              "burned": {"type": "integer", "minimum": 0},
+              "thinned": {"type": "integer", "minimum": 0},
+              "retained": {"type": "integer", "minimum": 0},
+              "first_state": {"type": ["integer", "null"]},
+              "last_state": {"type": ["integer", "null"]},
+              "first_output": {"type": ["integer", "null"]},
+              "last_output": {"type": ["integer", "null"]},
+              "step": {"type": ["integer", "null"]},
+              "origin": {"type": ["integer", "null"]},
+              "segments": {"type": "integer", "minimum": 0},
+              "interval_changes": {"type": "integer", "minimum": 0},
+              "source_width": {"type": "integer", "minimum": 0},
+              "width": {"type": "integer", "minimum": 0},
+              "order": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+              "warnings": {"$ref": "#/$defs/warnings"},
+              "delphy_columns": {"type": "array", "items": {"$ref": "#/$defs/meaning"}}
+            },
+            "additionalProperties": false,
+            "required": [
+              "chain",
+              "burnin",
+              "input",
+              "burned",
+              "thinned",
+              "retained",
+              "first_state",
+              "last_state",
+              "first_output",
+              "last_output",
+              "step",
+              "origin",
+              "segments",
+              "interval_changes",
+              "source_width",
+              "width",
+              "order",
+              "warnings"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "JSON preview or audit. Normal merge output is a data stream.",
+      "required": ["kind", "compat", "total", "chains"]
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {"type": "string", "minLength": 1},
+          {"type": "string", "minLength": 1},
+          {"type": "string", "minLength": 1}
+        ],
+        "items": false,
+        "minItems": 3
+      }
+    },
+    "clade": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "integer", "minimum": 0},
+        "count": {"type": "integer", "minimum": 0},
+        "total": {"type": "integer", "minimum": 1},
+        "support": {"type": "number", "minimum": 0, "maximum": 1},
+        "mean": {"type": ["number", "null"]},
+        "ca": {"type": ["number", "null"]},
+        "on_target": {"type": "boolean"},
+        "on_mcc": {"type": "boolean"},
+        "height": {"type": ["number", "null"]},
+        "length": {"type": ["number", "null"]},
+        "clade": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "children": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "taxon": {"type": "string"},
+        "sampled_ancestor": {"type": "string"},
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {"type": ["string", "number", "boolean", "array", "object", "null"]}
+        },
+        "edge_attributes": {
+          "type": "object",
+          "additionalProperties": {"type": ["string", "number", "boolean", "array", "object", "null"]}
+        },
+        "observations": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "warnings": {"$ref": "#/$defs/warnings"}
+      },
+      "additionalProperties": false,
+      "oneOf": [{"required": ["clade"]}, {"required": ["children"]}, {"required": ["taxon"]}],
+      "required": ["id", "count", "total", "support", "mean", "ca", "on_target", "on_mcc", "height", "length"]
+    },
+    "annotate": {
+      "oneOf": [
+        {"type": "array", "items": {"$ref": "#/$defs/clade"}, "minItems": 1},
+        {"$ref": "#/$defs/services"}
+      ]
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 1},
+        "index": {"type": "integer", "minimum": 0},
+        "state": {"type": "integer"}
+      },
+      "additionalProperties": false,
+      "required": ["chain", "index", "state"]
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "compat": {"enum": ["sophy", "beastx", "beast2"]},
+        "topology": {"enum": ["mcc", "mscc", "hipstr", "mrhipstr", "majority", "target"]},
+        "heights": {"enum": ["keep", "mean", "median", "ca"]},
+        "min_frequency": {"type": "number", "minimum": 0, "maximum": 1},
+        "min_count": {"type": "integer", "minimum": 0},
+        "hpd": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "min_hpd": {"type": "integer", "minimum": 0},
+        "kde": {"type": "boolean"},
+        "kde_steps": {"type": "integer", "minimum": 0},
+        "min_kde": {"type": "integer", "minimum": 0},
+        "bivariate": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}},
+        "x_default_2d_omitted": {"type": "boolean"},
+        "sampled_ancestors": {"type": "boolean"},
+        "discrete": {"type": "boolean"},
+        "external": {"type": "boolean"},
+        "fixed": {"type": "boolean"},
+        "low_memory": {"type": "boolean"},
+        "full_header": {"type": "boolean"},
+        "compact": {"type": "boolean"},
+        "block": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false,
+      "required": [
+        "compat",
+        "topology",
+        "heights",
+        "min_frequency",
+        "min_count",
+        "hpd",
+        "min_hpd",
+        "kde",
+        "kde_steps",
+        "min_kde",
+        "bivariate",
+        "x_default_2d_omitted",
+        "sampled_ancestors",
+        "discrete",
+        "external",
+        "fixed",
+        "low_memory",
+        "full_header",
+        "compact",
+        "block"
+      ]
+    },
+    "histogram": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[0-9]+$"},
+      "additionalProperties": {"type": "integer", "minimum": 0}
+    },
+    "treeChain": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 1},
+        "total": {"type": "integer", "minimum": 0},
+        "retained": {"type": "integer", "minimum": 0},
+        "first_index": {"type": "integer", "minimum": 0},
+        "first": {"anyOf": [{"$ref": "#/$defs/source"}, {"type": "null"}]},
+        "last": {"anyOf": [{"$ref": "#/$defs/source"}, {"type": "null"}]},
+        "burnin": {"$ref": "#/$defs/burnin"},
+        "initial_step": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "step_changes": {"type": "integer", "minimum": 0},
+        "samples": {"type": "integer", "minimum": 0},
+        "pairs": {"type": "integer", "minimum": 0},
+        "variance": {"type": ["number", "null"]},
+        "lag_pairs": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "lag_squares": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "rho": {"type": "array", "items": {"type": ["number", "null"]}},
+        "cutoff": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "act": {"type": ["number", "null"]},
+        "ess": {"type": ["number", "null"]},
+        "reason": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+        "within_rf": {"$ref": "#/$defs/histogram"},
+        "distance_trace": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {"$ref": "#/$defs/source"},
+              "symmetric_rf": {"type": "integer", "minimum": 0},
+              "x_one_sided_rf": {"type": "integer", "minimum": 0}
+            },
+            "additionalProperties": false,
+            "required": ["source", "symmetric_rf", "x_one_sided_rf"]
+          }
+        },
+        "burnin_trees": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false,
+      "required": [
+        "chain",
+        "total",
+        "retained",
+        "first_index",
+        "first",
+        "last",
+        "burnin",
+        "initial_step",
+        "step_changes",
+        "samples",
+        "pairs",
+        "variance",
+        "lag_pairs",
+        "lag_squares",
+        "rho",
+        "cutoff",
+        "act",
+        "ess",
+        "reason",
+        "within_rf",
+        "distance_trace"
+      ]
+    },
+    "treeResult": {
+      "type": "object",
+      "properties": {
+        "metric": {"const": "rooted symmetric RF"},
+        "pairs": {"type": "integer", "minimum": 0},
+        "settings": {"$ref": "#/$defs/settings"},
+        "passes": {"type": "integer", "minimum": 1},
+        "index_bytes": {"type": "integer", "minimum": 0},
+        "distinct_rf_topologies": {"type": "integer", "minimum": 0},
+        "reference": {"anyOf": [{"$ref": "#/$defs/source"}, {"type": "null"}]},
+        "chains": {"type": "array", "items": {"$ref": "#/$defs/treeChain"}, "minItems": 1},
+        "between": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "chain_a": {"type": "integer", "minimum": 1},
+              "chain_b": {"type": "integer", "minimum": 1},
+              "pairs": {"type": "integer", "minimum": 0},
+              "rf": {"$ref": "#/$defs/histogram"}
+            },
+            "additionalProperties": false,
+            "required": ["chain_a", "chain_b", "pairs", "rf"]
+          }
+        },
+        "clades": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 0},
+              "sampled_ancestor": {"type": ["string", "null"]},
+              "count": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1},
+              "frequency": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 1},
+              "max_difference": {"type": "number", "minimum": 0, "maximum": 1},
+              "clade": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false,
+            "required": ["id", "sampled_ancestor", "count", "frequency", "max_difference"]
+          }
+        },
+        "taxa": {"type": "array", "items": {"type": "string"}},
+        "children": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}}}
+      },
+      "additionalProperties": false,
+      "dependentRequired": {"taxa": ["children"], "children": ["taxa"]},
+      "required": [
+        "metric",
+        "pairs",
+        "settings",
+        "passes",
+        "index_bytes",
+        "distinct_rf_topologies",
+        "reference",
+        "chains",
+        "between",
+        "clades"
+      ]
+    },
+    "treetrace": {"oneOf": [{"$ref": "#/$defs/treeResult"}, {"$ref": "#/$defs/services"}]},
+    "key": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 1},
+        "segment": {"type": "integer", "minimum": 1},
+        "state": {"type": "integer"}
+      },
+      "additionalProperties": false,
+      "required": ["chain", "segment", "state"]
+    },
+    "audit": {
+      "type": "object",
+      "properties": {
+        "matched": {"type": "integer", "minimum": 0},
+        "selected": {"type": "integer", "minimum": 0},
+        "missing_logs": {"type": "integer", "minimum": 0},
+        "missing_trees": {"type": "integer", "minimum": 0},
+        "segments": {"type": "integer", "minimum": 0},
+        "first_missing_log": {"anyOf": [{"$ref": "#/$defs/key"}, {"type": "null"}]},
+        "first_missing_tree": {"anyOf": [{"$ref": "#/$defs/key"}, {"type": "null"}]},
+        "log_step": {"type": ["integer", "null"]},
+        "tree_step": {"type": ["integer", "null"]}
+      },
+      "additionalProperties": false,
+      "required": [
+        "matched",
+        "selected",
+        "missing_logs",
+        "missing_trees",
+        "segments",
+        "first_missing_log",
+        "first_missing_tree",
+        "log_step",
+        "tree_step"
+      ]
+    },
+    "grid": {
+      "type": "object",
+      "properties": {
+        "youngest": {"type": "number"},
+        "calendar": {"type": "boolean"},
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "max_height": {"type": "number"},
+        "bins": {"type": "integer", "minimum": 2, "maximum": 2000},
+        "spacing": {"type": "number"},
+        "tracer": {"type": "boolean"}
+      },
+      "additionalProperties": false,
+      "required": ["youngest", "calendar", "min", "max", "max_height", "bins", "spacing", "tracer"]
+    },
+    "point": {
+      "type": "object",
+      "properties": {
+        "time": {"type": "number"},
+        "height": {"type": "number"},
+        "count": {"type": "integer", "minimum": 0},
+        "mean": {"type": ["number", "null"]},
+        "median": {"type": ["number", "null"]},
+        "lower": {"type": ["number", "null"]},
+        "upper": {"type": ["number", "null"]}
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"count": {"const": 0}}, "required": ["count"]},
+      "then": {
+        "properties": {
+          "mean": {"const": null},
+          "median": {"const": null},
+          "lower": {"const": null},
+          "upper": {"const": null}
+        }
+      },
+      "required": ["time", "height", "count", "mean", "median", "lower", "upper"]
+    },
+    "densityPoint": {
+      "type": "object",
+      "properties": {
+        "time": {"type": "number"},
+        "height": {"type": "number"},
+        "count": {"type": "integer", "minimum": 0},
+        "mean": {"type": "number", "minimum": 0},
+        "median": {"const": null},
+        "lower": {"const": null},
+        "upper": {"const": null}
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"count": {"const": 0}}, "required": ["count"]},
+      "then": {"properties": {"mean": {"const": 0}}},
+      "required": ["time", "height", "count", "mean", "median", "lower", "upper"]
+    },
+    "demography": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "model": {"type": "string", "minLength": 1},
+          "chain": {"type": "integer", "minimum": 1},
+          "compat": {"$ref": "#/$defs/compat"},
+          "compat_version": {"type": "string", "minLength": 1},
+          "input_format": {"$ref": "#/$defs/inputFormat"},
+          "burnin": {"$ref": "#/$defs/burnin"},
+          "thin": {"type": "integer", "minimum": 1},
+          "unit": {"type": "string", "minLength": 1},
+          "mapping": {"type": "object", "additionalProperties": {"type": "string"}},
+          "grid": {"$ref": "#/$defs/grid"},
+          "root": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "column": {"type": "string", "minLength": 1},
+                  "mean": {"type": "number"},
+                  "median": {"type": "number"},
+                  "hpd95": {"$ref": "#/$defs/interval"},
+                  "count": {"type": "integer", "minimum": 1}
+                },
+                "additionalProperties": false,
+                "required": ["column", "mean", "median", "hpd95", "count"]
+              },
+              {"type": "null"}
+            ]
+          },
+          "pairing": {"anyOf": [{"$ref": "#/$defs/audit"}, {"type": "null"}]},
+          "raw": {"type": "integer", "minimum": 1},
+          "removed": {"type": "integer", "minimum": 0},
+          "retained": {"type": "integer", "minimum": 1},
+          "first_state": {"type": "integer"},
+          "last_state": {"type": "integer"},
+          "filter": {"type": ["string", "null"]},
+          "warnings": {"$ref": "#/$defs/warnings"},
+          "points": {"type": "array", "minItems": 1},
+          "preview": {"$ref": "#/$defs/preview"}
+        },
+        "additionalProperties": false,
+        "if": {"properties": {"model": {"const": "time-density"}}, "required": ["model"]},
+        "then": {
+          "properties": {
+            "unit": {"const": "probability/time"},
+            "points": {"type": "array", "items": {"$ref": "#/$defs/densityPoint"}, "minItems": 1}
+          }
+        },
+        "else": {"properties": {"points": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 1}}},
+        "required": [
+          "model",
+          "chain",
+          "compat",
+          "compat_version",
+          "input_format",
+          "burnin",
+          "thin",
+          "unit",
+          "mapping",
+          "grid",
+          "root",
+          "pairing",
+          "raw",
+          "removed",
+          "retained",
+          "first_state",
+          "last_state",
+          "filter",
+          "warnings",
+          "points"
+        ]
+      },
+      "minItems": 1
+    },
+    "boundary": {
+      "type": "object",
+      "properties": {
+        "bytes": {"type": "integer", "minimum": 0},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      },
+      "additionalProperties": false,
+      "required": ["bytes", "sha256"]
+    },
+    "pairing": {
+      "type": "object",
+      "properties": {
+        "matched": {"type": "integer", "minimum": 0},
+        "unmatched_log": {"type": "integer", "minimum": 0},
+        "unmatched_tree": {"type": "integer", "minimum": 0},
+        "tree_fraction": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]},
+        "first_unmatched_tree": {"type": ["integer", "null"]},
+        "first_unmatched_log": {"type": ["integer", "null"]}
+      },
+      "additionalProperties": false,
+      "required": [
+        "matched",
+        "unmatched_log",
+        "unmatched_tree",
+        "tree_fraction",
+        "first_unmatched_tree",
+        "first_unmatched_log"
+      ]
+    },
+    "liveChain": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 1},
+        "segment": {"type": "integer", "minimum": 1},
+        "status": {"enum": ["ready", "restarted", "failed", "waiting"]},
+        "error": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
+        "complete": {"type": "integer", "minimum": 0},
+        "retained": {"type": "integer", "minimum": 0},
+        "latest": {"type": ["integer", "null"]},
+        "first": {"type": ["integer", "null"]},
+        "cutoff": {"type": ["integer", "null"]},
+        "log_updated": {"type": ["integer", "null"]},
+        "tree_updated": {"type": ["integer", "null"]},
+        "tree_count": {"type": "integer", "minimum": 0},
+        "tree_latest": {"type": ["integer", "null"]},
+        "pairing": {"anyOf": [{"$ref": "#/$defs/pairing"}, {"type": "null"}]}
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"status": {"const": "failed"}}, "required": ["status"]},
+      "then": {"properties": {"error": {"type": "string", "minLength": 1}}},
+      "required": [
+        "chain",
+        "segment",
+        "status",
+        "error",
+        "complete",
+        "retained",
+        "latest",
+        "first",
+        "cutoff",
+        "log_updated",
+        "tree_updated",
+        "tree_count",
+        "tree_latest",
+        "pairing"
+      ]
+    },
+    "liveSummary": {
+      "type": "object",
+      "properties": {
+        "chain": {"type": "integer", "minimum": 1},
+        "summary": {"$ref": "#/$defs/summary"},
+        "act_unit": {"enum": ["states", "retained observations"]},
+        "elapsed_seconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "timing_source": {"type": "string", "minLength": 1},
+        "ess_per_hour": {"type": ["number", "null"]},
+        "preview": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [{"type": "integer"}, {"type": "number"}],
+            "items": false,
+            "minItems": 2
+          }
+        }
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"elapsed_seconds": {"const": null}}, "required": ["elapsed_seconds"]},
+      "then": {"properties": {"timing_source": {"const": "unavailable"}, "ess_per_hour": {"const": null}}},
+      "required": ["chain", "summary", "act_unit", "elapsed_seconds", "timing_source", "ess_per_hour", "preview"]
+    },
+    "monitor": {
+      "type": "object",
+      "properties": {
+        "generation": {"type": "integer", "minimum": 1},
+        "observed_seconds": {"type": "number", "minimum": 0},
+        "chains": {"type": "array", "items": {"$ref": "#/$defs/liveChain"}, "minItems": 1},
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "column": {"type": "string", "minLength": 1},
+              "chains": {"type": "array", "items": {"$ref": "#/$defs/liveSummary"}},
+              "diagnostics": {"$ref": "#/$defs/diagnostics"},
+              "history": {"type": "array", "items": {"$ref": "#/$defs/history"}}
+            },
+            "additionalProperties": false,
+            "required": ["column", "chains", "diagnostics", "history"]
+          }
+        },
+        "cutoffs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "log": {"anyOf": [{"$ref": "#/$defs/boundary"}, {"type": "null"}]},
+              "tree": {"anyOf": [{"$ref": "#/$defs/boundary"}, {"type": "null"}]}
+            },
+            "additionalProperties": false,
+            "required": ["log", "tree"]
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "One monitor frame. In follow mode validate each JSON line independently.",
+      "required": ["generation", "observed_seconds", "chains", "parameters", "cutoffs"]
+    }
+  },
+  "anyOf": [
+    {"$ref": "#/$defs/analyse"},
+    {"$ref": "#/$defs/annotate"},
+    {"$ref": "#/$defs/combine"},
+    {"$ref": "#/$defs/demography"},
+    {"$ref": "#/$defs/monitor"},
+    {"$ref": "#/$defs/trace"},
+    {"$ref": "#/$defs/treetrace"}
+  ],
+  "description": "Use the local definition named by the request action to validate a specific command. The generic union intentionally overlaps."
+}

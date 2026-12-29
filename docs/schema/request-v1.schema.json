@@ -1,0 +1,422 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sophy:schema:request:v1",
+  "title": "Sophy portable task request v1",
+  "$defs": {
+    "burnin": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"samples": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}},
+          "additionalProperties": false,
+          "required": ["samples"]
+        },
+        {
+          "type": "object",
+          "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}},
+          "additionalProperties": false,
+          "required": ["percent"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "states": {
+              "type": "integer",
+              "minimum": -170141183460469231731687303715884105728,
+              "maximum": 170141183460469231731687303715884105727
+            }
+          },
+          "additionalProperties": false,
+          "required": ["states"]
+        }
+      ]
+    },
+    "switch": {"enum": ["true", "false"]},
+    "path": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]+$"},
+    "unsignedText": {"type": "string", "pattern": "^\\+?[0-9]+$"},
+    "signedText": {"type": "string", "pattern": "^[+-]?[0-9]+$"},
+    "traceOptions": {
+      "type": "object",
+      "properties": {
+        "column-batch": {"$ref": "#/$defs/unsignedText"},
+        "recursive": {"$ref": "#/$defs/switch"},
+        "independent": {"$ref": "#/$defs/switch"},
+        "combined": {"$ref": "#/$defs/switch"},
+        "common-prefix": {"$ref": "#/$defs/switch"},
+        "diagnostic-step": {"$ref": "#/$defs/signedText"},
+        "until-state": {"$ref": "#/$defs/signedText"},
+        "runtime-seconds": {"type": "string"},
+        "runtime-source": {"type": "string"},
+        "types": {"type": "string"},
+        "rename": {"type": "string"},
+        "filter": {"type": "string"},
+        "missing": {"enum": ["drop", "error"]},
+        "tag": {"type": "string"},
+        "fields": {"type": "string"},
+        "short": {"$ref": "#/$defs/switch"},
+        "std-err": {"$ref": "#/$defs/switch"},
+        "ess": {"$ref": "#/$defs/switch"},
+        "hpd": {"$ref": "#/$defs/switch"},
+        "marginal": {"type": "string"},
+        "seed": {"$ref": "#/$defs/unsignedText"},
+        "oneline": {"$ref": "#/$defs/switch"},
+        "prefix": {"type": "string"},
+        "quiet": {"$ref": "#/$defs/switch"},
+        "raw-trace": {"$ref": "#/$defs/path"},
+        "selected-trace": {"$ref": "#/$defs/path"},
+        "display-burnin": {"$ref": "#/$defs/switch"},
+        "model": {"type": "string"},
+        "overlay": {"type": "string"},
+        "map": {"type": "string"},
+        "root-height": {"type": "string"},
+        "max-height": {"type": "string"},
+        "age-of-youngest": {"type": "string"},
+        "direction": {"type": "string"},
+        "time-range": {"type": "string"},
+        "bins": {"$ref": "#/$defs/unsignedText"},
+        "trees": {"type": "string"},
+        "pairing": {"enum": ["strict", "intersect"]},
+        "populations": {"type": "string"},
+        "skyline-populations": {"type": "string"},
+        "skyride-populations": {"type": "string"},
+        "skygrid-populations": {"type": "string"},
+        "groups": {"type": "string"},
+        "cutoff": {"type": "string"},
+        "change": {"type": "string"},
+        "growth-rate": {"$ref": "#/$defs/switch"},
+        "density-column": {"type": "string"},
+        "absolute-dates": {"$ref": "#/$defs/switch"},
+        "panel-data": {"$ref": "#/$defs/path"},
+        "panel": {
+          "enum": [
+            "estimates",
+            "interval",
+            "trace",
+            "density",
+            "kde",
+            "histogram",
+            "violin",
+            "box",
+            "bar",
+            "scatter",
+            "bubble",
+            "group",
+            "correlation",
+            "joint",
+            "acf",
+            "diagnostics"
+          ]
+        },
+        "pdf": {"$ref": "#/$defs/path"},
+        "svg": {"$ref": "#/$defs/path"},
+        "plot-font": {"$ref": "#/$defs/path"},
+        "title": {"type": "string"},
+        "x-range": {"type": "string"},
+        "y-range": {"type": "string"},
+        "style": {"enum": ["line", "points", "cross"]},
+        "group-by": {"enum": ["trace", "file", "both"]},
+        "group-style": {"enum": ["box", "violin", "interval"]},
+        "legend": {
+          "enum": [
+            "none",
+            "top",
+            "top-right",
+            "right",
+            "bottom-right",
+            "bottom",
+            "bottom-left",
+            "left",
+            "top-left"
+          ]
+        },
+        "translucent": {"$ref": "#/$defs/switch"},
+        "show-points": {"$ref": "#/$defs/switch"},
+        "hide-burnin": {"$ref": "#/$defs/switch"},
+        "sample-only": {"$ref": "#/$defs/switch"},
+        "full-points": {"$ref": "#/$defs/switch"},
+        "sample": {"$ref": "#/$defs/unsignedText"},
+        "preview-width": {"$ref": "#/$defs/unsignedText"},
+        "relative": {"$ref": "#/$defs/switch"},
+        "bandwidth": {"type": "string"},
+        "density-grid": {"$ref": "#/$defs/unsignedText"},
+        "metric": {
+          "enum": ["rhat", "rhat_rank", "rhat_folded", "ess", "ess_bulk", "ess_tail", "ess_mean", "mcse_mean"]
+        },
+        "center": {"enum": ["mean", "median"]},
+        "solid-interval": {"$ref": "#/$defs/switch"},
+        "lags": {"$ref": "#/$defs/unsignedText"}
+      },
+      "additionalProperties": false,
+      "dependentRequired": {"runtime-source": ["runtime-seconds"], "runtime-seconds": ["runtime-source"]},
+      "allOf": [
+        {
+          "not": {
+            "properties": {"short": {"const": "true"}, "oneline": {"const": "true"}},
+            "required": ["short", "oneline"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"full-points": {"const": "true"}, "sample-only": {"const": "true"}},
+            "required": ["full-points", "sample-only"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"hide-burnin": {"const": "true"}, "display-burnin": {"const": "true"}},
+            "required": ["hide-burnin", "display-burnin"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"independent": {"const": "true"}, "combined": {"const": "true"}},
+            "required": ["independent", "combined"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"independent": {"const": "true"}, "common-prefix": {"const": "true"}},
+            "required": ["independent", "common-prefix"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"independent": {"const": "true"}, "short": {"const": "true"}},
+            "required": ["independent", "short"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"independent": {"const": "true"}, "oneline": {"const": "true"}},
+            "required": ["independent", "oneline"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"combined": {"const": "true"}, "short": {"const": "true"}},
+            "required": ["combined", "short"]
+          }
+        },
+        {
+          "not": {
+            "properties": {"combined": {"const": "true"}, "oneline": {"const": "true"}},
+            "required": ["combined", "oneline"]
+          }
+        }
+      ]
+    },
+    "treeOptions": {
+      "type": "object",
+      "properties": {
+        "topology": {"type": "string"},
+        "heights": {"type": "string"},
+        "target": {"$ref": "#/$defs/path"},
+        "reference": {"$ref": "#/$defs/path"},
+        "metrics": {"$ref": "#/$defs/path"},
+        "burnin-trees": {"$ref": "#/$defs/unsignedText"},
+        "limit-frequency": {"type": "string"},
+        "limit-count": {"$ref": "#/$defs/unsignedText"},
+        "hpd-intervals": {"type": "string"},
+        "hpd-limit": {"$ref": "#/$defs/unsignedText"},
+        "kde": {"$ref": "#/$defs/switch"},
+        "kde-count": {"$ref": "#/$defs/unsignedText"},
+        "kde-limit": {"$ref": "#/$defs/unsignedText"},
+        "hpd2d": {"type": "string"},
+        "no-hpd2d": {"$ref": "#/$defs/switch"},
+        "no-sa": {"$ref": "#/$defs/switch"},
+        "force-discrete": {"$ref": "#/$defs/switch"},
+        "external": {"$ref": "#/$defs/switch"},
+        "fixed-topology": {"$ref": "#/$defs/switch"},
+        "low-memory": {"$ref": "#/$defs/switch"},
+        "nexus-header": {"$ref": "#/$defs/switch"},
+        "tree-output": {"$ref": "#/$defs/path"},
+        "clade-report": {"$ref": "#/$defs/path"},
+        "tree-summary": {"type": "string"},
+        "compact-clades": {"$ref": "#/$defs/switch"},
+        "services": {"$ref": "#/$defs/switch"},
+        "include-plugins": {"$ref": "#/$defs/switch"},
+        "version-file": {"$ref": "#/$defs/path"},
+        "matrix": {"$ref": "#/$defs/path"},
+        "block-size": {"$ref": "#/$defs/unsignedText"},
+        "clade-sources": {"$ref": "#/$defs/path"}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"include-plugins": {"const": "true"}}, "required": ["include-plugins"]},
+          "then": {"properties": {"services": {"const": "true"}}, "required": ["services"]}
+        }
+      ]
+    },
+    "combineOptions": {
+      "type": "object",
+      "properties": {
+        "fx-gui-renumber": {"$ref": "#/$defs/switch"},
+        "trees": {"$ref": "#/$defs/switch"},
+        "renumber": {"$ref": "#/$defs/switch"},
+        "renumber-step": {"$ref": "#/$defs/signedText"},
+        "keep-states": {"$ref": "#/$defs/switch"},
+        "resample": {"$ref": "#/$defs/signedText"},
+        "resample-start": {"$ref": "#/$defs/signedText"},
+        "thin-offset": {"$ref": "#/$defs/unsignedText"},
+        "include-every": {"$ref": "#/$defs/unsignedText"},
+        "x-burnin-percent": {"type": "string", "pattern": "^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$"},
+        "scale": {"type": "string"},
+        "strip": {"$ref": "#/$defs/switch"},
+        "decimal": {"$ref": "#/$defs/switch"},
+        "mapping": {"$ref": "#/$defs/path"},
+        "audit": {"$ref": "#/$defs/path"},
+        "preview": {"$ref": "#/$defs/switch"},
+        "lossless": {"$ref": "#/$defs/switch"},
+        "split-restarts": {"$ref": "#/$defs/switch"},
+        "particle-dir": {"$ref": "#/$defs/path"},
+        "particles": {"$ref": "#/$defs/unsignedText"},
+        "discover": {"$ref": "#/$defs/switch"},
+        "categorical": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "monitorOptions": {
+      "type": "object",
+      "properties": {
+        "follow": {"$ref": "#/$defs/switch"},
+        "interval-ms": {"$ref": "#/$defs/unsignedText"},
+        "snapshots": {"$ref": "#/$defs/unsignedText"},
+        "trees": {"type": "string"},
+        "intersection": {"$ref": "#/$defs/switch"},
+        "common-prefix": {"$ref": "#/$defs/switch"},
+        "elapsed-seconds": {"type": "string"},
+        "curve-every": {"$ref": "#/$defs/unsignedText"},
+        "cutoffs": {"type": "string"},
+        "snapshot-config": {"$ref": "#/$defs/path"},
+        "preview-points": {"$ref": "#/$defs/unsignedText"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "version": {"const": 1},
+    "action": {"enum": ["analyse", "annotate", "combine", "demography", "monitor", "trace", "treetrace"]},
+    "inputs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/path"},
+      "contains": {"const": "-"},
+      "minContains": 0,
+      "maxContains": 1
+    },
+    "compat": {"enum": ["sophy", "tracer", "beastx", "beast2"], "default": "sophy"},
+    "input_format": {"enum": ["auto", "delphy", "beastx", "beast2"], "default": "auto"},
+    "burnin": {"anyOf": [{"$ref": "#/$defs/burnin"}, {"type": "null"}]},
+    "chain_burnin": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[1-9][0-9]*$"},
+      "additionalProperties": {"$ref": "#/$defs/burnin"}
+    },
+    "thin": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615, "default": 1},
+    "columns": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "output": {"anyOf": [{"$ref": "#/$defs/path"}, {"type": "null"}]},
+    "format": {"enum": ["json", "native", "tsv"], "default": "json"},
+    "threads": {"type": "integer", "minimum": 1, "maximum": 1024},
+    "memory_limit": {"type": "integer", "minimum": 65536, "maximum": 18446744073709551615, "default": 4294967296},
+    "temp_dir": {"$ref": "#/$defs/path"},
+    "temp_limit": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615, "default": 17179869184},
+    "options": {"type": "object"}
+  },
+  "additionalProperties": false,
+  "description": "Portable request. Input paths are relative to the process working directory. Option values are strings. The service checks filesystem identity and command-specific semantics.",
+  "required": ["version", "action"],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {"const": "annotate"},
+          "options": {"properties": {"services": {"const": "true"}}, "required": ["services"]}
+        },
+        "required": ["action", "options"]
+      },
+      "then": {"properties": {"inputs": {"type": "array"}}},
+      "else": {"required": ["inputs"], "properties": {"inputs": {"minItems": 1}}}
+    },
+    {
+      "if": {"properties": {"compat": {"const": "tracer"}}, "required": ["compat"]},
+      "then": {"properties": {"action": {"enum": ["analyse", "trace", "demography", "monitor"]}}}
+    },
+    {
+      "if": {"properties": {"action": {"const": "monitor"}}, "required": ["action"]},
+      "then": {"properties": {"inputs": {"items": {"not": {"const": "-"}}}}}
+    },
+    {
+      "if": {"properties": {"action": {"enum": ["analyse", "trace", "demography"]}}, "required": ["action"]},
+      "then": {"properties": {"options": {"$ref": "#/$defs/traceOptions"}}}
+    },
+    {
+      "if": {"properties": {"action": {"enum": ["annotate", "treetrace"]}}, "required": ["action"]},
+      "then": {"properties": {"options": {"$ref": "#/$defs/treeOptions"}}}
+    },
+    {
+      "if": {"properties": {"action": {"enum": ["combine"]}}, "required": ["action"]},
+      "then": {"properties": {"options": {"$ref": "#/$defs/combineOptions"}}}
+    },
+    {
+      "if": {"properties": {"action": {"enum": ["monitor"]}}, "required": ["action"]},
+      "then": {"properties": {"options": {"$ref": "#/$defs/monitorOptions"}}}
+    },
+    {
+      "if": {"properties": {"action": {"const": "annotate"}}, "required": ["action"]},
+      "then": {
+        "properties": {
+          "options": {
+            "anyOf": [
+              {"properties": {"services": {"const": "true"}}, "required": ["services"]},
+              {"propertyNames": {"not": {"enum": ["matrix", "block-size", "clade-sources"]}}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"action": {"const": "treetrace"}}, "required": ["action"]},
+      "then": {
+        "properties": {
+          "options": {
+            "anyOf": [
+              {"properties": {"services": {"const": "true"}}, "required": ["services"]},
+              {
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "topology",
+                      "heights",
+                      "target",
+                      "metrics",
+                      "burnin-trees",
+                      "limit-frequency",
+                      "limit-count",
+                      "hpd-intervals",
+                      "hpd-limit",
+                      "kde",
+                      "kde-count",
+                      "kde-limit",
+                      "hpd2d",
+                      "no-hpd2d",
+                      "force-discrete",
+                      "external",
+                      "nexus-header",
+                      "tree-output",
+                      "include-plugins"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"options": {"required": ["x-burnin-percent"]}}, "required": ["options"]},
+      "then": {"required": ["compat"], "properties": {"compat": {"const": "beastx"}, "burnin": {"const": null}}}
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sophy:schema:progress:v1",
+  "title": "Sophy progress event v1",
+  "$defs": {
+    "service": {
+      "type": "object",
+      "properties": {
+        "stage": {"type": "string", "minLength": 1},
+        "done": {"type": "integer", "minimum": 0},
+        "total": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+      },
+      "additionalProperties": false,
+      "required": ["stage", "done", "total"]
+    },
+    "cli": {
+      "type": "object",
+      "properties": {
+        "stage": {"type": "string", "minLength": 1},
+        "done": {"type": "integer", "minimum": 0},
+        "total": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "unit": {
+          "enum": [
+            "iterations",
+            "clades",
+            "trees",
+            "bins",
+            "layers",
+            "parameters",
+            "nodes",
+            "pairs",
+            "rows",
+            "columns",
+            "records",
+            "files",
+            "frames",
+            "bytes",
+            "items",
+            "task"
+          ]
+        },
+        "elapsed_s": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false,
+      "required": ["stage", "done", "total", "unit", "elapsed_s"]
+    },
+    "terminal": {
+      "type": "object",
+      "properties": {
+        "stage": {"enum": ["complete", "failed", "cancelled", "interrupted"]},
+        "done": {"type": "integer", "minimum": 0, "maximum": 1},
+        "total": {"const": 1},
+        "unit": {"const": "tasks"},
+        "inputs": {"type": "integer", "minimum": 0},
+        "elapsed_s": {"type": "number", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0, "maximum": 1},
+        "cancelled": {"type": "integer", "minimum": 0, "maximum": 1},
+        "skipped": {"const": 0}
+      },
+      "additionalProperties": false,
+      "required": ["stage", "done", "total", "unit", "inputs", "elapsed_s", "failed", "cancelled", "skipped"],
+      "oneOf": [
+        {
+          "properties": {
+            "stage": {"const": "complete"},
+            "done": {"const": 1},
+            "failed": {"const": 0},
+            "cancelled": {"const": 0}
+          }
+        },
+        {
+          "properties": {
+            "stage": {"const": "failed"},
+            "done": {"const": 0},
+            "failed": {"const": 1},
+            "cancelled": {"const": 0}
+          }
+        },
+        {
+          "properties": {
+            "stage": {"const": "cancelled"},
+            "done": {"const": 0},
+            "failed": {"const": 0},
+            "cancelled": {"const": 1}
+          }
+        },
+        {
+          "properties": {
+            "stage": {"const": "interrupted"},
+            "done": {"const": 0},
+            "failed": {"const": 0},
+            "cancelled": {"const": 0}
+          }
+        }
+      ]
+    }
+  },
+  "oneOf": [{"$ref": "#/$defs/service"}, {"$ref": "#/$defs/cli"}, {"$ref": "#/$defs/terminal"}]
+}

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "action": "analyse",
+  "inputs": [
+    "tests/fixtures/inputs/stats4.log"
+  ],
+  "compat": "beastx",
+  "burnin": {
+    "samples": 0
+  },
+  "format": "json",
+  "threads": 1,
+  "options": {}
+}

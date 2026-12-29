@@ -1,0 +1,9 @@
+state	theta	flat	empty	group
+0	1.25	4	NA	alpha
+10	NA	4	NA	beta
+20	NaN	4	NA	beta
+30	-Inf	4	NA	alpha
+40	+Inf	4	NA	alpha
+50	-2.5	4	NA	alpha
+60	0	4	NA	beta
+70	3.75	4	NA	beta

@@ -1,0 +1,318 @@
+action	name	value	help
+analyse	column-batch	N	Read at most N parameters per pass for exact low-memory reports
+analyse	recursive		Discover .log, .txt and gzip logs recursively in lexical order
+analyse	independent		Separate reports for inputs with different parameter sets
+analyse	combined		Add a traditional concatenated estimate (requires matching steps)
+analyse	common-prefix		Use equal length prefixes for modern diagnostics; report discarded counts
+analyse	diagnostic-step	STATES	ESS and split R-hat by original state, positive interval
+analyse	until-state	STATE	Include draws up to and including this original state
+analyse	runtime-seconds	SECONDS,..	Measured active duration of the selected draws, per chain
+analyse	runtime-source	TEXT	How the active duration and any restarts were measured
+analyse	types	NAME=TYPE,..	Override auto types with real, integer, categorical, boolean or time
+analyse	rename	NAME=LABEL,..	Label selected parameters in summaries, exports and plots. Select by original name
+analyse	filter	RULES	Intersect conditions: x=1..3;group=red|green (inclusive)
+analyse	missing	POLICY	Missing cells: drop per column (default) or error
+analyse	tag	NAME,..	BEAST 2 parameter names, alias for repeated --column
+analyse	fields	FIELD,..	TSV fields in order; nested names e.g. diagnostics.rhat
+analyse	short		BEAST X wide short report for native/TSV output
+analyse	std-err		Include Monte Carlo standard errors in the X short report
+analyse	ess		Add per-parameter ESS to the X short report
+analyse	hpd		Add 95% HPD endpoints to the X short report
+analyse	marginal	NAME	AICM of a named log likelihood, with 1000 bootstrap replicates
+analyse	seed	U64	SplitMix64 bootstrap seed, default 20261229
+analyse	oneline		BEAST 2 wide one-line report for native/TSV output
+analyse	prefix	TEXT	BEAST 2 full native output row prefix
+analyse	quiet		Suppress status updates
+analyse	raw-trace	PATH	Export selected columns, including discarded rows, as lexical TSV
+analyse	selected-trace	PATH	Export post-filter rows with original indices and states
+analyse	display-burnin		Show discarded prefix only on the trace plot
+analyse	model	NAME	Demographic model or comma-separated models, default constant
+analyse	overlay	MODELS	For --model temporal, shared-axis models including time-density
+analyse	map	ROLE=EXPR,..	Parameter bindings to columns, exp(C), log(C), neg(C) or const:N
+analyse	root-height	NAME	Relative root height column, auto-discovered by default
+analyse	max-height	VALUE	Root HPD lower, median, mean, upper or numeric, default upper (Tracer lower)
+analyse	age-of-youngest	TIME	Youngest sample as decimal time or YYYY-MM-DD, default 0
+analyse	direction	AXIS	auto (positive age selects calendar), calendar or backward
+analyse	time-range	MIN..MAX	Explicit increasing bounds in display coordinates
+analyse	bins	N	Time grid points, 2..2000, default 100
+analyse	trees	PATH,..	Identified posterior trees, one per input in chain order
+analyse	pairing	POLICY	Strict state identity (default) or intersect with audit
+analyse	populations	COLS	Population columns or numbered prefix
+analyse	skyline-populations	COLS	Skyline population columns or numbered prefix
+analyse	skyride-populations	COLS	Skyride log population columns or numbered prefix
+analyse	skygrid-populations	COLS	SkyGrid log population columns or numbered prefix
+analyse	groups	COLS	Skyline integer group sizes or numbered prefix
+analyse	cutoff	EXPR	SkyGrid cutoff column or fixed number, default skygrid.cutOff
+analyse	change	MODE	Skyline stepwise (default), linear or exponential
+analyse	growth-rate		Report log population change per time for interpolated Skyline
+analyse	density-column	EXPR	Time density observation or transformed column
+analyse	absolute-dates		Time density column holds absolute calendar dates
+analyse	panel-data	PATH	Write the exact panel table as UTF-8 TSV
+analyse	panel	NAME	estimates, interval, trace, acf, density, kde, histogram, violin, box, bar, joint, scatter, bubble, group, correlation, diagnostics
+analyse	pdf	PATH	Save the panel as a vector PDF with embedded fonts
+analyse	svg	PATH	Save the panel as editable SVG
+analyse	plot-font	FILE	Additional TrueType or OpenType font for missing glyphs
+analyse	title	TITLE	Chart title
+analyse	x-range	MIN..MAX	Visible horizontal bounds
+analyse	y-range	MIN..MAX	Visible vertical bounds
+analyse	style	MARK	Line or points on traces, cross or points on scatter plots
+analyse	group-by	KEY	Colour by trace (default), file or both
+analyse	group-style	STYLE	Interval and grouped distributions as box, violin or interval
+analyse	legend	POSITION	none, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left
+analyse	translucent		Translucent scatter markers
+analyse	show-points		Draw paired points on correlation cells
+analyse	hide-burnin		Hide discarded prefix in the Tracer trace panel
+analyse	sample-only		Limit preview to at most 500 points per layer
+analyse	full-points		Disable ESS-based preview sampling on Tracer scatter plots
+analyse	sample	N	Maximum points per layer in preview only, at least 4
+analyse	preview-width	N	Requested preview points per layer, at least 4
+analyse	relative		Scale density or histogram peak to one
+analyse	bandwidth	H	Positive Gaussian kernel bandwidth in parameter units
+analyse	density-grid	N	KDE convolution grid, powers of two in 64..65536, default 512
+analyse	metric	NAME	Diagnostic panel rhat, rhat_rank, rhat_folded, ess, ess_bulk, ess_tail, ess_mean or mcse_mean
+analyse	center	STAT	Temporal summary mean or median (default)
+analyse	solid-interval		Fill the credible interval for demographic layers
+analyse	lags	N	Highest displayed autocovariance lag, default 1999
+annotate	topology	METHOD	mcc (default, X hipstr), mscc, hipstr, mrhipstr, majority or target
+annotate	heights	METHOD	mean (default, FX ca), median, keep or ca (all-tree MRCA)
+annotate	target	TREE	Use this single target tree instead of searching the posterior
+annotate	reference	TREE	Compare to one reference tree, excluded from posterior counts
+annotate	metrics	TSV	Export eight X tree distances to the final annotated target
+annotate	burnin-trees	N	X annotate only. Skip the first N trees per chain in addition to a state threshold
+annotate	limit-frequency	PROB	Minimum posterior probability for trait summaries in [0,1], default 0
+annotate	limit-count	N	Minimum observations for trait summaries, default 1 (X 0)
+annotate	hpd-intervals	PROBS	Comma-separated height probability masses in (0,1], default 0.95
+annotate	hpd-limit	N	Minimum observations for height intervals, default 1 (X 10)
+annotate	kde		Estimate node height densities using a Gaussian kernel
+annotate	kde-count	N	KDE subdivisions, minimum 3, default 100. X uses N as the sample threshold
+annotate	kde-limit	N	KDE minimum samples, default 200 (X reserves this for interval queries)
+annotate	hpd2d	PROBS	Bivariate HPD masses in (0,1), default 0.80 except X CLI (use 0.80 explicitly)
+annotate	no-hpd2d		Only compute marginal intervals for two-dimensional traits
+annotate	no-sa		Treat zero-length tip branches as ordinary edges
+annotate	force-discrete		Summarize integer traits as categorical
+annotate	external		Use disk-backed exact MCC/MSCC selection and report only the target clades
+annotate	fixed-topology		Verify every retained topology against the first tree (or target) and stream its samples
+annotate	low-memory		Partition exact node samples under the memory and temporary space limits
+annotate	nexus-header		Write TRANSLATE plus TAXA except in X; automatic in FX
+annotate	tree-output	PATH	Also export the annotated NEXUS tree
+annotate	clade-report	TSV	Export observed clade counts and support, including minority clades
+annotate	tree-summary	JSON	Export effective settings, retained ranges, warnings and resource counters
+annotate	compact-clades		Emit clade IDs and children instead of expanding descendant sets
+annotate	services		List tree topology and height services with no analysis
+annotate	include-plugins		With --services, identify registered but unavailable CCD 1.1.0 providers
+annotate	version-file	XML	Read a BEAST.app 2.7.8 service allowlist; external plugins are not loaded
+annotate	matrix	TSV	Treetrace only. Export the ordered symmetric RF matrix
+annotate	block-size	N	Treetrace only. Pairwise distance tile width, default 64
+annotate	clade-sources	TSV	Treetrace only. Export exact chain, sample and original state for clade occurrences
+combine	fx-gui-renumber		BEAST.app GUI checkbox behavior: keep the inferred interval (unlike --renumber)
+combine	trees		Require rooted Newick or NEXUS (otherwise detect from contents)
+combine	renumber		Number retained records from zero in unit steps
+combine	renumber-step	STATES	Positive output state interval from zero, instead of --renumber
+combine	keep-states		Preserve source states exactly, rejecting overlaps
+combine	resample	STATES	Positive state interval, anchored to first retained state (FX uses zero)
+combine	resample-start	STATE	Absolute anchor for --resample in Sophy mode
+combine	thin-offset	SAMPLES	Skip this many post-burn-in records before --thin (default 0)
+combine	include-every	N	Keep every Nth sample (FX applies its original state rule)
+combine	x-burnin-percent	PERCENT	X only, round percent to nearest integer before per-file rounding
+combine	scale	FACTOR	Positive time factor, only designated columns or Sophy tree lengths
+combine	strip		Remove tree annotations (X preserves tree-level attributes)
+combine	decimal		Convert numeric cells or branches to decimal per compatibility profile
+combine	mapping	PATH	TSV linking every retained output record to its source
+combine	audit	PATH	TSV for retained and discarded samples with reasons, instead of --mapping
+combine	preview		Show the plan, actual ranges, counts and warnings without writing data
+combine	lossless		Validate one input and copy bytes after decompression, or inspect with --preview
+combine	split-restarts		Allow detected restarts as separate segments, requires explicit renumbering
+combine	particle-dir	DIR	Resolve a single input name in particle0..particleN-1
+combine	particles	N	Number of particle subdirectories for --particle-dir
+combine	discover		Find chain.log or --trees chain.trees under input directories
+combine	categorical	NAMES	Comma-separated log columns to treat as labels, even for numeric codes
+demography	column-batch	N	Read at most N parameters per pass for exact low-memory reports
+demography	recursive		Discover .log, .txt and gzip logs recursively in lexical order
+demography	independent		Separate reports for inputs with different parameter sets
+demography	combined		Add a traditional concatenated estimate (requires matching steps)
+demography	common-prefix		Use equal length prefixes for modern diagnostics; report discarded counts
+demography	diagnostic-step	STATES	ESS and split R-hat by original state, positive interval
+demography	until-state	STATE	Include draws up to and including this original state
+demography	runtime-seconds	SECONDS,..	Measured active duration of the selected draws, per chain
+demography	runtime-source	TEXT	How the active duration and any restarts were measured
+demography	types	NAME=TYPE,..	Override auto types with real, integer, categorical, boolean or time
+demography	rename	NAME=LABEL,..	Label selected parameters in summaries, exports and plots. Select by original name
+demography	filter	RULES	Intersect conditions: x=1..3;group=red|green (inclusive)
+demography	missing	POLICY	Missing cells: drop per column (default) or error
+demography	tag	NAME,..	BEAST 2 parameter names, alias for repeated --column
+demography	fields	FIELD,..	TSV fields in order; nested names e.g. diagnostics.rhat
+demography	short		BEAST X wide short report for native/TSV output
+demography	std-err		Include Monte Carlo standard errors in the X short report
+demography	ess		Add per-parameter ESS to the X short report
+demography	hpd		Add 95% HPD endpoints to the X short report
+demography	marginal	NAME	AICM of a named log likelihood, with 1000 bootstrap replicates
+demography	seed	U64	SplitMix64 bootstrap seed, default 20261229
+demography	oneline		BEAST 2 wide one-line report for native/TSV output
+demography	prefix	TEXT	BEAST 2 full native output row prefix
+demography	quiet		Suppress status updates
+demography	raw-trace	PATH	Export selected columns, including discarded rows, as lexical TSV
+demography	selected-trace	PATH	Export post-filter rows with original indices and states
+demography	display-burnin		Show discarded prefix only on the trace plot
+demography	model	NAME	Demographic model or comma-separated models, default constant
+demography	overlay	MODELS	For --model temporal, shared-axis models including time-density
+demography	map	ROLE=EXPR,..	Parameter bindings to columns, exp(C), log(C), neg(C) or const:N
+demography	root-height	NAME	Relative root height column, auto-discovered by default
+demography	max-height	VALUE	Root HPD lower, median, mean, upper or numeric, default upper (Tracer lower)
+demography	age-of-youngest	TIME	Youngest sample as decimal time or YYYY-MM-DD, default 0
+demography	direction	AXIS	auto (positive age selects calendar), calendar or backward
+demography	time-range	MIN..MAX	Explicit increasing bounds in display coordinates
+demography	bins	N	Time grid points, 2..2000, default 100
+demography	trees	PATH,..	Identified posterior trees, one per input in chain order
+demography	pairing	POLICY	Strict state identity (default) or intersect with audit
+demography	populations	COLS	Population columns or numbered prefix
+demography	skyline-populations	COLS	Skyline population columns or numbered prefix
+demography	skyride-populations	COLS	Skyride log population columns or numbered prefix
+demography	skygrid-populations	COLS	SkyGrid log population columns or numbered prefix
+demography	groups	COLS	Skyline integer group sizes or numbered prefix
+demography	cutoff	EXPR	SkyGrid cutoff column or fixed number, default skygrid.cutOff
+demography	change	MODE	Skyline stepwise (default), linear or exponential
+demography	growth-rate		Report log population change per time for interpolated Skyline
+demography	density-column	EXPR	Time density observation or transformed column
+demography	absolute-dates		Time density column holds absolute calendar dates
+demography	panel-data	PATH	Write the exact panel table as UTF-8 TSV
+demography	panel	NAME	estimates, interval, trace, acf, density, kde, histogram, violin, box, bar, joint, scatter, bubble, group, correlation, diagnostics
+demography	pdf	PATH	Save the panel as a vector PDF with embedded fonts
+demography	svg	PATH	Save the panel as editable SVG
+demography	plot-font	FILE	Additional TrueType or OpenType font for missing glyphs
+demography	title	TITLE	Chart title
+demography	x-range	MIN..MAX	Visible horizontal bounds
+demography	y-range	MIN..MAX	Visible vertical bounds
+demography	style	MARK	Line or points on traces, cross or points on scatter plots
+demography	group-by	KEY	Colour by trace (default), file or both
+demography	group-style	STYLE	Interval and grouped distributions as box, violin or interval
+demography	legend	POSITION	none, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left
+demography	translucent		Translucent scatter markers
+demography	show-points		Draw paired points on correlation cells
+demography	hide-burnin		Hide discarded prefix in the Tracer trace panel
+demography	sample-only		Limit preview to at most 500 points per layer
+demography	full-points		Disable ESS-based preview sampling on Tracer scatter plots
+demography	sample	N	Maximum points per layer in preview only, at least 4
+demography	preview-width	N	Requested preview points per layer, at least 4
+demography	relative		Scale density or histogram peak to one
+demography	bandwidth	H	Positive Gaussian kernel bandwidth in parameter units
+demography	density-grid	N	KDE convolution grid, powers of two in 64..65536, default 512
+demography	metric	NAME	Diagnostic panel rhat, rhat_rank, rhat_folded, ess, ess_bulk, ess_tail, ess_mean or mcse_mean
+demography	center	STAT	Temporal summary mean or median (default)
+demography	solid-interval		Fill the credible interval for demographic layers
+demography	lags	N	Highest displayed autocovariance lag, default 1999
+monitor	follow		Continue until cancelled; emit changed snapshots as JSON lines
+monitor	interval-ms	MS	Poll interval in milliseconds, 10..3600000, default 1000
+monitor	snapshots	N	Stop after N changed frames (implies follow)
+monitor	trees	PATHS	Paired tree paths in chain order, comma-separated or JSON array
+monitor	intersection		Use only exact log and tree state matches
+monitor	common-prefix		Use equal retained prefixes for cross-chain diagnostics
+monitor	elapsed-seconds	SECONDS	Measured uninterrupted retained span per chain, comma-separated, static only
+monitor	curve-every	N	Compute diagnostic history every N retained observations by original state
+monitor	cutoffs	JSON	Replay verified committed prefixes only
+monitor	snapshot-config	PATH	Write replay request for final snapshot, without outputs
+monitor	preview-points	N	Maximum point budget for chronological first/min/max/last display, default 200
+trace	column-batch	N	Read at most N parameters per pass for exact low-memory reports
+trace	recursive		Discover .log, .txt and gzip logs recursively in lexical order
+trace	independent		Separate reports for inputs with different parameter sets
+trace	combined		Add a traditional concatenated estimate (requires matching steps)
+trace	common-prefix		Use equal length prefixes for modern diagnostics; report discarded counts
+trace	diagnostic-step	STATES	ESS and split R-hat by original state, positive interval
+trace	until-state	STATE	Include draws up to and including this original state
+trace	runtime-seconds	SECONDS,..	Measured active duration of the selected draws, per chain
+trace	runtime-source	TEXT	How the active duration and any restarts were measured
+trace	types	NAME=TYPE,..	Override auto types with real, integer, categorical, boolean or time
+trace	rename	NAME=LABEL,..	Label selected parameters in summaries, exports and plots. Select by original name
+trace	filter	RULES	Intersect conditions: x=1..3;group=red|green (inclusive)
+trace	missing	POLICY	Missing cells: drop per column (default) or error
+trace	tag	NAME,..	BEAST 2 parameter names, alias for repeated --column
+trace	fields	FIELD,..	TSV fields in order; nested names e.g. diagnostics.rhat
+trace	short		BEAST X wide short report for native/TSV output
+trace	std-err		Include Monte Carlo standard errors in the X short report
+trace	ess		Add per-parameter ESS to the X short report
+trace	hpd		Add 95% HPD endpoints to the X short report
+trace	marginal	NAME	AICM of a named log likelihood, with 1000 bootstrap replicates
+trace	seed	U64	SplitMix64 bootstrap seed, default 20261229
+trace	oneline		BEAST 2 wide one-line report for native/TSV output
+trace	prefix	TEXT	BEAST 2 full native output row prefix
+trace	quiet		Suppress status updates
+trace	raw-trace	PATH	Export selected columns, including discarded rows, as lexical TSV
+trace	selected-trace	PATH	Export post-filter rows with original indices and states
+trace	display-burnin		Show discarded prefix only on the trace plot
+trace	model	NAME	Demographic model or comma-separated models, default constant
+trace	overlay	MODELS	For --model temporal, shared-axis models including time-density
+trace	map	ROLE=EXPR,..	Parameter bindings to columns, exp(C), log(C), neg(C) or const:N
+trace	root-height	NAME	Relative root height column, auto-discovered by default
+trace	max-height	VALUE	Root HPD lower, median, mean, upper or numeric, default upper (Tracer lower)
+trace	age-of-youngest	TIME	Youngest sample as decimal time or YYYY-MM-DD, default 0
+trace	direction	AXIS	auto (positive age selects calendar), calendar or backward
+trace	time-range	MIN..MAX	Explicit increasing bounds in display coordinates
+trace	bins	N	Time grid points, 2..2000, default 100
+trace	trees	PATH,..	Identified posterior trees, one per input in chain order
+trace	pairing	POLICY	Strict state identity (default) or intersect with audit
+trace	populations	COLS	Population columns or numbered prefix
+trace	skyline-populations	COLS	Skyline population columns or numbered prefix
+trace	skyride-populations	COLS	Skyride log population columns or numbered prefix
+trace	skygrid-populations	COLS	SkyGrid log population columns or numbered prefix
+trace	groups	COLS	Skyline integer group sizes or numbered prefix
+trace	cutoff	EXPR	SkyGrid cutoff column or fixed number, default skygrid.cutOff
+trace	change	MODE	Skyline stepwise (default), linear or exponential
+trace	growth-rate		Report log population change per time for interpolated Skyline
+trace	density-column	EXPR	Time density observation or transformed column
+trace	absolute-dates		Time density column holds absolute calendar dates
+trace	panel-data	PATH	Write the exact panel table as UTF-8 TSV
+trace	panel	NAME	estimates, interval, trace, acf, density, kde, histogram, violin, box, bar, joint, scatter, bubble, group, correlation, diagnostics
+trace	pdf	PATH	Save the panel as a vector PDF with embedded fonts
+trace	svg	PATH	Save the panel as editable SVG
+trace	plot-font	FILE	Additional TrueType or OpenType font for missing glyphs
+trace	title	TITLE	Chart title
+trace	x-range	MIN..MAX	Visible horizontal bounds
+trace	y-range	MIN..MAX	Visible vertical bounds
+trace	style	MARK	Line or points on traces, cross or points on scatter plots
+trace	group-by	KEY	Colour by trace (default), file or both
+trace	group-style	STYLE	Interval and grouped distributions as box, violin or interval
+trace	legend	POSITION	none, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left
+trace	translucent		Translucent scatter markers
+trace	show-points		Draw paired points on correlation cells
+trace	hide-burnin		Hide discarded prefix in the Tracer trace panel
+trace	sample-only		Limit preview to at most 500 points per layer
+trace	full-points		Disable ESS-based preview sampling on Tracer scatter plots
+trace	sample	N	Maximum points per layer in preview only, at least 4
+trace	preview-width	N	Requested preview points per layer, at least 4
+trace	relative		Scale density or histogram peak to one
+trace	bandwidth	H	Positive Gaussian kernel bandwidth in parameter units
+trace	density-grid	N	KDE convolution grid, powers of two in 64..65536, default 512
+trace	metric	NAME	Diagnostic panel rhat, rhat_rank, rhat_folded, ess, ess_bulk, ess_tail, ess_mean or mcse_mean
+trace	center	STAT	Temporal summary mean or median (default)
+trace	solid-interval		Fill the credible interval for demographic layers
+trace	lags	N	Highest displayed autocovariance lag, default 1999
+treetrace	topology	METHOD	mcc (default, X hipstr), mscc, hipstr, mrhipstr, majority or target
+treetrace	heights	METHOD	mean (default, FX ca), median, keep or ca (all-tree MRCA)
+treetrace	target	TREE	Use this single target tree instead of searching the posterior
+treetrace	reference	TREE	Compare to one reference tree, excluded from posterior counts
+treetrace	metrics	TSV	Export eight X tree distances to the final annotated target
+treetrace	burnin-trees	N	X annotate only. Skip the first N trees per chain in addition to a state threshold
+treetrace	limit-frequency	PROB	Minimum posterior probability for trait summaries in [0,1], default 0
+treetrace	limit-count	N	Minimum observations for trait summaries, default 1 (X 0)
+treetrace	hpd-intervals	PROBS	Comma-separated height probability masses in (0,1], default 0.95
+treetrace	hpd-limit	N	Minimum observations for height intervals, default 1 (X 10)
+treetrace	kde		Estimate node height densities using a Gaussian kernel
+treetrace	kde-count	N	KDE subdivisions, minimum 3, default 100. X uses N as the sample threshold
+treetrace	kde-limit	N	KDE minimum samples, default 200 (X reserves this for interval queries)
+treetrace	hpd2d	PROBS	Bivariate HPD masses in (0,1), default 0.80 except X CLI (use 0.80 explicitly)
+treetrace	no-hpd2d		Only compute marginal intervals for two-dimensional traits
+treetrace	no-sa		Treat zero-length tip branches as ordinary edges
+treetrace	force-discrete		Summarize integer traits as categorical
+treetrace	external		Use disk-backed exact MCC/MSCC selection and report only the target clades
+treetrace	fixed-topology		Verify every retained topology against the first tree (or target) and stream its samples
+treetrace	low-memory		Partition exact node samples under the memory and temporary space limits
+treetrace	nexus-header		Write TRANSLATE plus TAXA except in X; automatic in FX
+treetrace	tree-output	PATH	Also export the annotated NEXUS tree
+treetrace	clade-report	TSV	Export observed clade counts and support, including minority clades
+treetrace	tree-summary	JSON	Export effective settings, retained ranges, warnings and resource counters
+treetrace	compact-clades		Emit clade IDs and children instead of expanding descendant sets
+treetrace	services		List tree topology and height services with no analysis
+treetrace	include-plugins		With --services, identify registered but unavailable CCD 1.1.0 providers
+treetrace	version-file	XML	Read a BEAST.app 2.7.8 service allowlist; external plugins are not loaded
+treetrace	matrix	TSV	Treetrace only. Export the ordered symmetric RF matrix
+treetrace	block-size	N	Treetrace only. Pairwise distance tile width, default 64
+treetrace	clade-sources	TSV	Treetrace only. Export exact chain, sample and original state for clade occurrences

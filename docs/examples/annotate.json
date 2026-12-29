@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "action": "annotate",
+  "inputs": [
+    "tests/fixtures/inputs/all.trees"
+  ],
+  "compat": "sophy",
+  "burnin": {
+    "samples": 0
+  },
+  "format": "json",
+  "threads": 1,
+  "options": {
+    "topology": "mcc",
+    "heights": "ca"
+  }
+}
