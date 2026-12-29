@@ -243,6 +243,13 @@
   position: absolute;
   inset: 0;
 }
+.sp-app .ice-density-plot g[data-highlight="false"] {
+  opacity: 0.18;
+}
+.sp-app .ice-trace-row:hover .ice-chain strong,
+.sp-app .ice-trace-row:focus-within .ice-chain strong {
+  color: var(--sp-accent);
+}
 .sp-app .ice-hpd-label {
   fill: var(--sp-ink);
   font-size: 11.5px;
