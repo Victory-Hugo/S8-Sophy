@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 case "$1" in log) ext=log;; tree) ext=trees;; *) exit 2;; esac
 root="$PWD"
 export PATH="$root/.local/bin:$PATH"
+export CC=/usr/bin/cc CXX=/usr/bin/c++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc
 stamp=$(date -u +%Y%m%d-%H%M%S)
 d="reports/fuzz/$1-$stamp"
 mkdir -p "$d" scratch/fuzz/"$1"
