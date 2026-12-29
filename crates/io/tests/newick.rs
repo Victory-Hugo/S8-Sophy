@@ -118,3 +118,32 @@ fn deep_comb() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn ordered_parallel() -> Result<()> {
+    use sophy_io::newick::{visit_parallel, visit_topologies};
+    let dir = tempfile::tempdir()?;
+    let p = dir.path().join("t");
+    for input in [COMPLEX, "('A',B,C);(C,(B,A));(B,C,A);"] {
+        std::fs::write(&p, input)?;
+        let expected = parse(input)?;
+        for threads in [1, 2, 4] {
+            let n = visit_parallel(&p, &Context::default(), threads, 1 << 20, |i, t| {
+                assert_eq!(format!("{t:?}"), format!("{:?}", expected[i]));
+                Ok(())
+            })?;
+            assert_eq!(n, expected.len());
+            visit_topologies(&p, &Context::default(), threads, 1 << 20, |i, t| {
+                assert_eq!(names(&t), names(&expected[i]));
+                for (node, reference) in t.nodes.iter().zip(&expected[i].nodes) {
+                    assert_eq!(node.length, reference.length);
+                    assert_eq!(node.children, reference.children);
+                    assert!(node.node_attrs.is_empty() && node.edge_attrs.is_empty());
+                }
+                Ok(())
+            })?;
+        }
+        assert!(visit_parallel(&p, &Context::default(), 2, 10, |_, _| Ok(())).is_err());
+    }
+    Ok(())
+}
