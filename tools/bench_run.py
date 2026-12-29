@@ -11,7 +11,7 @@ from prepare_bench import BASE, digest
 from bench_compare import annotation
 
 SPECS={c['case']:c for c in csv.DictReader(open('specs/benchmarks.tsv'),delimiter='\t')}
-HEAP=24<<30
+HEAP=8<<30
 JDK=next(Path('references').glob('jdk-*/bin'))
 APP=Path('references/releases/app/lib/BEAST.app.jar')
 BASE_JAR=Path('references/releases/base/lib/BEAST.base.jar')
@@ -56,7 +56,7 @@ class Bench:
         return paths
 
     def java(self,mode,temp):
-        argv=[FXJAVA if mode=='beast2' else JDK/'java','-Xmx24g','-Duser.language=en','-Duser.country=US',
+        argv=[FXJAVA if mode=='beast2' else JDK/'java',f'-Xmx{HEAP>>30}g','-Duser.language=en','-Duser.country=US',
               '-Djava.io.tmpdir='+str(temp.resolve()),'-Duser.home='+str(temp.resolve())]
         if mode=='beast2':
             argv+=['-Dbeast.user.package.dir=references/packages']

@@ -56,7 +56,21 @@ def load():
     return [round(n,3) for n in os.getloadavg()]
 
 
+def cpu_limits():
+    """A leaf scope can have only the memory controller delegated."""
+    path=cg()
+    result=[]
+    while path.is_relative_to('/sys/fs/cgroup'):
+        try:
+            result.append(dict(depth=len(cg().parts)-len(path.parts),maximum=(path/'cpu.max').read_text().strip()))
+        except FileNotFoundError:
+            pass
+        path=path.parent
+    return result
+
+
 def host():
+    limits=cpu_limits()
     def command(*argv):
         p=sp.run(argv,capture_output=True,text=True,check=True)
         return relative((p.stdout+p.stderr).strip())
@@ -64,7 +78,7 @@ def host():
                 cpu_model=re.search(r'model name\s*:\s*(.+)', Path('/proc/cpuinfo').read_text())[1],
                 cpu_ids=sorted(os.sched_getaffinity(0)),
                 mem_total_kib=read_mem('MemTotal'),cgroup_memory_max=read_int(cg()/'memory.max'),
-                cgroup_cpu_max=(cg()/'cpu.max').read_text().strip(),
+                cgroup_cpu_max=limits[0]['maximum'] if limits else None,cgroup_cpu_limits=limits,
                 rustc=command('rustc','-Vv'),cargo=command('cargo','-V'),
                 git=command('git','rev-parse','HEAD'),build='cargo build --release --locked',
                 rustflags=relative(os.environ.get('RUSTFLAGS','')),cargo_lock=sha(Path('Cargo.lock')),
