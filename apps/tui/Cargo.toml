@@ -12,3 +12,5 @@ sophy-model.workspace = true
 sophy-service.workspace = true
 ratatui = {version="0.30",default-features=false,features=["crossterm"]}
 crossterm = "0.29"
+unicode-width = "0.2"
+unicode-segmentation = "1"

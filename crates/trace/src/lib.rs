@@ -20,6 +20,9 @@ use sophy_model::*;
 pub use stats::{Lag, Marginal, Summary, bootstrap_indices, marginal, summarize};
 use std::io::Write;
 
+/// Embedded, versioned colour and stroke defaults used by every renderer.
+pub const FIGURE_STYLE: &str = include_str!("../assets/figure-style.json");
+
 pub const SPECS: &[Spec] = &[
     Spec::new(
         "workspace",

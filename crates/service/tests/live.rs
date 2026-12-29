@@ -448,3 +448,49 @@ fn tre_files_and_gzip_magic_are_identified_even_when_the_header_is_split() -> Re
     assert!(error.to_string().contains("uncompressed input"));
     Ok(())
 }
+
+#[test]
+fn automatic_columns_follow_complete_numeric_fields_across_reordered_chains() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let a = tmp.path().join("first.log");
+    let b = tmp.path().join("second.log");
+    put(
+        &a,
+        b"state\tnumMuts\tzeta\tlabel\talpha\n0\t20\t4\tA\t0.25\n10\t22\t6\tB\t0.75\n20\t30\t1",
+    )?;
+    put(
+        &b,
+        b"Sample\talpha\tnumMuts\tzeta\n0\t0.1\t21\t1\n10\t0.7\t23\t3\n",
+    )?;
+    let mut r = Request {
+        action: Action::Monitor,
+        inputs: vec![a.clone(), b],
+        burnin: Some(Burnin::Percent(0)),
+        ..Default::default()
+    };
+    let c = Context::default();
+    let mut m = Monitor::new(&r)?;
+    let f = m.poll(&c)?.unwrap();
+    assert_eq!(
+        f.parameters
+            .iter()
+            .map(|v| v["column"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["numMuts", "zeta", "alpha"]
+    );
+    assert_eq!(f.parameters[1]["chains"][0]["summary"]["mean"], 5.);
+    assert_eq!(f.parameters[1]["chains"][1]["summary"]["mean"], 2.);
+    assert_eq!(f.parameters[2]["chains"][0]["summary"]["mean"], 0.5);
+    assert!(m.poll(&c)?.is_none());
+    let replay = f.replay(&r)?;
+    put(&a, b"2\tA\t1\n")?;
+    let next = m.poll(&c)?.unwrap();
+    assert_eq!(next.chains[0]["complete"], 3);
+    let mut check = Monitor::new(&replay)?;
+    assert_eq!(check.poll(&c)?.unwrap().parameters, f.parameters);
+    r.columns = vec!["alpha".into()];
+    let single = Monitor::new(&r)?.poll(&c)?.unwrap();
+    assert_eq!(single.parameters.len(), 1);
+    assert_eq!(single.parameters[0], next.parameters[2]);
+    Ok(())
+}

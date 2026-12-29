@@ -5,12 +5,12 @@ pub const COMMON: &[Spec] = &[
     Spec::new(
         "inputs",
         "PATHS",
-        "One path or JSON array of paths in chain order. Use i to append.",
+        "Enter opens Files. Space selects several. Use i to paste paths, one per line.",
     ),
     Spec::new(
         "column",
         "NAMES",
-        "Comma-separated selection or JSON string array. Empty selects all.",
+        "Enter to select parameters. A restores all columns. Live Monitor uses numeric columns.",
     ),
     Spec::new(
         "compat",
@@ -99,18 +99,30 @@ pub fn set(r: &mut Request, key: &str, s: &str) -> Result<()> {
     let mut m = r.clone();
     match key {
         "inputs" => {
-            m.inputs = if s.is_empty() {
-                vec![]
-            } else if s.starts_with('[') {
-                serde_json::from_str(s)?
-            } else {
-                vec![s.into()]
-            };
-            m.chain_burnin.clear()
+            m.inputs = paths(s)?;
+            // Keep overrides attached to the same path, including duplicate
+            // occurrences. Dropping or moving a file must not shift burn-in.
+            let mut used = vec![false; r.inputs.len()];
+            m.chain_burnin.clear();
+            for (i, path) in m.inputs.iter().enumerate() {
+                if let Some(j) = r
+                    .inputs
+                    .iter()
+                    .enumerate()
+                    .position(|(n, x)| *path == *x && !used[n])
+                {
+                    used[j] = true;
+                    if let Some(b) = r.chain_burnin.get(&(j + 1)) {
+                        m.chain_burnin.insert(i + 1, *b);
+                    }
+                }
+            }
         }
         "add" => {
             ensure!(!s.is_empty(), "enter a path");
-            m.inputs.push(s.into())
+            let extra = paths(s)?;
+            ensure!(!extra.is_empty(), "Choose at least one file");
+            m.inputs.extend(extra);
         }
         "column" => {
             m.columns = if s.starts_with('[') {
@@ -134,6 +146,7 @@ pub fn set(r: &mut Request, key: &str, s: &str) -> Result<()> {
                     m.chain_burnin.insert(i.parse()?, b.parse()?).is_none(),
                     "duplicate override"
                 );
+                ensure!(!m.chain_burnin.contains_key(&0), "Chain numbers start at 1");
             }
         }
         "thin" => {
@@ -218,4 +231,122 @@ pub fn command(r: &Request) -> String {
     a.push("--".into());
     a.extend(r.inputs.iter().map(|s| shell_path(&s.to_string_lossy())));
     a.join(" ")
+}
+
+/// Desktop file managers and shell terminals paste quoted/escaped paths
+/// differently. Preserve bare paths with spaces and Windows backslashes.
+/// JSON remains an explicit lossless representation for unusual file names.
+pub fn paths(text: &str) -> Result<Vec<PathBuf>> {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let result: Vec<PathBuf> = if text.trim_start().starts_with('[') {
+        let mut result = vec![];
+        // Consecutive arrays occur when pasting after a previous selection.
+        for list in serde_json::Deserializer::from_str(text).into_iter::<Vec<PathBuf>>() {
+            result.extend(list.context("Enter paths one per line or use the file picker")?);
+        }
+        result
+    } else {
+        let mut paths = vec![];
+        for line in text.split(['\r', '\n']).filter(|x| !x.trim().is_empty()) {
+            let mut it = line.trim().chars().peekable();
+            let mut tokens = vec![];
+            let mut field = String::new();
+            let mut quote = None;
+            let mut formatted = false;
+            while let Some(c) = it.next() {
+                if let Some(q) = quote {
+                    if c == q {
+                        quote = None
+                    } else if q == '"' && c == '\\' && it.peek() == Some(&'"') {
+                        field.push(it.next().unwrap());
+                    } else {
+                        field.push(c)
+                    }
+                } else if field.is_empty() && matches!(c, '\'' | '"') {
+                    quote = Some(c);
+                    formatted = true;
+                } else if c == '\\'
+                    && it
+                        .peek()
+                        .is_some_and(|c| matches!(c, ' ' | '\'' | '"' | '(' | ')'))
+                {
+                    field.push(it.next().unwrap());
+                    formatted = true;
+                } else if c.is_whitespace() {
+                    if !field.is_empty() {
+                        tokens.push(std::mem::take(&mut field));
+                    }
+                } else {
+                    field.push(c)
+                }
+            }
+            ensure!(
+                quote.is_none(),
+                "Unclosed path quote · paste one path per line"
+            );
+            if !field.is_empty() {
+                tokens.push(field)
+            }
+            let separate = tokens.len() > 1
+                && tokens.iter().all(|s| {
+                    let s = s.to_ascii_lowercase();
+                    [
+                        ".log", ".txt", ".tree", ".trees", ".tsv", ".nex", ".nexus", ".tre",
+                        ".nwk", ".gz",
+                    ]
+                    .iter()
+                    .any(|ext| s.ends_with(ext))
+                });
+            if formatted || separate {
+                paths.extend(tokens.into_iter().map(PathBuf::from))
+            } else {
+                paths.push(PathBuf::from(line));
+            }
+        }
+        paths
+    };
+    ensure!(
+        result.iter().all(
+            |p| !p.as_os_str().is_empty() && !p.to_string_lossy().chars().any(char::is_control)
+        ),
+        "Enter one path per line"
+    );
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn path_lists_accept_paste_from_shell_and_file_managers() {
+        let inputs = |s: &str| {
+            paths(s)
+                .unwrap()
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inputs(r#"["a.log"]["b.log"]"#), ["a.log", "b.log"]);
+        assert_eq!(inputs("a.log\r\nb.log\r\n"), ["a.log", "b.log"]);
+        assert_eq!(inputs("a.log b.log"), ["a.log", "b.log"]);
+        assert_eq!(inputs("a b.log"), ["a b.log"]);
+        assert_eq!(inputs(r#"'a b.log' "c d.log""#), ["a b.log", "c d.log"]);
+        assert_eq!(inputs(r"C:\Data\chain A.log"), [r"C:\Data\chain A.log"]);
+        assert_eq!(
+            inputs(r"chain\ A.log chain\ B.log"),
+            ["chain A.log", "chain B.log"]
+        );
+        assert!(paths(r#"["a"]invalid"#).is_err());
+    }
+    #[test]
+    fn reordered_chain_overrides_stay_with_their_source() {
+        let mut r = Request::default();
+        set(&mut r, "inputs", "a.log b.log c.log").unwrap();
+        set(&mut r, "chain-burnin", "1:percent:5,3:samples:7").unwrap();
+        set(&mut r, "inputs", r#"["c.log","a.log"]"#).unwrap();
+        assert_eq!(r.burn(1), Burnin::Samples(7));
+        assert_eq!(r.burn(2), Burnin::Percent(5));
+        set(&mut r, "add", "other.log\nlast.log").unwrap();
+        assert_eq!(r.inputs.len(), 4);
+    }
 }

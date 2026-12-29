@@ -141,7 +141,7 @@ fn column_limit(limit: Option<usize>) -> Result<usize> {
 
 /// Read only the first log header using the computation decoder, including
 /// multi-member gzip and quoted column names. Never stream a log to a client.
-fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) -> Result<Value> {
+fn header(r: &Request, scan: &Scan) -> Result<sophy_io::LogDecoder> {
     ensure!(r.version == 1, "unknown task version");
     scan.update("discover logs", 0, None)?;
     let mut steps = 0u64;
@@ -187,6 +187,18 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) 
             scan.update("read log header", bytes, None)?;
         }
     }
+    Ok(decoder)
+}
+
+/// The same bounded header scan used by local and remote column queries.
+/// Run on a background I/O thread. No observations are deserialized.
+pub fn parameter_names(r: &Request) -> Result<Vec<String>> {
+    let decoder = header(r, &Scan::default())?;
+    Ok(decoder.names().iter().skip(1).cloned().collect())
+}
+
+fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) -> Result<Value> {
+    let decoder = header(r, scan)?;
     let count = decoder.names().len().saturating_sub(1) as u64;
     let pattern = search.to_lowercase();
     let mut names = Vec::new();

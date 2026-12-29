@@ -3,9 +3,16 @@ use serde_json::Value;
 use sophy_service::{jobs::Pages, monitor::Frame};
 use std::fmt::Write;
 
+#[derive(Default)]
 pub struct Series {
     pub label: String,
     pub points: Vec<(f64, f64)>,
+    pub slot: usize,
+    pub color: Option<u32>,
+    pub burn: bool,
+    pub kind: String,
+    pub interval: Option<[f64; 6]>,
+    pub axes: [Vec<String>; 2],
 }
 #[derive(Default, Copy, Clone, PartialEq)]
 pub enum Metric {
@@ -14,7 +21,7 @@ pub enum Metric {
     Ess,
     Rhat,
 }
-fn field(v: &Value) -> String {
+pub fn field(v: &Value) -> String {
     match v {
         Value::Null => "—".to_owned(),
         Value::String(s) => s.clone(),
@@ -37,18 +44,21 @@ pub struct View {
     pub page_index: usize,
     pub parameter: usize,
     pub metric: Metric,
+    pub live_chain: usize,
+    pub received: Option<std::time::Instant>,
     pub scatter: bool,
     pub omitted: usize,
     pub label: String,
     pub rows: Vec<Value>,
-    summary: String,
+    pub matrix: Vec<(Value, Value)>,
+    pub summary: String,
 }
 fn number(v: &Value) -> String {
     v.as_f64()
         .map(|n| format!("{n:.6}"))
         .unwrap_or_else(|| "—".into())
 }
-fn points(v: &Value) -> Vec<(f64, f64)> {
+pub fn points(v: &Value) -> Vec<(f64, f64)> {
     v.as_array()
         .into_iter()
         .flatten()
@@ -71,6 +81,7 @@ impl View {
         self.series.clear();
         self.rows.clear();
         self.summary.clear();
+        self.matrix.clear();
         self.label.clear();
         self.scatter = false;
         self.omitted = 0;
@@ -194,6 +205,7 @@ impl View {
                 self.series.push(Series {
                     label: format!("chain {}", field(&row["chain"])),
                     points: values,
+                    ..Default::default()
                 });
             }
         }
@@ -207,13 +219,51 @@ impl View {
             return;
         };
         if let Some(items) = first["preview"].as_array() {
+            self.matrix.clear();
             self.series = items
                 .iter()
-                .filter_map(|s| {
-                    let coords = points(&s["points"]);
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    let layer = &first["layers"][i];
+                    let kind = layer["kind"].as_str().unwrap_or_default();
+                    if kind == "correlation" {
+                        self.matrix.push((layer.clone(), s.clone()));
+                        return None;
+                    }
+                    let mut coords = points(&s["points"]);
+                    if kind == "violin" {
+                        for (value, spread) in &mut coords {
+                            (*value, *spread) = (i as f64 + *spread, *value);
+                        }
+                    }
+                    let summary = &layer["summary"];
+                    let interval = (|| {
+                        Some([
+                            summary["min"].as_f64()?,
+                            summary["low"].as_f64()?,
+                            summary["median"].as_f64()?,
+                            summary["high"].as_f64()?,
+                            summary["max"].as_f64()?,
+                            summary["mean"].as_f64()?,
+                        ])
+                    })();
                     (!coords.is_empty()).then(|| Series {
                         label: s["label"].as_str().unwrap_or("preview").into(),
                         points: coords,
+                        color: s["paint"]["color"]
+                            .as_str()
+                            .and_then(|v| u32::from_str_radix(v.trim_start_matches('#'), 16).ok()),
+                        kind: kind.into(),
+                        interval,
+                        axes: ["x_labels", "y_labels"].map(|key| {
+                            layer[key]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(field)
+                                .collect()
+                        }),
+                        ..Default::default()
                     })
                 })
                 .collect();
@@ -224,7 +274,7 @@ impl View {
                 .into();
             self.scatter = matches!(
                 self.label.as_str(),
-                "scatter" | "bubble" | "joint" | "correlation" | "estimates" | "interval"
+                "scatter" | "bubble" | "joint" | "correlation"
             );
             self.omitted = first["preview_omitted_layers"].as_u64().unwrap_or(0) as usize;
         }
@@ -323,7 +373,7 @@ impl View {
         self.parameter += 1;
         self.live_series();
     }
-    fn live_series(&mut self) {
+    pub fn live_series(&mut self) {
         self.series.clear();
         let Some(f) = self.live.as_ref() else { return };
         if f.parameters.is_empty() {
@@ -350,6 +400,7 @@ impl View {
                 self.series.push(Series {
                     label: "R-hat".into(),
                     points: coords,
+                    ..Default::default()
                 });
             }
         } else {
@@ -365,7 +416,9 @@ impl View {
                 if !coords.is_empty() {
                     self.series.push(Series {
                         label: format!("chain {}", field(&chain["chain"])),
+                        slot: chain["chain"].as_u64().unwrap_or(0) as usize,
                         points: coords,
+                        ..Default::default()
                     });
                 }
             }
@@ -393,36 +446,39 @@ impl View {
             }
         }
         self.series.clear();
-        for p in &f.parameters {
-            let name = p["column"].as_str().unwrap_or("?");
-            let d = &p["diagnostics"];
-            let _ = writeln!(
-                self.text,
-                "\n{name}    R-hat {}    Bulk ESS {}    Tail ESS {}",
-                number(&d["rhat"]),
-                number(&d["ess_bulk"]),
-                number(&d["ess_tail"])
-            );
-            if let Some(reason) = d["reason"].as_str() {
-                let _ = writeln!(self.text, "  {reason}");
-            }
-            for x in p["chains"].as_array().into_iter().flatten() {
-                let s = &x["summary"];
-                let _ = writeln!(
-                    self.text,
-                    "  chain {}    mean {}    median {}    ESS {}    ESS/h {}",
-                    x["chain"],
-                    number(&s["mean"]),
-                    number(&s["median"]),
-                    number(&s["ess"]),
-                    number(&x["ess_per_hour"])
-                );
-            }
-        }
-        self.raw = serde_json::to_string_pretty(&f)?;
+        self.received = Some(std::time::Instant::now());
+        self.raw.clear();
         self.live = Some(f);
+        self.live_table();
         self.live_series();
         Ok(())
+    }
+
+    // Display a projection of the same committed frame. Selecting a chain
+    // does not re-read files, change diagnostics, or copy chart data.
+    pub fn live_table(&mut self) {
+        let Some(frame) = &self.live else { return };
+        let chain = self.live_chain;
+        self.rows = frame
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let record = if chain == 0 {
+                    &p["chains"][0]
+                } else {
+                    p["chains"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|c| c["chain"] == chain)
+                        .unwrap_or(&Value::Null)
+                };
+                let s = &record["summary"];
+                serde_json::json!({"column":p["column"],"chain":record["chain"],"index":i,
+                "mean":s["mean"],"median":s["median"],"ess":s["ess"]})
+            })
+            .collect();
     }
 }
 

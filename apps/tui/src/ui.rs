@@ -1,351 +1,438 @@
-use super::{App, Tab, form};
+//! Terminal rendering uses the same tool names and figure ink as the
+//! desktop. Hit regions are emitted with the cells that own them.
+mod charts;
+#[cfg(test)]
+mod tests;
+mod workspace;
+use super::{App, Hit, K, TOOLS, Tab, View, form, inspect, session};
+#[cfg(test)]
+use charts::series_color;
+use charts::{chain_color, draw_chart};
 use ratatui::{
     prelude::*,
-    symbols::Marker,
-    widgets::{Axis, Block, Chart, Dataset, GraphType, Paragraph, Wrap},
+    widgets::{Block, BorderType, Paragraph, Wrap},
 };
 use sophy_model::Action;
-const BLUE: Color = Color::Rgb(40, 165, 253);
-const VIOLET: Color = Color::Rgb(189, 167, 255);
-const TEAL: Color = Color::Rgb(68, 218, 193);
-const MUTED: Color = Color::Rgb(142, 163, 187);
-const GOLD: Color = Color::Rgb(250, 190, 96);
-const NAVY: Color = Color::Rgb(25, 41, 58);
-const HELP: &str = "WORKSPACE\n← →    Change task          i / d   Append / remove last input\nTab    Edit parameters       Enter   Run a read-only preview\nr      Refresh analysis      Esc     Cancel or return\nc      Compatibility         v       Column selection\nb      0 or 10 percent       B       Exact burn-in unit and value\n\nPARAMETERS\n↑ ↓    Move between fields   Enter   Edit or toggle\nCtrl-U Clear input           Esc     Discard edit\nUse a JSON array in inputs to reorder, remove or replace specific chains.\n\nRESULTS\nt      Exact output          [ ]     Previous / next page\n/      Find in results       s       Sort ESS, support or difference\nSpace  Mark column           m       Apply marked columns\n+ −    Zoom into latest      p       Freeze / resume monitor view\n↑ ↓    Move one row          PgUp/Dn Move ten rows\na      Open focused trace     n       Next live parameter\ng      Trace / ESS / R-hat    Set curve-every for diagnostic history\nShift-← → Scroll horizontally\n\nEXPORT\no      Output destination    x       Execute including file exports\ne      Save replay request   !       Show equivalent command\n?      Toggle this help      q       Quit\n\nABOUT\nSophy v0.0.1  ·  Summaries of Phylogenies\nTracer 1.7.2 · https://beast.community/tracer\nBEAST X 10.6.0  ·  BEAST.base and BEAST.app 2.7.8";
-fn box_title(name: &str) -> Block<'static> {
-    Block::bordered()
-        .border_type(ratatui::widgets::BorderType::Rounded)
-        .border_style(Style::new().fg(Color::Rgb(64, 93, 117)))
+use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+const BG: Color = Color::Rgb(9, 28, 35);
+const NAVY: Color = Color::Rgb(15, 40, 49);
+const PANEL: Color = Color::Rgb(18, 46, 54);
+const SELECTED: Color = Color::Rgb(24, 75, 81);
+const RULE: Color = Color::Rgb(55, 90, 99);
+const TEAL: Color = Color::Rgb(117, 222, 216);
+const BLUE: Color = Color::Rgb(110, 194, 242);
+const VIOLET: Color = Color::Rgb(175, 188, 246);
+const INK: Color = Color::Rgb(228, 243, 245);
+const MUTED: Color = Color::Rgb(158, 188, 197);
+const GOLD: Color = Color::Rgb(242, 190, 95);
+pub(super) const HELP: &str = "WORKSPACE
+1–7 / ← →   Change tool        0        Home
+Insert      Choose files       F6 / I   Files ↔ results
+i / d       Paste / remove     v        Choose parameters
+Tab         Settings           Enter    Run / edit
+c           Compatibility      r        Refresh
+B           Burn-in            b        0% / 10%
+Esc         Cancel / back      q        Quit
+M           Mouse on / off     L        Light / dark
+
+PARAMETERS
+↑ ↓         Move one row       PgUp/Dn  Move one page
+/           Find in results or settings
+Ctrl-U      Clear input        Esc      Discard edit
+Ctrl-A/E    Start / end        Ctrl-W   Erase word
+Paste a JSON list or one path per line into an empty input.
+Use F6, ↑ ↓, B to change burn-in for a single file.
+
+TRACER
+F1–F4       Estimates / Marginal Density / Joint-Marginal / Trace
+Space       Mark column        m        Apply marked columns
+Shift+↑ ↓   Extend selection   Ctrl-A   Select visible page
+Mouse       Drag a range       Ctrl/Shift-click add / extend
+s / l       Sort / low ESS     a        Open focused trace
+C           Pool / separate    D        Detail
+g           Chart style / matrix chain / show burn-in
+G           Next page of box plots or intervals
+, .         Plot page          + -      Zoom into latest
+[ ]         Data page          Shift+← →  Pan text
+n           Live parameter     p        Pause / resume view
+g           Live Trace / ESS / R-hat (set curve-every)
+C / G       Live table chain / next group of chains
+
+EXPORT
+t           Raw result         !        Equivalent POSIX command
+e           Save replay        o        Output destination
+x           Export request     X        Export current SVG or PDF
+?           Toggle help        M        Allow terminal text selection
+
+Sophy v0.0.1  ·  Summaries of Phylogenies
+Tracer 1.7.2  ·  BEAST X 10.6.0  ·  BEAST.base and BEAST.app 2.7.8";
+
+fn light(c: Color) -> Color {
+    match c {
+        BG => Color::Rgb(235, 244, 244),
+        NAVY => Color::Rgb(222, 237, 238),
+        PANEL => Color::Rgb(248, 253, 253),
+        SELECTED => Color::Rgb(185, 226, 224),
+        RULE => Color::Rgb(145, 180, 183),
+        INK => Color::Rgb(19, 47, 58),
+        TEAL => Color::Rgb(0, 94, 91),
+        MUTED => Color::Rgb(58, 91, 99),
+        BLUE => Color::Rgb(16, 92, 149),
+        VIOLET => Color::Rgb(78, 65, 151),
+        GOLD => Color::Rgb(145, 78, 10),
+        Color::LightRed => Color::Rgb(162, 6, 67),
+        x => x,
+    }
+}
+fn row(a: Rect, y: usize) -> Rect {
+    let offset = (y.min(a.height as usize)) as u16;
+    Rect::new(a.x, a.y + offset, a.width, u16::from(offset < a.height))
+}
+fn inset(a: Rect, x: usize, w: usize) -> Rect {
+    let dx = x.min(a.width as usize) as u16;
+    Rect::new(
+        a.x + dx,
+        a.y,
+        w.min((a.width - dx) as usize) as u16,
+        a.height,
+    )
+}
+fn fit(s: &str, w: usize) -> String {
+    let norm = s.replace(char::is_control, " ");
+    let s = norm.as_str();
+    if s.width() <= w {
+        return s.into();
+    }
+    if w < 2 {
+        return "…".repeat(w);
+    }
+    let mut head = String::new();
+    let mut tail = String::new();
+    let last = w.saturating_sub(1).div_ceil(3);
+    for g in s.graphemes(true).rev() {
+        if tail.width() + g.width() > last {
+            break;
+        }
+        tail.insert_str(0, g)
+    }
+    for g in s.graphemes(true) {
+        if head.width() + g.width() + tail.width() + 1 > w {
+            break;
+        }
+        head.push_str(g)
+    }
+    format!("{head}…{tail}")
+}
+fn panel(f: &mut Frame, a: Rect, title: &str, active: bool) -> Rect {
+    if a.height <= 2 || a.width < 5 {
+        return a;
+    }
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .bg(PANEL)
+        .border_style(if active { TEAL } else { RULE })
         .title(Span::styled(
-            format!(" {name} "),
-            Style::new().fg(TEAL).bold(),
-        ))
+            format!(" {title} "),
+            Style::new().fg(if active { TEAL } else { INK }).bold(),
+        ));
+    let inside = block.inner(a);
+    f.render_widget(block, a);
+    inside
 }
-/// tidyplots friendly and seaside. Further series use linear interpolation in sRGB.
-fn series_color(index: usize, count: usize) -> Color {
-    const COLORS: [u32; 11] = [
-        0x0072b2, 0x56b4e9, 0x009e73, 0xf5c710, 0xe69f00, 0xd55e00, 0x8ecae6, 0x219ebc, 0x023047,
-        0xffb703, 0xfb8500,
-    ];
-    let pos = if (2..6).contains(&count) {
-        (index * 5 / (count - 1)) as f64
-    } else if count <= COLORS.len() {
-        index as f64
+fn item(f: &mut Frame, a: Rect, app: &App, title: &str, active: bool, hit: Hit) {
+    if a.is_empty() {
+        return;
+    }
+    let style = if active {
+        Style::new().bg(SELECTED).fg(TEAL).bold()
     } else {
-        index as f64 * 10.0 / (count - 1) as f64
+        Style::new().fg(MUTED)
     };
-    let lower = COLORS[pos.floor() as usize];
-    let upper = COLORS[pos.ceil() as usize];
-    let channel = |shift: u32| {
-        let lo = ((lower >> shift) & 255) as f64;
-        let hi = ((upper >> shift) & 255) as f64;
-        (lo + (hi - lo) * pos.fract()).round() as u8
-    };
-    Color::Rgb(channel(16), channel(8), channel(0))
+    f.render_widget(Paragraph::new(title).style(style), a);
+    app.hit(a, hit);
 }
-fn draw_chart(f: &mut Frame, area: Rect, app: &App) {
-    let n = app.view.series.len();
-    let mut lo = (f64::INFINITY, f64::INFINITY);
-    let mut hi = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    let mut data = Vec::with_capacity(n);
-    let mut legend = Vec::with_capacity(n);
-    for (i, s) in app.view.series.iter().enumerate() {
-        let p = &s.points;
-        let subset = &p[p.len().saturating_sub((p.len() / app.zoom).max(2))..];
-        if subset.is_empty() {
-            continue;
-        }
-        for &(x, y) in subset {
-            lo = (lo.0.min(x), lo.1.min(y));
-            hi = (hi.0.max(x), hi.1.max(y));
-        }
-        let color = series_color(i, n);
-        let marker = match i % 3 {
-            1 if n > 11 => Marker::Dot,
-            2 if n > 11 => Marker::HalfBlock,
-            _ => Marker::Braille,
-        };
-        let kind = if app.view.scatter || subset.len() == 1 {
-            GraphType::Scatter
-        } else {
-            GraphType::Line
-        };
-        data.push(
-            Dataset::default()
-                .data(subset)
-                .marker(marker)
-                .graph_type(kind)
-                .style(Style::new().fg(color)),
+fn side(f: &mut Frame, area: Rect, app: &App) {
+    f.render_widget(Block::default().bg(NAVY), area);
+    let step = if area.height >= 25 { 2 } else { 1 };
+    let part = |y| row(area, y);
+    item(
+        f,
+        part(0),
+        app,
+        "  0   Home",
+        app.tab == Tab::Home,
+        Hit::Key(K::Char('0')),
+    );
+    for (i, &(action, title, _)) in TOOLS.iter().enumerate() {
+        let live =
+            action == Action::Monitor && (app.watching || app.saved.iter().any(|s| s.watching));
+        let active = app.r.action == action && app.tab != Tab::Home;
+        let label = format!(
+            "{} {}  {title}{}",
+            if active { "▎" } else { " " },
+            i + 1,
+            if live { " ●" } else { "" }
         );
-        legend.push(format!(" ● {} ", s.label).fg(color).bold());
+        item(
+            f,
+            part((i + 1) * step),
+            app,
+            &label,
+            active,
+            Hit::Tool(action),
+        );
     }
-    if data.is_empty() {
-        return;
-    }
-    let axis = |min: f64, max: f64| {
-        let [a, b] = if max <= min {
-            let pad = (min.abs() * 0.01).max(0.5);
-            [min - pad, min + pad]
+    let h = area.height as usize;
+    for (offset, k, label, tab) in [
+        (4, 't', "Raw output", Tab::Raw),
+        (3, '!', "Command", Tab::Command),
+        (2, '?', "Help", Tab::Help),
+        (1, 'f', "Settings", Tab::Settings),
+    ] {
+        let key = if k == 'f' {
+            "Tab".into()
         } else {
-            [min, max]
+            format!(" {k} ")
         };
-        let fmt = |v: f64| {
-            if v != 0. && !(1e-3..1e5).contains(&v.abs()) {
-                format!("{v:.2e}")
-            } else {
-                format!("{v:.3}")
-            }
-        };
-        Axis::default()
-            .bounds([a, b])
-            .labels([fmt(a), fmt(b)])
-            .style(Style::new().fg(MUTED))
-    };
-    let [graph, key] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
-    let mut title = format!("{} · {}×", app.view.label, app.zoom);
-    if app.view.omitted > 0 {
-        title.push_str(&format!(" · {} more in file", app.view.omitted));
+        item(
+            f,
+            part(h - offset),
+            app,
+            &format!(" {key} {label}"),
+            app.tab == tab,
+            Hit::Key(K::Char(k)),
+        );
     }
-    if n > 11 {
-        title.push_str(" · similar colors · filter or split series");
-    }
-    f.render_widget(
-        Chart::new(data)
-            .block(box_title(&title))
-            .x_axis(axis(lo.0, hi.0))
-            .y_axis(axis(lo.1, hi.1)),
-        graph,
-    );
-    f.render_widget(Line::from(legend), key);
 }
-pub(super) fn draw(f: &mut Frame, app: &App) {
-    let area = f.area();
-    if area.width < 24 || area.height < 6 {
-        f.render_widget(Paragraph::new("Sophy · resize\nq quit"), area);
-        return;
-    }
-    let wide = area.width >= 85;
-    f.render_widget(
-        Block::default().style(
-            Style::new()
-                .bg(Color::Rgb(13, 23, 36))
-                .fg(Color::Rgb(220, 230, 245)),
-        ),
-        area,
-    );
-    let [title, nav, main, footer, hint] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Min(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .areas(area);
-    let r = &app.r;
-    let burn = r
+fn header(f: &mut Frame, a: Rect, app: &App, rail: bool) {
+    let burn = app
+        .r
         .burnin
         .map(|v| v.to_string())
         .unwrap_or_else(|| "default".into());
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            " ╭─┬ Sophy ".fg(NAVY).bg(TEAL).bold(),
-            format!("  {}   ", r.action).fg(VIOLET).bold(),
-            r.compat.to_string().fg(GOLD),
-            format!("   burn {burn}   {} inputs", r.inputs.len()).fg(MUTED),
-        ]))
-        .bg(NAVY),
-        title,
-    );
-    let tabs: Vec<_> = Action::names()
-        .into_iter()
-        .map(|s| {
-            let active = s == r.action.to_string();
-            let t = format!(" {s} ");
-            if active {
-                t.fg(TEAL).bold().underlined()
-            } else {
-                t.fg(MUTED)
-            }
-        })
-        .collect();
-    f.render_widget(
-        if wide {
-            Line::from(tabs)
+    let n = app.r.inputs.len();
+    let label = if app.tab == Tab::Home {
+        "Home"
+    } else {
+        app.title()
+    };
+    let mut spans = vec![
+        if rail {
+            "  ◇  Sophy  0.0.1  "
         } else {
-            Line::from(" ← → task   Tab settings").fg(MUTED)
-        },
-        nav,
-    );
-    match app.tab {
-        Tab::Help => f.render_widget(
-            Paragraph::new(HELP)
-                .block(box_title("Keys"))
-                .wrap(Wrap { trim: false })
-                .scroll((app.scroll as u16, 0)),
-            main,
-        ),
-        Tab::Command => f.render_widget(
-            Paragraph::new(form::command(r))
-                .wrap(Wrap { trim: false })
-                .block(box_title("Replay · POSIX shell"))
-                .scroll((app.scroll as u16, 0)),
-            main,
-        ),
-        Tab::Settings => {
-            let all = form::fields(r);
-            let [content, desc] = Layout::vertical([
-                Constraint::Min(1),
-                Constraint::Length(main.height.saturating_sub(5).min(4)),
-            ])
-            .areas(main);
-            let n = content.height.saturating_sub(2).max(1) as usize;
-            let first = app
-                .focus
-                .saturating_sub(n / 2)
-                .min(all.len().saturating_sub(n));
-            let mut list = vec![];
-            for (i, s) in all.iter().enumerate().skip(first).take(n) {
-                let v = form::value(r, s.name);
-                let text = if v.is_empty() {
-                    if s.value.is_empty() { "off" } else { "default" }
-                } else {
-                    &v
-                };
-                let style = if i == app.focus {
-                    Style::new().fg(TEAL).bg(NAVY).bold()
-                } else {
-                    Style::new().fg(MUTED)
-                };
-                list.push(Line::styled(
-                    format!(
-                        "{} {:20}  {}",
-                        if i == app.focus { "›" } else { " " },
-                        s.name,
-                        text
-                    ),
-                    style,
-                ));
-            }
-            f.render_widget(
-                Paragraph::new(list).block(if content.height >= 3 {
-                    box_title(&format!(
-                        "Parameters · {}/{} · Enter edit",
-                        app.focus + 1,
-                        all.len()
-                    ))
-                } else {
-                    Block::default()
-                }),
-                content,
-            );
-            let s = app.field();
-            f.render_widget(
-                Paragraph::new(format!(" {}  {}", s.value, s.help))
-                    .wrap(Wrap { trim: true })
-                    .fg(MUTED),
-                desc,
-            );
+            " ◇ Sophy "
         }
-        Tab::Raw | Tab::Results => {
-            let show = app.tab == Tab::Results && !app.view.series.is_empty() && main.height >= 16;
-            let [table, chart] = Layout::vertical([
-                Constraint::Min(1),
-                Constraint::Length(if show { main.height * 2 / 5 } else { 0 }),
-            ])
-            .areas(main);
-            let lines = app.lines();
-            let mut title = if app.tab == Tab::Raw {
-                format!("Output · byte {} · row {}", app.view.offset, app.scroll + 1)
-            } else {
-                format!("Results · row {} / {}", app.scroll + 1, lines.len())
-            };
-            if let Some(pages) = &app.view.pages
-                && pages.page_count() > 1
-            {
-                title.push_str(&format!(
-                    " · page {}/{}  [ ]",
-                    app.view.page_index + 1,
-                    pages.page_count()
-                ));
-            }
-            let n = table.height.saturating_sub(2) as usize;
-            let start = app
-                .scroll
-                .saturating_sub(n / 2)
-                .min(lines.len().saturating_sub(n));
-            let mut body = vec![];
-            for (i, line) in lines.into_iter().enumerate().skip(start).take(n) {
-                let style = if i == app.scroll {
-                    Style::new().bold().bg(NAVY).fg(TEAL)
-                } else if app.tab == Tab::Raw {
-                    Style::new()
-                } else if i == 0 {
-                    Style::new().fg(VIOLET).bold()
-                } else if line.contains("restarted") || line.contains("failed") {
-                    Style::new().fg(Color::LightRed)
-                } else if line.contains("ESS") || line.contains("waiting") {
-                    Style::new().fg(GOLD)
-                } else if i % 2 == 1 {
-                    Style::new().fg(Color::Rgb(165, 210, 244))
-                } else {
-                    Style::new()
-                };
-                body.push(Line::styled(
-                    line.replace('\t', "  ")
-                        .chars()
-                        .skip(app.horizontal)
-                        .take(table.width as usize)
-                        .collect::<String>(),
-                    style,
-                ));
-            }
-            if body.is_empty() && app.view.text.is_empty() {
-                body.push("".into());
-                if wide && n >= 13 && r.inputs.is_empty() {
-                    body.extend([
-                        Line::from(vec![
-                            "      ╭───●  ".fg(BLUE),
-                            "Summaries of Phylogenies".fg(TEAL).bold(),
-                        ]),
-                        Line::from(vec![
-                            "   ───┤    ".fg(BLUE),
-                            "  Posterior analysis  /  v0.0.1".fg(MUTED),
-                        ]),
-                        Line::from(vec!["      ╰─┬─●".fg(VIOLET)]),
-                        Line::from(vec![
-                            "        ╰─●".fg(VIOLET),
-                            "  ← →  Choose a task     Tab  Configure it".fg(GOLD),
-                        ]),
-                        Line::from(""),
-                    ]);
-                }
-
-                body.push(
-                    "  Open a chain with i or edit inputs in Tab."
-                        .fg(TEAL)
-                        .into(),
+        .bg(TEAL)
+        .fg(BG)
+        .bold(),
+        format!("  {label}  ").fg(INK).bold(),
+        app.r.compat.to_string().fg(GOLD),
+        format!(
+            "   burn {burn}   {n} input{}",
+            if n == 1 { "" } else { "s" }
+        )
+        .fg(MUTED),
+    ];
+    if !app.r.chain_burnin.is_empty() {
+        spans.push(format!("  · {} overrides", app.r.chain_burnin.len()).fg(BLUE));
+    }
+    if !app.scope.is_empty() {
+        spans.push(format!("  · {} active", app.scope.len()).fg(TEAL));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)).bg(NAVY), a);
+    app.hit(
+        inset(a, 0, if rail { 18 } else { 9 }),
+        Hit::Key(K::Char('0')),
+    );
+    if a.width >= 110 {
+        let w = if app.r.chain_burnin.is_empty() && app.scope.is_empty() {
+            42
+        } else {
+            26
+        };
+        let pos = a.width as usize - w;
+        for (x, n, key, title) in [
+            (0, 8, 'i', " + Add "),
+            (8, 9, 'r', " Reload "),
+            (17, 9, 'x', " Export "),
+            (26, 8, 'L', if app.light { " Dark " } else { " Light " }),
+            (34, 8, '?', " Help "),
+        ] {
+            if x + n <= w {
+                item(
+                    f,
+                    inset(a, pos + x, n),
+                    app,
+                    title,
+                    false,
+                    Hit::Key(if key == 'i' { K::Insert } else { K::Char(key) }),
                 );
-                body.push(
-                    "  Enter previews results. Set o and press x to export."
-                        .fg(MUTED)
-                        .into(),
-                );
-                for (i, p) in r.inputs.iter().enumerate().take(n.saturating_sub(3)) {
-                    body.push(format!("  {:>3}  {}", i + 1, p.display()).into())
-                }
-            }
-            f.render_widget(Paragraph::new(body).block(box_title(&title)), table);
-            if show {
-                draw_chart(f, chart, app)
             }
         }
     }
-    let color = if app.status.starts_with("Error") {
-        Color::LightRed
+}
+fn home(f: &mut Frame, a: Rect, app: &App) {
+    let body = panel(f, a, "Sophy   /   Tools", false);
+    let start = if body.height >= 12 {
+        f.render_widget(
+            Line::from(vec![
+                "  Summaries of Phylogenies".fg(TEAL).bold(),
+                "    Select a tool or press 1–7".fg(MUTED),
+            ]),
+            row(body, 0),
+        );
+        2
     } else {
-        GOLD
+        0
     };
-    if app.running && app.view.live.is_none() && !app.paused {
+    let first = app
+        .scroll
+        .saturating_sub((body.height as usize).saturating_sub(start + 1));
+    for (i, &(action, title, description)) in TOOLS.iter().enumerate().skip(first) {
+        let at = row(
+            body,
+            start + (i - first) * if body.height >= 18 { 2 } else { 1 },
+        );
+        let label = format!(
+            " {}  {}  {title:16}  {description}",
+            if app.scroll == i { "›" } else { " " },
+            i + 1
+        );
+        item(f, at, app, &label, app.scroll == i, Hit::Tool(action));
+    }
+}
+fn settings(f: &mut Frame, a: Rect, app: &App) {
+    let all = app.fields();
+    let [content, desc] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(a.height.saturating_sub(6).min(4)),
+    ])
+    .areas(a);
+    let inner = panel(
+        f,
+        content,
+        &format!(
+            "Parameters · {}/{}   / Find   Enter Edit  {}",
+            (app.focus + 1).min(all.len()),
+            all.len(),
+            app.form_filter
+        ),
+        true,
+    );
+    let n = inner.height.max(1) as usize;
+    app.field_window.set(n);
+    let first = app
+        .focus
+        .saturating_sub(n / 2)
+        .min(all.len().saturating_sub(n));
+    let w = inner.width as usize;
+    let key_width = (w / 3).clamp(10, 26);
+    for (i, s) in all.iter().enumerate().skip(first).take(n) {
+        let val = match s.name {
+            "column" if app.r.columns.is_empty() => {
+                if app.r.action == Action::Monitor {
+                    "All numeric columns  ·  Enter to choose".into()
+                } else {
+                    "All columns  ·  Enter to choose".into()
+                }
+            }
+            "column" => app.r.columns.join(", "),
+            "inputs" => {
+                let n = app.r.inputs.len();
+                let name = app
+                    .r
+                    .inputs
+                    .first()
+                    .and_then(|p| p.file_name())
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("");
+                format!(
+                    "{} file{}  ·  Enter to choose  ·  {}",
+                    n,
+                    if n == 1 { "" } else { "s" },
+                    if n > 0 { name } else { "i to paste paths" }
+                )
+            }
+            "memory-limit" | "temp-limit" => {
+                let n = if s.name == "memory-limit" {
+                    app.r.memory_limit
+                } else {
+                    app.r.temp_limit
+                };
+                if n.is_multiple_of(1 << 20) {
+                    format!("{} MiB", n >> 20)
+                } else {
+                    format!("{n} bytes")
+                }
+            }
+            _ => form::value(&app.r, s.name),
+        };
+        let mut value = if val.is_empty() {
+            if s.value.is_empty() { "off" } else { "default" }
+        } else {
+            &val
+        };
+        if value == "true" {
+            value = "on";
+        }
+        let active = i == app.focus;
+        let at = row(inner, i - first);
+        let style = if active {
+            Style::new().fg(TEAL).bg(SELECTED).bold()
+        } else {
+            Style::new().fg(INK)
+        };
+        let typ = if w > 72 {
+            format!("{:>14}  ", s.value)
+        } else {
+            String::new()
+        };
+        let field = format!(
+            "{} {:key_width$}",
+            if active { "›" } else { " " },
+            fit(s.name, key_width)
+        );
+        let available = w.saturating_sub(field.width() + typ.width() + 2);
+        let entry = Line::from(vec![
+            Span::raw(field),
+            typ.fg(MUTED),
+            Span::styled(
+                format!("  {}", fit(value, available)),
+                if value == "default" || value == "off" {
+                    Style::new().fg(MUTED)
+                } else {
+                    Style::new().fg(BLUE)
+                },
+            ),
+        ]);
+        f.render_widget(Paragraph::new(entry).style(style), at);
+        app.hit(at, Hit::Field(i));
+    }
+    if let Some(s) = all.get(app.focus) {
+        f.render_widget(
+            Paragraph::new(format!(" {}  {}  {}", s.name, s.value, s.help))
+                .wrap(Wrap { trim: false })
+                .fg(MUTED),
+            desc,
+        );
+    } else {
+        f.render_widget(
+            Paragraph::new(" No matching settings · Esc clears the filter").fg(GOLD),
+            inner,
+        );
+    }
+}
+fn footer(f: &mut Frame, footer: Rect, hint: Rect, app: &App) {
+    if app.edit_error.is_empty() && app.editing.as_ref().is_some_and(|e| e.key == "add") {
+        f.render_widget(
+            Line::from(" Paste one or more paths, one per line. Enter adds files · Esc cancels")
+                .fg(TEAL),
+            footer,
+        );
+    } else if app.show_progress() && app.edit_error.is_empty() {
         let m = &app.meter;
         let width = footer.width as usize;
         let label = m.label(width);
@@ -367,166 +454,332 @@ pub(super) fn draw(f: &mut Frame, app: &App) {
         line.push(format!("  {label}").fg(MUTED));
         f.render_widget(Line::from(line), footer);
     } else {
-        f.render_widget(Paragraph::new(format!(" {}", app.status)).fg(color), footer);
+        let text = if app.edit_error.is_empty() {
+            &app.status
+        } else {
+            &app.edit_error
+        };
+        let color = if text.starts_with("Error") {
+            Color::LightRed
+        } else if text.starts_with("Ready") || text.starts_with("Exported") {
+            TEAL
+        } else {
+            GOLD
+        };
+        let age = app.view.received.map_or(0, |at| at.elapsed().as_secs());
+        let suffix = if age >= 2 && app.watching && !app.paused && text.starts_with("Watching") {
+            format!(" · last update {age}s ago")
+        } else {
+            String::new()
+        };
+        f.render_widget(
+            Paragraph::new(format!(" {text}{suffix}"))
+                .fg(color)
+                .bg(NAVY),
+            footer,
+        );
     }
-    if let Some((k, s)) = &app.editing {
-        let prefix = format!(" {k} › ");
-        let room = hint.width.saturating_sub(prefix.len() as u16 + 1) as usize;
-        let value: String = s
-            .chars()
-            .skip(s.chars().count().saturating_sub(room))
-            .collect();
-        let line = Line::from(format!("{prefix}{value}"));
-        f.set_cursor_position((line.width().min(hint.width as usize - 1) as u16, hint.y));
-        f.render_widget(line.bg(NAVY), hint);
+    if app.picker.is_some() && app.editing.is_none() {
+        f.render_widget(
+            Line::from(" Space  select   Enter  apply   /  find   Esc  cancel").fg(TEAL),
+            hint,
+        )
+    } else if let Some(e) = &app.editing {
+        let prefix = format!(" {} › ", e.key);
+        let room = (hint.width as usize).saturating_sub(prefix.width());
+        let (value, at) = e.visible(room);
+        f.set_cursor_position((
+            hint.x + (prefix.width() + at).min(hint.width as usize - 1) as u16,
+            hint.y,
+        ));
+        f.render_widget(
+            Paragraph::new(Line::from(vec![prefix.fg(TEAL).bold(), value.fg(INK)])).bg(SELECTED),
+            hint,
+        );
     } else {
-        let items = if wide {
-            vec![
+        let items: &[(&str, &str)] = if hint.width < 68 {
+            &[("Tab", "edit"), ("?", "help"), ("q", "quit")]
+        } else if app.tab == Tab::Settings {
+            &[
+                ("↑↓", "move"),
+                ("Enter", "edit"),
+                ("/", "find"),
+                ("Tab", "back"),
+                ("e", "save"),
+                ("!", "command"),
+                ("?", "help"),
+            ]
+        } else if app.files {
+            &[
+                ("↑↓", "file"),
+                ("B", "burn-in"),
+                ("Ins", "files"),
+                ("i", "paste"),
+                ("d", "remove"),
+                ("Enter", "select"),
+                ("F6", "back"),
+                ("?", "help"),
+            ]
+        } else if app.r.action == Action::Monitor && app.watching {
+            &[
+                ("p", "pause"),
+                ("n", "next"),
+                ("g", "chart"),
+                ("v", "columns"),
+                ("C", "chain"),
+                ("Ins", "files"),
+                ("B", "burn-in"),
+                ("e", "replay"),
+                ("x", "export"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]
+        } else if app.index {
+            &[
+                ("F1–4", "view"),
+                ("F6", "files"),
+                ("/", "find"),
+                ("l", "low ESS"),
+                ("D", "detail"),
+                ("g", "style"),
+                ("X", "figure"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]
+        } else {
+            &[
                 ("Enter", "run"),
                 ("Tab", "fields"),
-                ("c", "compat"),
-                ("b", "burn"),
+                ("Ins", "files"),
+                ("i", "paste"),
+                ("B", "burn-in"),
                 ("t", "raw"),
                 ("e", "save"),
                 ("x", "export"),
                 ("?", "help"),
                 ("q", "quit"),
             ]
-        } else {
-            vec![("Tab", "edit"), ("?", "help"), ("q", "quit")]
         };
         let spans = items
-            .into_iter()
-            .flat_map(|(key, label)| {
-                [
-                    format!(" {key} ").fg(TEAL).bold(),
-                    format!("{label} ").fg(MUTED),
-                ]
-            })
+            .iter()
+            .flat_map(|(k, t)| [format!(" {k} ").fg(TEAL).bold(), format!("{t} ").fg(MUTED)])
             .collect::<Vec<_>>();
-        f.render_widget(Paragraph::new(Line::from(spans)).bg(NAVY), hint);
+        f.render_widget(Line::from(spans), hint);
+    }
+}
+pub(super) fn draw(f: &mut Frame, app: &App) {
+    app.targets.borrow_mut().clear();
+    let a = f.area();
+    if a.width < 24 || a.height < 6 {
+        f.render_widget(Paragraph::new("Sophy · resize\nq quit"), a);
+        return;
+    }
+    f.render_widget(Block::default().bg(BG).fg(INK), a);
+    let rail = a.width >= 106 && a.height >= 19;
+    let [title, nav, body, status, hint] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(u16::from(!rail)),
+        Constraint::Min(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(a);
+    header(f, title, app, rail);
+    let main = if rail {
+        let [tools, main] =
+            Layout::horizontal([Constraint::Length(18), Constraint::Min(1)]).areas(body);
+        side(f, tools, app);
+        main
+    } else {
+        if a.width >= 82 {
+            let mut x = 0;
+            for (i, &(action, label, _)) in TOOLS.iter().enumerate() {
+                let text = format!(
+                    " {} {} ",
+                    i + 1,
+                    if i == 2 {
+                        "Trees"
+                    } else if i == 4 {
+                        "Live"
+                    } else if i == 5 {
+                        "History"
+                    } else {
+                        label
+                    }
+                );
+                let w = text.width();
+                item(
+                    f,
+                    inset(nav, x, w),
+                    app,
+                    &text,
+                    action == app.r.action,
+                    Hit::Tool(action),
+                );
+                x += w;
+            }
+        } else {
+            f.render_widget(
+                Line::from(" ← → task   Tab settings   ? keys").fg(MUTED),
+                nav,
+            );
+        }
+        body
+    };
+    if let Some(p) = &app.picker {
+        app.targets.borrow_mut().clear();
+        pick(f, main, app, p);
+    } else {
+        match app.tab {
+            Tab::Home => home(f, main, app),
+            Tab::Settings => settings(f, main, app),
+            Tab::Results | Tab::Raw => workspace::draw(f, main, app),
+            Tab::Help | Tab::Command => {
+                let (text, title) = if app.tab == Tab::Help {
+                    (HELP.to_owned(), "Keys")
+                } else {
+                    (app.command(), "Replay · POSIX shell")
+                };
+                let inside = panel(f, main, title, true);
+                app.data_window.set(inside.height.max(1) as usize);
+                let lines = text
+                    .lines()
+                    .map(|s| s.width().max(1).div_ceil(inside.width.max(1) as usize))
+                    .sum::<usize>();
+                let start = app.scroll.min(lines.saturating_sub(inside.height as usize));
+                f.render_widget(
+                    Paragraph::new(text)
+                        .wrap(Wrap { trim: false })
+                        .scroll((start.min(u16::MAX as usize) as u16, 0)),
+                    inside,
+                );
+            }
+        }
+    }
+    footer(f, status, hint, app);
+    if app.light {
+        for c in &mut f.buffer_mut().content {
+            c.bg = light(c.bg);
+            c.fg = light(c.fg);
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{K, KeyEvent, Mod};
-    use ratatui::{Terminal, backend::TestBackend};
-    use serde_json::json;
-    use sophy_model::Request;
-    use sophy_service::monitor::Frame as LiveFrame;
-
-    fn snapshot(app: &App, w: u16, h: u16) -> (String, Vec<Color>) {
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal.draw(|f| draw(f, app)).unwrap();
-        let buffer = terminal.backend().buffer();
-        let text = buffer
-            .content
-            .chunks(w as usize)
-            .map(|row| {
-                row.iter()
-                    .map(|cell| cell.symbol())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        (text, buffer.content.iter().map(|cell| cell.fg).collect())
-    }
-    fn press(app: &mut App, key: K) {
-        assert!(!app.input(KeyEvent::new(key, Mod::empty())).unwrap());
-    }
-
-    #[test]
-    fn empty_and_error_snapshot_with_narrow_fallback() {
-        let mut app = App::new(Request::default(), None).unwrap();
-        let (wide, colors) = snapshot(&app, 108, 25);
-        let top: Vec<_> = wide.lines().take(2).map(str::trim).collect();
-        assert_eq!(
-            top,
-            [
-                "╭─┬ Sophy   analyse   sophy   burn default   0 inputs",
-                "analyse  trace  combine  annotate  treetrace  demography  monitor"
-            ]
-        );
-        assert!(wide.contains("Summaries of Phylogenies"));
-        assert!(colors.contains(&TEAL) && colors.contains(&VIOLET) && colors.contains(&BLUE));
-        let (narrow, _) = snapshot(&app, 44, 12);
-        assert!(narrow.contains("← → task   Tab settings"));
-        assert!(!narrow.contains("Summaries of Phylogenies"));
-        assert_eq!(snapshot(&app, 20, 3).0, "Sophy · resize\nq quit\n");
-        app.status = "Error · input changed during processing".into();
-        let (error, colors) = snapshot(&app, 72, 13);
-        assert!(error.contains(&app.status));
-        assert!(colors.contains(&Color::LightRed));
-        press(&mut app, K::Tab);
-        press(&mut app, K::Down);
-        for (w, h) in [(50, 12), (120, 32), (42, 9), (35, 6)] {
-            assert!(snapshot(&app, w, h).0.contains("› column"));
+fn pick(f: &mut Frame, a: Rect, app: &App, p: &crate::picker::Picker) {
+    let files = p.field == "inputs";
+    let title = if files {
+        "Choose files"
+    } else {
+        "Choose parameters"
+    };
+    let selected = if p.selected.is_empty() && !files {
+        "All columns".into()
+    } else {
+        format!("{} selected", p.selected.len())
+    };
+    let inner = panel(f, a, &format!("{title}   ·   {selected}"), true);
+    let [label, find, body, foot] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(2),
+    ])
+    .areas(inner);
+    let help = if files {
+        "Space Select files    → Open folder    ← Parent    i Paste paths"
+    } else {
+        "Space Limit to selection    A All columns    Ctrl-A Select filtered"
+    };
+    f.render_widget(Line::from(format!(" {help}")).fg(TEAL), label);
+    let title = if files {
+        p.folder.display().to_string()
+    } else {
+        "Header".into()
+    };
+    f.render_widget(
+        Line::from(format!(
+            " / {}{}    {}",
+            p.query,
+            if p.typing { "▏" } else { "" },
+            fit(&title, inner.width.saturating_sub(15) as usize)
+        ))
+        .fg(MUTED),
+        find,
+    );
+    let visible = p.visible();
+    let n = body.height as usize;
+    let first = p
+        .cursor
+        .saturating_sub(n / 2)
+        .min(visible.len().saturating_sub(n));
+    let split = body.width >= 72 && !p.selected.is_empty();
+    let available = if split {
+        body.width as usize * 3 / 5
+    } else {
+        body.width as usize
+    };
+    if split {
+        let review = inset(body, available, body.width as usize - available);
+        let side = panel(f, review, "Selected · click to remove", false);
+        for (i, name) in p
+            .selected
+            .iter()
+            .enumerate()
+            .skip(p.selected.len().saturating_sub(side.height as usize))
+        {
+            let width = side.width.saturating_sub(6) as usize;
+            let text = if files && name.width() > width {
+                let short = Path::new(name);
+                let parent = short.parent().and_then(Path::file_name);
+                let mut display = std::path::PathBuf::new();
+                if let Some(dir) = parent {
+                    display.push(dir)
+                }
+                display.push(short.file_name().unwrap_or_default());
+                fit(&display.to_string_lossy(), width)
+            } else {
+                fit(name, width)
+            };
+            let y = i.saturating_sub(p.selected.len().saturating_sub(side.height as usize));
+            f.render_widget(
+                Line::from(format!(" {:>2}  {text}", i + 1)).fg(BLUE),
+                row(side, y),
+            );
+            app.hit(row(side, y), Hit::Unpick(i));
         }
     }
-    #[test]
-    fn selection_follows_search_and_sort_and_replay_survives_quoting() {
-        let request = Request {
-            inputs: vec!["a b'c.log".into()],
-            ..Default::default()
-        };
-        let mut app = App::new(request, None).unwrap();
-        app.view.rows = vec![
-            json!({"column":"theta","chain":1,"ess":201}),
-            json!({"column":"rate","chain":1,"ess":202}),
-        ];
-        app.view.table();
-        app.search = "rate".to_string();
-        press(&mut app, K::Char(' '));
-        assert!(app.marked.contains("rate"));
-        press(&mut app, K::Char('m'));
-        assert_eq!(app.r.columns, ["rate"]);
-        press(&mut app, K::Char('!'));
-        let (command, _) = snapshot(&app, 120, 20);
-        assert!(command.contains("sophy analyse") && command.contains("--column=rate"));
-        assert!(command.contains("'a b'\"'\"'c.log'"));
-        press(&mut app, K::Char('?'));
-        assert!(snapshot(&app, 120, 30).0.contains("Open focused trace"));
-    }
-    #[test]
-    fn live_diagnostics_and_chain_legend_have_distinct_colors() {
-        let mut app = App::new(
-            Request {
-                action: Action::Monitor,
-                ..Default::default()
-            },
-            None,
+    if p.waiting() {
+        f.render_widget(Line::from(" Reading…").fg(MUTED), row(body, 0))
+    } else if visible.is_empty() {
+        f.render_widget(
+            Line::from(" No matches · / Find · ← Parent").fg(GOLD),
+            row(body, 0),
         )
-        .unwrap();
-        app.view
-            .frame(LiveFrame {
-                generation: 1,
-                observed_seconds: 4.,
-                cutoffs: vec![],
-                chains: vec![json!({"chain":1,"latest":10,"status":"watching","log_updated":3601})],
-                parameters: vec![json!({"column":"theta","chains":[
-                {"chain":1,"preview":[[0,0],[10,2]]},{"chain":2,"preview":[[0,1],[10,3]]}],
-                "history":[{"state":5,"ess":[4,3],"diagnostics":{"rhat":1.2}},
-                    {"state":10,"ess":[6,7],"diagnostics":{"rhat":1.1}}]})],
-            })
-            .unwrap();
-        let (chart, colors) = snapshot(&app, 120, 32);
-        assert!(chart.contains("theta · trace") && chart.contains("01:00:01"));
-        assert!(chart.contains("● chain 1") && chart.contains("● chain 2"));
-        for i in 0..2 {
-            assert!(colors.contains(&series_color(i, 2)))
-        }
-        press(&mut app, K::Char('g'));
-        assert_eq!(app.view.label, "theta · ESS");
-        assert_eq!(app.view.series[1].points, [(5., 3.), (10., 7.)]);
-        press(&mut app, K::Char('g'));
-        press(&mut app, K::Char('+'));
-        assert_eq!(app.view.series[0].points, [(5., 1.2), (10., 1.1)]);
-        assert!(snapshot(&app, 92, 24).0.contains("theta · R-hat · 2×"));
-        assert_eq!(series_color(0, 12), series_color(0, 11));
-        assert_eq!(series_color(11, 12), series_color(10, 11));
     }
+    for (pos, &i) in visible.iter().enumerate().skip(first).take(n) {
+        let e = &p.entries[i];
+        let symbol = if e.dir {
+            "  ▸"
+        } else if !files && p.selected.is_empty() {
+            "[*]"
+        } else if p.selected.contains(&e.value) {
+            "[x]"
+        } else {
+            "[ ]"
+        };
+        let text = format!(
+            "{} {symbol}  {}",
+            if pos == p.cursor { "›" } else { " " },
+            fit(&e.name, available.saturating_sub(8))
+        );
+        let at = inset(row(body, pos - first), 0, available);
+        item(f, at, app, &text, pos == p.cursor, Hit::Pick(pos));
+    }
+    f.render_widget(Line::from(p.message.as_str()).fg(GOLD), row(foot, 0));
+    f.render_widget(
+        Line::from(" Enter Apply   s Save selection   / Find   c Clear   e Edit   Esc Cancel")
+            .fg(TEAL),
+        row(foot, 1),
+    );
+    app.hit(inset(row(foot, 1), 0, 12), Hit::Key(K::Char('s')));
 }

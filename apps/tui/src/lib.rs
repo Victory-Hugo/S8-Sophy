@@ -1,25 +1,43 @@
-//! Keyboard workspace. Analysis and file observation happen on the service worker.
+//! The terminal keeps a small workspace per tool. A single latest-query
+//! worker owns static analysis. Live observation has its own bounded mailbox.
+mod controls;
+mod editor;
 mod form;
+mod inspect;
+mod picker;
 pub mod progress;
 mod result;
+mod session;
 mod ui;
+
 use anyhow::{Result, ensure};
+use controls::{Drag, Hit};
 use crossterm::{
-    event::{self, Event, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as Mod},
+    event::{
+        self, Event, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as Mod, MouseEventKind,
+    },
     execute,
     terminal::*,
 };
-use ratatui::{Terminal, backend::CrosstermBackend};
+use editor::Editor;
+use ratatui::{Terminal, backend::CrosstermBackend, layout::Rect};
 use result::View;
+use session::{Session, TOOLS};
 use sophy_model::*;
 use sophy_service::jobs::{Product, Worker};
-use std::{path::Path, time::Duration};
+use std::{
+    cell::RefCell,
+    ops::{Deref, DerefMut},
+    path::Path,
+    time::{Duration, Instant},
+};
 
 struct Screen;
 impl Drop for Screen {
     fn drop(&mut self) {
         let _ = execute!(
             std::io::stdout(),
+            event::DisableMouseCapture,
             event::DisableBracketedPaste,
             LeaveAlternateScreen,
             crossterm::cursor::Show
@@ -27,96 +45,108 @@ impl Drop for Screen {
         let _ = disable_raw_mode();
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tab {
     Results,
     Settings,
     Raw,
     Command,
     Help,
+    Home,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Job {
+    Preview,
+    Plot,
+    Export,
 }
 struct App {
+    active: Session,
+    saved: Vec<Session>,
     meter: progress::Meter,
-    r: Request,
     save: String,
     worker: Worker,
-    view: View,
-    tab: Tab,
-    status: String,
-    editing: Option<(&'static str, String)>,
-    focus: usize,
-    scroll: usize,
-    horizontal: usize,
-    search: String,
-    zoom: usize,
-    paused: bool,
-    running: bool,
-    marked: std::collections::BTreeSet<String>,
+    monitor: Worker,
+    job: Option<Job>,
+    editing: Option<Editor>,
+    picker: Option<picker::Picker>,
+    edit_error: String,
+    width: u16,
+    height: u16,
+    drag: Option<Drag>,
+    targets: RefCell<Vec<(Rect, Hit)>>,
+    mouse: bool,
+    light: bool,
+    reload: Option<String>,
+}
+impl Deref for App {
+    type Target = Session;
+    fn deref(&self) -> &Session {
+        &self.active
+    }
+}
+impl DerefMut for App {
+    fn deref_mut(&mut self) -> &mut Session {
+        &mut self.active
+    }
 }
 impl App {
     fn new(r: Request, save: Option<&str>) -> Result<Self> {
         Ok(Self {
+            active: Session::new(r),
+            saved: vec![],
             meter: Default::default(),
-            r,
             save: save.unwrap_or("sophy.json").into(),
-            worker: Worker::spawn()?,
-            view: View::default(),
-            tab: Tab::Results,
-            status: "Ready".into(),
+            worker: Worker::interactive()?,
+            monitor: Worker::spawn()?,
+            job: None,
             editing: None,
-            focus: 0,
-            scroll: 0,
-            horizontal: 0,
-            search: String::new(),
-            zoom: 1,
-            paused: false,
-            running: false,
-            marked: Default::default(),
+            picker: None,
+            edit_error: String::new(),
+            width: 100,
+            height: 30,
+            drag: None,
+            targets: RefCell::default(),
+            mouse: true,
+            light: false,
+            reload: None,
         })
     }
+    fn hit(&self, area: Rect, target: Hit) {
+        if !area.is_empty() {
+            self.targets.borrow_mut().push((area, target));
+        }
+    }
+    fn cancel_task(&mut self) {
+        if let Some(job) = self.job.take() {
+            self.worker.cancel();
+            if job != Job::Plot {
+                self.status = "Cancelled".into();
+            }
+        }
+        self.reload = None;
+        self.inspector.due = None;
+    }
+    fn stop_watch(&mut self) {
+        if self.watching {
+            self.monitor.cancel();
+            self.watching = false;
+            self.paused = false;
+        }
+    }
     fn invalidate(&mut self) {
-        self.worker.cancel();
-        self.running = false;
-        self.paused = false;
-        self.view = View::default();
-        self.scroll = 0;
-        self.horizontal = 0;
-        self.marked.clear();
-        self.status = "Changed · Enter to run".into();
+        self.cancel_task();
+        self.stop_watch();
+        self.reset_view();
     }
     fn start(&mut self, export: bool) -> Result<()> {
-        let mut task = self.r.clone();
-        if !export {
-            task.output = None;
-            for k in form::AUX {
-                task.options.remove(*k);
-            }
-            // Ask the core for a selection plan instead of spooling a copy of
-            // a potentially terabyte-sized log just to populate the preview.
-            if task.action == Action::Combine {
-                task.format = Format::Json;
-                task.options.insert("preview".into(), "true".into());
-            }
-            if task.format == Format::Json
-                && (task.action == Action::Demography || task.opt("panel").is_some())
-                && sophy_service::specs(task.action)
-                    .iter()
-                    .any(|f| f.name == "preview-width")
-            {
-                let width = crossterm::terminal::size()
-                    .map_or(80, |s| s.0)
-                    .clamp(8, 400);
-                task.options
-                    .entry("preview-width".into())
-                    .or_insert_with(|| (4 * width).to_string());
-            }
-            if task.action == Action::Monitor
-                && !task.options.contains_key("cutoffs")
-                && !task.options.contains_key("snapshots")
-            {
-                task.options.insert("follow".into(), "true".into());
-            }
-        } else {
+        ensure!(
+            self.job != Some(Job::Export),
+            "An export is already running"
+        );
+        let mut task = self.request();
+        let mut index = false;
+        if export {
             if let Some(frame) = &self.view.live {
                 task = frame.export_request(&task)?;
             }
@@ -130,81 +160,222 @@ impl App {
                     || task.opt("snapshots").is_some(),
                 "Choose a finite number of snapshots for file export"
             );
+        } else {
+            task.output = None;
+            for k in form::AUX {
+                task.options.remove(*k);
+            }
+            if task.action == Action::Combine {
+                task.format = Format::Json;
+                task.options.insert("preview".into(), "true".into());
+            }
+            index = inspect::use_index(&task);
+            if index {
+                task.options.insert("workspace-index".into(), "true".into());
+                task.options
+                    .entry("column-batch".into())
+                    .or_insert_with(|| "128".into());
+            }
+            if task.format == Format::Json
+                && (task.action == Action::Demography || task.opt("panel").is_some())
+                && sophy_service::specs(task.action)
+                    .iter()
+                    .any(|f| f.name == "preview-width")
+            {
+                task.options
+                    .entry("preview-width".into())
+                    .or_insert_with(|| (4 * self.width.clamp(8, 400)).to_string());
+            }
+            if task.action == Action::Monitor
+                && task.opt("cutoffs").is_none()
+                && task.opt("snapshots").is_none()
+                && task.opt("elapsed-seconds").is_none()
+            {
+                task.options.insert("follow".into(), "true".into());
+            }
         }
         sophy_service::validate(&task)?;
-        self.invalidate();
+        ensure!(
+            !task.inputs.iter().any(|p| p.as_os_str() == "-"),
+            "TUI uses stdin for keys. Choose a file or pipe to the CLI"
+        );
+        self.cancel_task();
+        self.go(Tab::Results);
         self.meter = Default::default();
         let id = if export {
-            self.worker.export(task)
+            self.paused = self.watching;
+            self.job = Some(Job::Export);
+            if task.action == Action::Trace
+                && let Some(page) = &self.active.view.pages
+            {
+                self.worker.linked_trace(task, page, true)?
+            } else {
+                self.worker.export(task)
+            }
         } else {
-            self.worker.start(task, true)
+            self.stop_watch();
+            self.paused = false;
+            self.reload = self.selected_column();
+            self.inspector.clear();
+            if task.action == Action::Monitor {
+                self.watching = true;
+                self.monitor.start(task, true)
+            } else {
+                self.job = Some(Job::Preview);
+                self.index = index;
+                self.worker.start(task, false)
+            }
         };
-        self.running = true;
         self.status = format!("Computing · request {id}");
-        self.tab = Tab::Results;
+        Ok(())
+    }
+    fn updated(&mut self, mut view: View) -> Result<()> {
+        let old = self.view.page_index;
+        if (self.index || self.r.action == Action::Analyse)
+            && let Some(pages) = &mut view.pages
+        {
+            pages.group_small_table();
+        }
+        let count = view.pages.as_ref().map_or(0, |p| p.page_count());
+        if count > 0 {
+            view.page(old.min(count - 1))?;
+        }
+        let previous = self.reload.take();
+        self.view = view;
+        if self.sort.is_some() {
+            self.sort_rows();
+        }
+        if self.tab == Tab::Results {
+            self.scroll = previous
+                .and_then(|name| {
+                    self.visible_rows()
+                        .iter()
+                        .position(|&i| self.view.rows[i]["column"] == name)
+                })
+                .unwrap_or(0);
+        }
+        if self.index {
+            self.schedule_plot();
+        }
         Ok(())
     }
     fn receive(&mut self) -> Result<bool> {
-        if self.paused {
-            return Ok(false);
+        if self.picker.as_mut().is_some_and(|p| p.poll()) {
+            return Ok(true);
         }
-        if let Some(update) = self.worker.take() {
-            self.running = false;
+        if self.drag_scroll() {
+            return Ok(true);
+        }
+        if self
+            .inspector
+            .due
+            .is_some_and(|time| time <= Instant::now())
+        {
+            if let Err(e) = self.plot_now() {
+                self.inspector.message = format!("{e:#}");
+            }
+            return Ok(true);
+        }
+        let live = self.watching && !self.paused && self.job.is_none();
+        let worker = if live { &self.monitor } else { &self.worker };
+        if let Some(update) = worker.take() {
+            let job = self.job.take();
             let time = update.elapsed.as_secs_f64() * 1000.;
+            if job == Some(Job::Plot) {
+                let result = match update.result {
+                    Ok(Product::Result(p)) => self.inspector.take_result(p),
+                    Ok(_) => Err(anyhow::anyhow!("Unexpected plot reply")),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = result {
+                    self.inspector.message = format!("{e:#}");
+                }
+                return Ok(true);
+            }
+            if live && update.result.is_err() {
+                self.watching = false;
+            }
             match update.result? {
                 Product::Result(p) => {
                     self.status = format!("Ready · {} bytes · {time:.1} ms", p.len_bytes());
-                    self.view.pages = Some(p);
-                    self.view.page(0)?;
+                    self.updated(View {
+                        pages: Some(p),
+                        ..Default::default()
+                    })?;
                 }
                 Product::Vector(_) => {
-                    anyhow::bail!("unexpected vector preview in terminal session")
+                    anyhow::bail!("Unexpected vector preview in terminal session")
                 }
-                Product::Written => self.status = format!("Exported · {time:.1} ms"),
+                Product::Written => {
+                    self.status = format!(
+                        "Exported · {time:.1} ms{}",
+                        if self.watching {
+                            " · view paused · p resumes"
+                        } else {
+                            ""
+                        }
+                    );
+                    if self.index && self.inspector.needs_plot() {
+                        self.schedule_plot();
+                    }
+                }
                 Product::Live(f) => {
-                    self.running = !self.r.options.contains_key("cutoffs")
+                    self.watching = self.r.opt("cutoffs").is_none()
+                        && self.r.opt("elapsed-seconds").is_none()
                         && self.r.opt("snapshots").and_then(|s| s.parse().ok())
                             != Some(f.generation);
                     self.status = format!(
                         "{} · frame {} · {time:.1} ms",
-                        if self.running { "Watching" } else { "Snapshot" },
+                        if self.watching {
+                            "Watching"
+                        } else {
+                            "Snapshot"
+                        },
                         f.generation
                     );
+                    let selected = self.selected_column();
                     self.view.frame(f)?;
+                    self.meter.last = Instant::now();
+                    if self.tab == Tab::Raw {
+                        self.view.raw = serde_json::to_string_pretty(&self.view.live)?;
+                    }
+                    if self.sort.is_some() {
+                        self.sort_rows();
+                    }
+                    if let Some(s) = selected
+                        && let Some(i) = self
+                            .visible_rows()
+                            .iter()
+                            .position(|&j| self.view.rows[j]["column"] == s)
+                    {
+                        self.scroll = i;
+                    }
+                    self.sync_live();
                 }
             }
             return Ok(true);
         }
-        if self.running
-            && let Some(p) = self.worker.progress()
+        if (live || self.job.is_some())
+            && let Some(p) = worker.progress()
         {
             self.meter.set(p);
         }
-        if self.running
-            && self.view.live.is_none()
-            && self.meter.last.elapsed() >= Duration::from_millis(125)
+        if self.show_progress() && self.meter.last.elapsed() >= Duration::from_millis(125)
+            || live
+                && self.view.received.is_some()
+                && self.meter.last.elapsed() >= Duration::from_secs(1)
         {
-            self.meter.last = std::time::Instant::now();
+            self.meter.last = Instant::now();
             return Ok(true);
         }
         Ok(false)
     }
-    fn field(&self) -> Spec {
-        let v = form::fields(&self.r);
-        v[self.focus.min(v.len() - 1)]
-    }
-    fn edit(&mut self, key: &'static str) {
-        self.editing = Some((
-            key,
-            if key == "search" {
-                self.search.clone()
-            } else {
-                form::value(&self.r, key)
-            },
-        ))
+    fn show_progress(&self) -> bool {
+        matches!(self.job, Some(Job::Preview | Job::Export))
+            || self.watching && self.view.live.is_none() && !self.paused
     }
     fn export_config(&mut self) -> Result<()> {
-        let mut request = self.r.clone();
+        let mut request = self.request();
         if let Some(frame) = &self.view.live {
             request = frame.replay(&request)?
         }
@@ -218,298 +389,35 @@ impl App {
         );
         Ok(())
     }
-    fn cycle(&mut self, direction: isize) {
-        let names = Action::names();
-        let current = names
-            .iter()
-            .position(|k| *k == self.r.action.to_string())
-            .unwrap();
-        self.r.action = names
-            [(current as isize + direction).rem_euclid(names.len() as isize) as usize]
-            .parse()
-            .unwrap();
-        self.focus = 0;
-        self.r.options.clear();
-        self.invalidate();
-    }
-    fn focus_by(&mut self, delta: isize) {
-        if self.tab == Tab::Settings {
-            let n = form::fields(&self.r).len();
-            self.focus = (self.focus as isize + delta).rem_euclid(n as isize) as usize;
+    fn error(&mut self, e: anyhow::Error) {
+        if self.editing.is_some() {
+            self.edit_error = format!("Error · {e:#}")
         } else {
-            let n = if matches!(self.tab, Tab::Help | Tab::Command) {
-                100
-            } else {
-                self.lines().len()
-            };
-            self.scroll = self
-                .scroll
-                .saturating_add_signed(delta)
-                .min(n.saturating_sub(1));
+            self.status = format!("Error · {e:#}")
         }
     }
-    fn lines(&self) -> Vec<&str> {
-        let s = if self.tab == Tab::Raw {
-            &self.view.raw
-        } else {
-            &self.view.text
-        };
-        if self.search.is_empty() {
-            s.lines().collect()
-        } else {
-            let q = self.search.to_lowercase();
-            s.lines()
-                .filter(|line| line.to_lowercase().contains(&q))
-                .collect()
+    fn dispatch(&mut self, event: Event) -> Result<bool> {
+        if self.picker.is_some() && self.editing.is_none() && !matches!(event, Event::Resize(..)) {
+            return self.picker_event(event);
         }
-    }
-    fn selected_column(&self) -> Option<String> {
-        let selected = self.lines().get(self.scroll).copied()?;
-        let index = self
-            .view
-            .text
-            .lines()
-            .position(|line| line.as_ptr() == selected.as_ptr())?
-            .saturating_sub(1);
-        self.view
-            .rows
-            .get(index)?
-            .get("column")?
-            .as_str()
-            .map(str::to_owned)
-    }
-    fn input(&mut self, key: KeyEvent) -> Result<bool> {
-        if key.kind == KeyEventKind::Release {
-            return Ok(false);
-        }
-        let ctrl = key.modifiers.contains(Mod::CONTROL);
-        if ctrl && key.code == K::Char('c') {
-            return Ok(true);
-        }
-        if let Some((field, s)) = &mut self.editing {
-            match key.code {
-                K::Esc => self.editing = None,
-                K::Enter => {
-                    if *field == "search" {
-                        self.search = s.clone();
-                        self.scroll = 0
-                    } else {
-                        form::set(&mut self.r, field, s)?;
-                        if *field == "output" || form::AUX.contains(field) {
-                            self.status = "Destination updated · x to export".into();
-                        } else {
-                            self.invalidate()
-                        }
-                    }
-                    self.editing = None;
-                }
-                K::Char('u') if ctrl => s.clear(),
-                K::Char(c) => s.push(c),
-                K::Backspace => {
-                    s.pop();
-                }
-                _ => {}
-            }
-            return Ok(false);
-        }
-        match key.code {
-            K::Char('q') => return Ok(true),
-            K::Esc if self.running => {
-                self.worker.cancel();
-                self.running = false;
-                self.paused = false;
-                self.status = "Cancelled".into();
-            }
-            K::Esc => {
-                self.tab = Tab::Results;
-                self.search.clear();
-                self.scroll = 0;
-            }
-            K::Char('c') => {
-                self.r.compat = match self.r.compat {
-                    Compat::Sophy => Compat::Beastx,
-                    Compat::Beastx => Compat::Beast2,
-                    Compat::Beast2
-                        if matches!(
-                            self.r.action,
-                            Action::Analyse | Action::Trace | Action::Demography | Action::Monitor
-                        ) =>
-                    {
-                        Compat::Tracer
-                    }
-                    _ => Compat::Sophy,
-                };
-                self.invalidate();
-            }
-            K::Char('b') => {
-                self.r.burnin = Some(Burnin::Percent(if self.r.burn(1) == Burnin::Percent(0) {
-                    10
-                } else {
-                    0
-                }));
-                self.invalidate()
-            }
-            K::Char('B') => self.edit("burnin"),
-            K::Char('i') => self.edit("add"),
-            K::Char('o') => self.edit("output"),
-            K::Char('d') => {
-                let n = self.r.inputs.len();
-                if n > 0 {
-                    self.r.inputs.pop();
-                    self.r.chain_burnin.remove(&n);
-                    self.invalidate();
+        match event {
+            Event::Key(key) => return self.input(key),
+            Event::Paste(text) => {
+                if let Some(e) = &mut self.editing {
+                    e.paste(&text)?;
+                    self.edit_error.clear()
                 }
             }
-            K::Char('v') => self.edit("column"),
-            K::Char('/') => self.edit("search"),
-            K::Char('p') if self.r.action == Action::Monitor => {
-                self.paused = !self.paused;
-                self.status = if self.paused {
-                    "View paused · observation continues"
-                } else {
-                    "Watching"
-                }
-                .into();
-            }
-            K::Char('n') if self.view.live.is_some() => {
-                self.view.next_parameter();
-                self.status = format!("Chart · {}", self.view.label);
-            }
-            K::Char('g') if self.view.live.is_some() => {
-                self.view.cycle_metric();
-                self.status = if self.view.series.is_empty() {
-                    format!(
-                        "{} unavailable · set curve-every and supply enough samples",
-                        self.view.label
-                    )
-                } else {
-                    format!("Chart · {}", self.view.label)
-                };
-            }
-            K::Char('a')
-                if self.tab == Tab::Results
-                    && matches!(self.r.action, Action::Trace | Action::Analyse) =>
-            {
-                let name = self
-                    .selected_column()
-                    .ok_or_else(|| anyhow::anyhow!("Select a parameter in the summary first"))?;
-                self.r.action = Action::Trace;
-                self.r.columns = vec![name];
-                self.r.options.retain(|k, _| {
-                    matches!(
-                        k.as_str(),
-                        "recursive" | "types" | "missing" | "common-prefix"
-                    )
-                });
-                self.r.options.insert("panel".into(), "trace".into());
-                self.r.format = Format::Json;
-                self.r.output = None;
-                self.start(false)?;
-            }
-            K::Char('e') => self.export_config()?,
-            K::Char('x') => self.start(true)?,
-            K::Char('r') => self.start(false)?,
-            K::Tab | K::Char('f') => {
-                self.tab = if self.tab == Tab::Settings {
-                    Tab::Results
-                } else {
-                    Tab::Settings
-                };
-                self.scroll = 0;
-            }
-            K::Char('?') => {
-                self.scroll = 0;
-                self.tab = if self.tab == Tab::Help {
-                    Tab::Results
-                } else {
-                    Tab::Help
+            Event::Resize(w, h) => {
+                let changed = self.width != w;
+                self.width = w;
+                self.height = h;
+                self.drag = None;
+                if changed {
+                    self.schedule_plot();
                 }
             }
-            K::Char('!') => {
-                self.scroll = 0;
-                self.tab = if self.tab == Tab::Command {
-                    Tab::Results
-                } else {
-                    Tab::Command
-                }
-            }
-            K::Char('t') => {
-                self.tab = if self.tab == Tab::Raw {
-                    Tab::Results
-                } else {
-                    Tab::Raw
-                };
-                self.scroll = 0;
-            }
-            K::Char('+') => self.zoom = (self.zoom * 2).min(1024),
-            K::Char('-') => self.zoom = (self.zoom / 2).max(1),
-            K::Char('[') | K::Char(']') => {
-                let at = if key.code == K::Char('[') {
-                    self.view.page_index.saturating_sub(1)
-                } else {
-                    self.view.page_index + 1
-                };
-                self.view.page(at)?;
-                self.scroll = 0;
-            }
-            K::Right if key.modifiers.contains(Mod::SHIFT) => self.horizontal += 8,
-            K::Left if key.modifiers.contains(Mod::SHIFT) => {
-                self.horizontal = self.horizontal.saturating_sub(8)
-            }
-            K::Right => self.cycle(1),
-            K::Left => self.cycle(-1),
-            K::Down | K::Char('j') => self.focus_by(1),
-            K::Up | K::Char('k') => self.focus_by(-1),
-            K::PageDown => self.focus_by(10),
-            K::PageUp => self.focus_by(-10),
-            K::Home => {
-                self.scroll = 0;
-                self.focus = 0;
-                self.horizontal = 0
-            }
-            K::Char('s') => {
-                let field = if self.r.action == Action::Annotate {
-                    "support"
-                } else if self.r.action == Action::Treetrace {
-                    "max_difference"
-                } else {
-                    "ess"
-                };
-                self.view.rows.sort_by(|a, b| {
-                    a[field]
-                        .as_f64()
-                        .unwrap_or(f64::INFINITY)
-                        .total_cmp(&b[field].as_f64().unwrap_or(f64::INFINITY))
-                });
-                if field == "max_difference" {
-                    self.view.rows.reverse()
-                }
-                self.view.table();
-                self.scroll = 0;
-            }
-            K::Char(' ') if self.tab == Tab::Results => {
-                if let Some(name) = self.selected_column() {
-                    if !self.marked.remove(&name) {
-                        self.marked.insert(name);
-                    }
-                    self.status = format!("{} columns marked · m to apply", self.marked.len());
-                }
-            }
-            K::Char('m') => {
-                self.r.columns = self.marked.iter().cloned().collect();
-                self.invalidate()
-            }
-            K::Enter if self.tab == Tab::Settings => {
-                let s = self.field();
-                if s.value.is_empty() {
-                    let val = if self.r.flag(s.name) { "false" } else { "true" };
-                    form::set(&mut self.r, s.name, val)?;
-                    self.invalidate()
-                } else {
-                    self.edit(s.name)
-                }
-            }
-            K::Enter => self.start(false)?,
+            Event::Mouse(m) if self.mouse && self.editing.is_none() => self.mouse_input(m)?,
             _ => {}
         }
         Ok(false)
@@ -534,20 +442,25 @@ pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
     execute!(
         std::io::stdout(),
         EnterAlternateScreen,
-        event::EnableBracketedPaste
+        event::EnableBracketedPaste,
+        event::EnableMouseCapture
     )?;
+    // Make the explicit --color selection authoritative even when the
+    // launching shell exported NO_COLOR. Automatic mode honors the variable.
+    crossterm::style::force_color_output(colors);
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
+    (app.width, app.height) = size()?;
     if (!app.r.inputs.is_empty() || app.r.flag("services"))
         && let Err(e) = app.start(false)
     {
-        app.status = format!("Error · {e:#}")
+        app.error(e)
     }
     let mut dirty = true;
     loop {
         match app.receive() {
             Ok(update) => dirty |= update,
             Err(e) => {
-                app.status = format!("Error · {e:#}");
+                app.error(e);
                 dirty = true
             }
         }
@@ -563,20 +476,29 @@ pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
             })?;
             dirty = false;
         }
-        if event::poll(Duration::from_millis(if app.running { 16 } else { 150 }))? {
+        let busy = app.picker.as_ref().is_some_and(|p| p.waiting())
+            || app.job.is_some()
+            || app.watching && !app.paused
+            || app.inspector.due.is_some()
+            || app.drag.is_some();
+        if event::poll(Duration::from_millis(if busy { 16 } else { 150 }))? {
+            let e = event::read()?;
+            if matches!(&e,Event::Mouse(m) if m.kind==MouseEventKind::Moved) {
+                continue;
+            }
+            let captured = app.mouse;
             dirty = true;
-            match event::read()? {
-                Event::Key(key) => match app.input(key) {
-                    Ok(true) => break,
-                    Ok(false) => {}
-                    Err(e) => app.status = format!("Error · {e:#}"),
-                },
-                Event::Paste(text) => {
-                    if let Some((_, s)) = &mut app.editing {
-                        s.push_str(text.trim_end())
-                    }
+            match app.dispatch(e) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(error) => app.error(error),
+            }
+            if app.mouse != captured {
+                if app.mouse {
+                    execute!(std::io::stdout(), event::EnableMouseCapture)?;
+                } else {
+                    execute!(std::io::stdout(), event::DisableMouseCapture)?;
                 }
-                _ => {}
             }
         }
     }

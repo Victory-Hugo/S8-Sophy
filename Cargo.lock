@@ -1499,6 +1499,8 @@ dependencies = [
  "serde_json",
  "sophy-model",
  "sophy-service",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

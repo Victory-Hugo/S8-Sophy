@@ -103,16 +103,17 @@ impl Trace {
             );
             if indices.is_empty() {
                 if columns.is_empty() {
-                    let i = row
-                        .values
-                        .iter()
-                        .enumerate()
-                        .skip(1)
-                        .position(|(_, v)| v.parse::<f64>().is_ok())
-                        .context("no numeric column, specify --column")?
-                        + 1;
-                    indices.push(i);
-                    names.push(header[i].clone());
+                    // Automatic monitoring follows every numeric field. Infer
+                    // the shape only from the first complete row of a source.
+                    // Later malformed or nonfinite values still fail that
+                    // chain atomically, as for explicit column selections.
+                    for (i, cell) in row.values.iter().enumerate().skip(1) {
+                        if cell.parse::<f64>().is_ok() {
+                            names.push(header[i].clone());
+                            indices.push(i);
+                        }
+                    }
+                    ensure!(!indices.is_empty(), "no numeric column, specify --column");
                 } else {
                     for name in columns {
                         let i = header
@@ -484,10 +485,11 @@ impl Monitor {
             .map(|(i, ch)| ch.select(r, i + 1))
             .collect();
         let mut chains = vec![];
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (i, (ch, ix)) in self.chains.iter().zip(&selected).enumerate() {
             let states = ch.states();
-            names.extend(ch.trace.names.iter());
+            names.extend(ch.trace.names.iter().filter(|name| seen.insert(*name)));
             let restart = ch.error.as_ref().is_some_and(|s| s.contains("restart:"));
             chains.push(json!({"chain":i+1,"segment":if restart{2}else{1},"status":if restart{"restarted"}else if ch.error.is_some(){"failed"}else if states.is_empty(){"waiting"}else{"ready"},
  "error":ch.error,"complete":states.len(),"retained":ix.len(),"latest":states.last(),"first":ix.first().map(|&j|states[j]),"cutoff":ix.last().map(|&j|states[j]),

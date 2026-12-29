@@ -36,8 +36,7 @@ struct Style<'a> {
     stroke: f64,
 }
 static STYLE: std::sync::LazyLock<Style<'static>> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../assets/figure-style.json"))
-        .expect("embedded figure style")
+    serde_json::from_str(crate::FIGURE_STYLE).expect("embedded figure style")
 });
 fn ramp(colors: &[&str], fraction: f64) -> String {
     let x = fraction.clamp(0., 1.) * (colors.len() - 1) as f64;

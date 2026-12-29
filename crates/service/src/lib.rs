@@ -12,6 +12,8 @@ use std::{
     time::SystemTime,
 };
 
+pub use sophy_trace::FIGURE_STYLE;
+
 pub const AUX_OUTPUTS: &[&str] = &[
     "audit",
     "mapping",

@@ -163,6 +163,16 @@ impl Pages {
             self.windows.len()
         }
     }
+    /// A local table can search the entire set of summary rows when they fit
+    /// in a bounded window. Never join raw byte pages or tree vector pages.
+    /// The spool and its export contents stay unchanged.
+    pub fn group_small_table(&mut self) {
+        if self.bytes <= (self.memory / 2).min(2 << 20) && self.windows.len() > 1 {
+            let end = self.windows.last().unwrap().end;
+            self.windows.truncate(1);
+            self.windows[0].end = end;
+        }
+    }
     /// Return a complete JSON row slice when available, with its original
     /// byte offset. Tree-vector windows return an item offset. Raw ranges
     /// and full exports remain byte-for-byte exact.
@@ -270,7 +280,8 @@ pub struct Update {
 enum Kind {
     Preview,
     Watch,
-    Export,
+    Export(Option<super::Inputs>),
+    Project(super::Inputs),
     Publish(Box<Pages>),
     Render,
 }
@@ -293,6 +304,11 @@ pub struct Worker {
 impl Worker {
     pub fn spawn() -> Result<Self> {
         Self::with_cache(None)
+    }
+    /// One interactive client, with a bounded input cache owned by this worker.
+    /// File identity and selection settings are checked for each projection.
+    pub fn interactive() -> Result<Self> {
+        Self::with_cache(Some(sophy_trace::PreviewCache::default()))
     }
     pub(crate) fn with_cache(cache: Option<sophy_trace::PreviewCache>) -> Result<Self> {
         let next: Slot<Work> = Arc::default();
@@ -332,7 +348,7 @@ impl Worker {
                         } else if let Kind::Publish(mut pages) = kind {
                             pages.publish(&r, &c)?;
                             publish(Ok(Product::Written), started.elapsed());
-                        } else if matches!(kind, Kind::Export) {
+                        } else if let Kind::Export(expected) = kind {
                             ensure!(
                                 r.output.is_some()
                                     || super::AUX_OUTPUTS.iter().any(|name| r.opt(name).is_some()),
@@ -340,7 +356,19 @@ impl Worker {
                             );
                             // Auxiliary-only exports don't need a second, unrequested
                             // local copy of all primary rows for the workspace.
-                            run(&r, &c, &mut io::sink())?;
+                            if let Some(expected) = expected.as_ref() {
+                                super::run_checked(
+                                    &r,
+                                    &c,
+                                    &mut io::empty(),
+                                    &mut io::sink(),
+                                    Some(expected),
+                                    None,
+                                    None,
+                                )?;
+                            } else {
+                                run(&r, &c, &mut io::sink())?;
+                            }
                             publish(Ok(Product::Written), started.elapsed());
                         } else if r.action == Action::Monitor && matches!(kind, Kind::Watch) {
                             let mut mon = Monitor::new(&r)?;
@@ -365,7 +393,10 @@ impl Worker {
                             }
                         } else {
                             let mut pages = Pages::new(&r);
-                            if r.action == Action::Trace && (r.flag("workspace") || cache.is_some())
+                            if r.action == Action::Trace
+                                && (r.flag("workspace")
+                                    || cache.is_some()
+                                    || matches!(kind, Kind::Project(_)))
                             {
                                 let mut inputs = vec![];
                                 super::run_checked(
@@ -373,7 +404,11 @@ impl Worker {
                                     &c,
                                     &mut io::empty(),
                                     &mut pages,
-                                    None,
+                                    if let Kind::Project(ref stamps) = kind {
+                                        Some(stamps)
+                                    } else {
+                                        None
+                                    },
                                     Some(&mut inputs),
                                     cache.as_ref(),
                                 )?;
@@ -434,7 +469,23 @@ impl Worker {
     }
     /// Run an explicit file export. The client can choose auxiliary outputs alone.
     pub fn export(&mut self, r: Request) -> u64 {
-        self.schedule(r, Kind::Export)
+        self.schedule(r, Kind::Export(None))
+    }
+    /// Query another view of a completed Tracer result, or publish it. Keep
+    /// the caller's result available for rendering and retries. Refuse a
+    /// changed source before running the dependent analysis on the worker.
+    pub fn linked_trace(&mut self, r: Request, source: &Pages, export: bool) -> Result<u64> {
+        ensure!(
+            r.action == Action::Trace && !source.inputs.is_empty(),
+            "missing trace snapshot"
+        );
+        let stamps = source.inputs.clone();
+        let kind = if export {
+            Kind::Export(Some(stamps))
+        } else {
+            Kind::Project(stamps)
+        };
+        Ok(self.schedule(r, kind))
     }
     pub(crate) fn publish(&mut self, r: Request, pages: Pages) -> u64 {
         self.schedule(r, Kind::Publish(Box::new(pages)))
@@ -495,7 +546,31 @@ mod tests {
             got.extend(serde_json::from_slice::<Vec<serde_json::Value>>(&v)?);
         }
         assert_eq!(got, rows);
+        pages.group_small_table();
+        assert_eq!(pages.page_count(), 1);
+        let (_, grouped) = pages.page(0)?;
+        assert_eq!(
+            serde_json::from_slice::<Vec<serde_json::Value>>(&grouped)?,
+            rows
+        );
         assert_eq!(pages.read_range(0, raw.len())?, raw);
+        Ok(())
+    }
+
+    #[test]
+    fn grouping_requires_room_for_the_entire_table() -> Result<()> {
+        let mut pages = Pages::new(&Request {
+            memory_limit: 2 << 20,
+            ..Default::default()
+        });
+        let rows = vec![serde_json::json!({"column":"statistic","mean":12.5}); 9000];
+        pages.write_all(&serde_json::to_vec(&rows)?)?;
+        // A tight budget may intentionally fall back to raw byte ranges.
+        pages.index_rows(&Context::default())?;
+        let n = pages.page_count();
+        assert!(n > 1);
+        pages.group_small_table();
+        assert_eq!(pages.page_count(), n);
         Ok(())
     }
 
