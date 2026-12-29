@@ -357,7 +357,7 @@ fn start() -> Result<()> {
     out.flush()?;
     Ok(())
 }
-fn main() {
+fn main() -> std::process::ExitCode {
     if let Err(e) = start() {
         display::report_error(&format!("{e:#}"));
         let detail = format!("{e:#}");
@@ -390,7 +390,9 @@ fn main() {
         } else {
             3
         };
-        std::process::exit(code)
+        std::process::ExitCode::from(code)
+    } else {
+        std::process::ExitCode::SUCCESS
     }
 }
 

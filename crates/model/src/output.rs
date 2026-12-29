@@ -80,7 +80,12 @@ impl OutputBatch {
             // of a concurrent name collision, leave unrelated files alone.
             let put = || -> Result<(PathBuf, Handle)> {
                 let handle = Handle::from_file(stage.file.as_file().try_clone()?)?;
-                stage.file.persist_noclobber(&stage.path)?;
+                // PersistError also owns the temporary file. Release it immediately,
+                // even if the caller keeps the diagnostic alive for a long time.
+                stage
+                    .file
+                    .persist_noclobber(&stage.path)
+                    .map_err(|e| e.error)?;
                 Ok((stage.path, handle))
             };
             match put() {
@@ -124,7 +129,7 @@ impl Context {
 }
 pub fn atomic(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
     let staged = Staged::write(path, write)?;
-    staged.file.persist_noclobber(path)?;
+    staged.file.persist_noclobber(path).map_err(|e| e.error)?;
     Ok(())
 }
 #[cfg(test)]
@@ -145,10 +150,21 @@ mod tests {
         c.atomic(&b, |w| Ok(w.write_all(b"second")?))?;
         assert!(!a.exists() && !b.exists());
         fs::write(&b, b"concurrent")?;
-        assert!(batch.publish().is_err());
-        assert_eq!(fs::read(b)?, b"concurrent");
+        let error = batch.publish().unwrap_err();
+        assert_eq!(fs::read(&b)?, b"concurrent");
         assert!(!a.exists());
         assert_eq!(d.path().read_dir()?.count(), 1);
+        drop(error);
+        fs::remove_file(&b)?;
+        let error = atomic(&b, |w| {
+            w.write_all(b"owned")?;
+            fs::write(&b, b"other")?;
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(d.path().read_dir()?.count(), 1);
+        assert_eq!(fs::read(&b)?, b"other");
+        drop(error);
         Ok(())
     }
     #[cfg(unix)]
