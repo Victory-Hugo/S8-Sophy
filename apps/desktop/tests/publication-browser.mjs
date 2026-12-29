@@ -491,14 +491,12 @@ function compare(name, preview, pdf, main) {
         "pane " + i + " paint " + j + " SVG " + paint[j] + " PDF " + actual,
       )
     }
-    // PDF path coordinates are emitted as f32. The original SVG is checked exactly.
-    assert.ok(
-      rect.every((v, j) => Math.abs(v - rendered.rect[j]) < 0.001),
-      "PDF clip differs from SVG",
-    )
+    // Whole-point bounds survive svg2pdf's f32 conversion exactly.
+    assert.ok(rect.every(Number.isInteger), "fractional SVG clip coordinate")
+    assert.deepEqual(rendered.rect, rect, "PDF clip differs from SVG")
     const [, , width, height] = rect
     assert.ok(width > 0 && width === height, "non-square SVG plot " + width + " × " + height)
-    assert.ok(Math.abs(rendered.rect[2] - rendered.rect[3]) < 0.001, "non-square PDF plot")
+    assert.equal(rendered.rect[2], rendered.rect[3], "non-square PDF plot")
     if (name === "trace") assert.ok(shapes.path > 0, "missing trace")
     if (name === "scatter" || name === "frequencies") assert.ok(shapes.circle > 0, "missing points")
     if (["box", "conditional", "correlation", "histogram"].includes(name))
