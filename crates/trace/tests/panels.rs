@@ -242,3 +242,24 @@ fn every_chart_saves_headless_vectors() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn repeat_vector_exports_across_randomized_hash_tables() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let mut r = command(d.path(), &["alpha", "beta"])?;
+    set(&mut r, "panel", "trace");
+    set(&mut r, "display-burnin", "true");
+    let mut baseline = None;
+    for i in 0..8 {
+        let pdf = d.path().join(format!("repeat-{i}.pdf"));
+        set(&mut r, "pdf", pdf.to_str().unwrap());
+        run(&r)?;
+        let current = read(pdf)?;
+        if let Some(ref bytes) = baseline {
+            assert!(bytes == &current, "PDF bytes changed on run {i}");
+        } else {
+            baseline = Some(current);
+        }
+    }
+    Ok(())
+}

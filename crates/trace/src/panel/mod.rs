@@ -1,6 +1,7 @@
 //! Numerical layers shared by exact TSV export, vector graphics and previews.
 //! Raw trace and joint rows borrow the input to avoid another posterior copy.
 mod build;
+mod pdf;
 mod render;
 use crate::{
     data::{Column, Frame},
