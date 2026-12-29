@@ -17,9 +17,11 @@ class Case:
     note: str = ""
 
 
-def nexus(rows):
-    head = ("#NEXUS\n\nBegin taxa;\nDimensions ntax=4;\nTaxlabels\nA\nB\nC\nD\n;\nEnd;\n"
-            "Begin trees;\nTranslate\n1 A,\n2 B,\n3 C,\n4 D\n;\n")
+def nexus(rows, labels="ABCD"):
+    taxa = "\n".join(labels)
+    translation = ",\n".join(f"{i} {v}" for i, v in enumerate(labels, 1))
+    head = (f"#NEXUS\n\nBegin taxa;\nDimensions ntax={len(labels)};\nTaxlabels\n{taxa}\n;\nEnd;\n"
+            f"Begin trees;\nTranslate\n{translation}\n;\n")
     return head + "".join(f"tree STATE_{1000*i} = [&R] {row};\n" for i, row in enumerate(rows)) + "End;\n"
 
 
@@ -32,14 +34,30 @@ def fixtures(folder):
         raise ValueError("expected the five frozen posterior trees")
     result = {"fixture": original}
 
-    def put(name, body):
+    def put(name, body, labels="ABCD"):
         path = folder/(name+".trees")
-        path.write_text(nexus(body))
+        path.write_text(nexus(body,labels))
         result[name] = path
 
     put("canonical", rows)
     put("tie", [rows[0], rows[2]])
     put("reverse", [rows[2], rows[0]])
+    # P(AB)=.56, P(ABC)=.34 vs P(AC)=P(ACD)=.44. The second
+    # candidate wins by product, the first by sum and strict majority.
+    different = (["(((1:1,2:1):2,3:3):2,4:5)"]*17
+                 + ["(((1:1,2:1):2,4:3):2,3:5)"]*6
+                 + ["((1:1,2:1):4,(3:1,4:1):4)"]*5
+                 + ["(((1:1,3:1):2,4:3):2,2:5)"]*22)
+    put("different", different)
+    put("different-reverse", reversed(different))
+    # Neither AB nor DE exceeds half on its own. The two unique optimal
+    # direct child splits are never present in the same input tree.
+    put("recombine", [
+        "(((1:1,2:1):2,3:3):2,((4:1,6:1):2,5:3):2)",
+        "(((1:1,2:1):2,3:3):2,((5:1,6:1):2,4:3):2)",
+        "(((1:1,3:1):2,2:3):2,((4:1,5:1):2,6:3):2)",
+        "(((2:1,3:1):2,1:3):2,((4:1,5:1):2,6:3):2)",
+    ], "ABCDEF")
     put("target", ["((1:3,4:3):2,(2:2,3:2):3)"])
     put("reference", [rows[2]])
     put("count", rows*4)
@@ -87,6 +105,15 @@ def case_list(files, refs):
                       ("HETERO","heterochronous"), ("NEGATIVE","negative"), ("TINY","tiny")]:
         mode = "median" if key == "MEDIAN" else "mean"
         add("X-"+key, f"-t mcc -nh {mode}", f"--topology mcc --heights {mode}", data)
+    for method in ("mcc", "hipstr", "mrhipstr"):
+        for suffix in ("", "-reverse"):
+            add(f"X-{method.upper()}-OPT{suffix.upper()}", f"-type {method}", f"--topology {method}",
+                "different"+suffix)
+        if method!="mcc":
+            for key,data in [("TIE","tie"), ("REVERSE","reverse")]:
+                add(f"X-{method.upper()}-{key}", f"-type {method}", f"--topology {method}", data,
+                    kind="split-tie", note="X resolves equal split scores using a randomly fingerprinted HashSet.")
+            add(f"X-{method.upper()}-NOVEL", f"-type {method}", f"--topology {method}", "recombine")
     add("X-CA", "-type mcc -heights ca", "--topology mcc --heights ca")
     add("X-CA-ALIAS", "-t mcc -ca", "--topology mcc --heights ca")
     add("X-BURN-STATES", "-type mcc -burnin 2000", "--topology mcc --burnin-states 2000")
@@ -119,6 +146,12 @@ def case_list(files, refs):
     add("FX-HELP","-help","--help",kind="help")
     add("FX-MCC", "-topology MCC -height mean -burnin 0", "--topology mcc --heights mean --burnin-percent 0", "fixture")
     add("FX-MSCC", "-topology MSCC -height median", "--topology mscc --heights median")
+    for method in ("mcc","mscc"):
+        for suffix in ("", "-reverse"):
+            add(f"FX-{method.upper()}-OPT{suffix.upper()}", f"-topology {method.upper()} -burnin 0 -height mean",
+                f"--topology {method} --burnin-percent 0 --heights mean", "different"+suffix)
+    for key, data in [("TIE","tie"),("REVERSE","reverse")]:
+        add("FX-MSCC-"+key,"-topology MSCC -height mean","--topology mscc --heights mean",data)
     add("FX-TARGET", ["-topology","target","-target",t,"-height","mean"], ["--target",t,"--heights","mean"], extra=[t])
     for key, data in [("TIE","tie"), ("REVERSE","reverse"), ("HETERO","heterochronous"),
                       ("NEGATIVE","negative"), ("TINY","tiny")]:

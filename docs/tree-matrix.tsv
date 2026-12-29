@@ -1,9 +1,9 @@
 id	original_entry	default	sophy_cli	output	case_ids
 UP-X-TREE-DEFAULT	CLI input [output]	HIPSTR、均值、零烧入	--compat beastx --format native	NEXUS 或标准输出	X-DEFAULT
 UP-X-TREE-HELP	CLI --help/-h	关闭	annotate --help	帮助	X-HELP
-UP-X-TREE-HIPSTR	CLI --type/-t hipstr	是	--topology hipstr	重建树	X-HIPSTR
-UP-X-TREE-MRHIPSTR	CLI --type/-t mrhipstr	否	--topology mrhipstr	重建树	X-MRHIPSTR
-UP-X-TREE-MCC	CLI --type/-t mcc	否	--topology mcc	样本树及评分	X-MCC,X-TIE,X-REVERSE
+UP-X-TREE-HIPSTR	CLI --type/-t hipstr	是	--topology hipstr	重建树	X-HIPSTR,X-HIPSTR-OPT,X-HIPSTR-OPT-REVERSE,X-HIPSTR-NOVEL,X-HIPSTR-TIE,X-HIPSTR-REVERSE
+UP-X-TREE-MRHIPSTR	CLI --type/-t mrhipstr	否	--topology mrhipstr	重建树	X-MRHIPSTR,X-MRHIPSTR-OPT,X-MRHIPSTR-OPT-REVERSE,X-MRHIPSTR-NOVEL,X-MRHIPSTR-TIE,X-MRHIPSTR-REVERSE
+UP-X-TREE-MCC	CLI --type/-t mcc	否	--topology mcc	样本树及评分	X-MCC,X-TIE,X-REVERSE,X-MCC-OPT,X-MCC-OPT-REVERSE
 UP-X-TREE-TARGET	CLI --target/-tt	未设	--target FILE	目标树及独有分支	X-TARGET
 UP-X-TREE-MEAN	CLI --heights/-nh mean	是	--heights mean	枝长及条件高度	X-MCC
 UP-X-TREE-MEDIAN	CLI --heights/-nh median	否	--heights median	枝长及条件高度	X-MEDIAN
@@ -37,8 +37,8 @@ UP-X-TREE-GUI-FILES	GUI Input Tree File、Output File	未选	INPUT -o PATH	完�
 UP-X-TREE-GUI-ACTION	GUI Run、Quit	等待	运行、校验或取消	输出或诊断	X-GUI-DEFAULT,X-GUI-EMPTY,X-GUI-QUIT
 UP-FX-TREE-DEFAULT	CLI input [output]	MCC、CA、10%	--compat beast2 --format native	完整 NEXUS	FX-DEFAULT
 UP-FX-TREE-HELP	CLI -help	关闭	annotate --help	帮助	FX-HELP
-UP-FX-TREE-MCC	CLI -topology MCC	MCC	--topology mcc	目标及评分	FX-MCC,FX-TIE,FX-REVERSE
-UP-FX-TREE-MSCC	CLI -topology MSCC	否	--topology mscc	目标及评分	FX-MSCC
+UP-FX-TREE-MCC	CLI -topology MCC	MCC	--topology mcc	目标及评分	FX-MCC,FX-TIE,FX-REVERSE,FX-MCC-OPT,FX-MCC-OPT-REVERSE
+UP-FX-TREE-MSCC	CLI -topology MSCC	否	--topology mscc	目标及评分	FX-MSCC,FX-MSCC-OPT,FX-MSCC-OPT-REVERSE,FX-MSCC-TIE,FX-MSCC-REVERSE
 UP-FX-TREE-TARGET	CLI -topology target -target	无	--target FILE	指定树	FX-TARGET
 UP-FX-TREE-CA	CLI -height CA	是	--heights ca	CAheight 和条件高度	FX-DEFAULT,FX-CA
 UP-FX-TREE-MEAN	CLI -height mean	否	--heights mean	枝长及条件高度	FX-MCC

@@ -38,7 +38,7 @@ sophy treetrace --burnin-samples 0 --matrix example-rf.tsv \
 
 `--topology mcc` 在保留的样本中最大化内部节点支持度的对数和。`--topology mscc` 最大化支持度之和。支持度的分母是所有链的保留树总数。并列按输入顺序选择第一棵。`--tree-summary` 保存获选树的原链号、序号、状态和分数。
 
-`--topology hipstr` 按观察到的父子分裂自底向上优化，`--topology mrhipstr` 另优先保留多数分支。结果可能是样本里没有整棵出现过的组合。两者要求二叉分裂。`--topology majority` 只采用支持度严格高于 0.5 的分支，平分时会保留多分叉。X 原版的多数共识只在图形界面公开。
+`--topology hipstr` 按观察到的父子分裂自底向上优化，`--topology mrhipstr` 另优先保留多数分支。结果可能是样本里没有整棵出现过的组合。若分裂评分完全相等，Sophy 采用最先观察到的分裂。X 10.6.0 在此情况下受随机指纹影响，可能给出另一棵同分树，见[原版平分复现](tree-validation.md#四种拓扑的独立例子)。两者要求二叉分裂。`--topology majority` 只采用支持度严格高于 0.5 的分支，平分时会保留多分叉。X 原版的多数共识只在图形界面公开。
 
 `--target target.tree` 直接使用一个单树文件，默认选中 `target` 方法。不能与其他搜索方法连用。独立目标树不计入样本，目标独有分支的支持度为 0，均值或中位数模式保留该节点原高度并标记缺失。`--reference ref.tree` 另作比较，`--tree-summary` 的 `reference` 给出目标、参考及共同内部分支数。
 
