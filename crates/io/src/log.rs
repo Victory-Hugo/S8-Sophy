@@ -255,6 +255,21 @@ impl LogDecoder {
     pub fn pending_bytes(&self) -> usize {
         self.pending.len()
     }
+    /// Accept the state of an all-numeric tab-separated row whose cells
+    /// were checked in the percentage pass on the same input snapshot.
+    pub(crate) fn accept_validated(
+        &mut self,
+        state: i128,
+        len: usize,
+    ) -> Result<(usize, usize, u64)> {
+        let index = self.count;
+        let offset = self.offset;
+        self.clock.advance(state, self.delphy)?;
+        self.count += 1;
+        self.offset += len as u64;
+        self.line += 1;
+        Ok((index, self.clock.segment, offset))
+    }
     fn line(
         &mut self,
         raw: &[u8],

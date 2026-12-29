@@ -7,27 +7,20 @@ use super::{Labels, emit};
 use crate::{
     combine::{
         Meter,
-        options::Options,
+        index::{Indexed, Plan as Checked},
         select::{Position, Selection},
     },
     log::Clock,
     newick::{Record, StatementLimit, Token, decode, records},
 };
 use anyhow::{Context as _, Result, ensure};
-use sophy_model::{Burnin, Context, InputFormat, reader};
+use sophy_model::{Context, InputFormat, reader};
 use std::{
     io::{Read, Write},
     path::Path,
     sync::mpsc,
-    thread,
 };
 
-enum Indexed {
-    Ready(usize, Option<Plan>),
-    // The input is valid but a statement needs a larger buffer than the
-    // share assigned to one worker. Retry serially without double-counting.
-    Retry(usize),
-}
 struct Entry {
     state: i128,
     offset: u64,
@@ -41,7 +34,7 @@ pub(in crate::combine) struct Plan {
     entries: Vec<Entry>,
 }
 impl Plan {
-    fn collect(
+    pub(in crate::combine) fn collect(
         path: &Path,
         ctx: &Context,
         limit: u64,
@@ -107,7 +100,7 @@ impl Plan {
         }
         let count = count?;
         progress.send((count % 64) as u64)?;
-        Ok(Indexed::Ready(count, plan))
+        Ok(Indexed::Ready(count, plan.map(Checked::Tree)))
     }
     pub(in crate::combine) fn compatible(&self, labels: &Labels) -> bool {
         labels.ids.is_empty()
@@ -197,78 +190,4 @@ impl Plan {
         }
         Ok(())
     }
-}
-
-pub(in crate::combine) fn parallel(
-    opt: &Options<'_>,
-    ctx: &Context,
-    counts: &mut [Option<usize>],
-    meter: &mut Meter<'_>,
-) -> Result<Vec<Option<Plan>>> {
-    let n = opt.paths.len();
-    let memory = opt.r.memory_limit;
-    let workers = opt.r.threads.min(n).min(8);
-    if workers < 2
-        || memory < 16 << 20
-        || opt.preview
-        || opt.lossless
-        || opt.decimal
-        || opt.strip
-        || opt.scale.is_some()
-        || (1..=n).any(|chain| !matches!(opt.burn(chain),Burnin::Percent(p) if p>0))
-    {
-        return Ok(vec![]);
-    }
-    let budget = ((memory / 4).min(8 << 20) as usize) / n;
-    // Reserve room for statement buffers, namespace tables, line lookahead
-    // and the bounded offset index. Fallback never stores the full file.
-    let worker_bytes = memory / (workers as u64 * 4);
-    let mut plans = Vec::with_capacity(n);
-    for (chunk, paths) in opt.paths.chunks(workers).enumerate() {
-        thread::scope(|scope| -> Result<()> {
-            let (tx, rx) = mpsc::sync_channel(32);
-            let jobs: Vec<_> = paths
-                .iter()
-                .map(|path| {
-                    let send = tx.clone();
-                    thread::Builder::new().spawn_scoped(scope, move || {
-                        Plan::collect(path, ctx, worker_bytes, budget, send)
-                    })
-                })
-                .collect::<std::io::Result<_>>()?;
-            drop(tx);
-            for rows in rx {
-                meter.done += rows;
-                if rows != 0 {
-                    ctx.update(meter.stage, meter.done, None)?;
-                }
-            }
-            for (i, job) in jobs.into_iter().enumerate() {
-                let index = chunk * workers + i;
-                let outcome = job
-                    .join()
-                    .map_err(|_| anyhow::anyhow!("index worker failed"))?
-                    .with_context(|| format!("indexing input chain {}", index + 1))?;
-                match outcome {
-                    Indexed::Ready(count, plan) => {
-                        counts[index] = Some(count);
-                        plans.push(plan);
-                    }
-                    Indexed::Retry(already_sent) => {
-                        let count = records(&opt.paths[index], ctx, memory, |rec, _| {
-                            if rec.index >= already_sent {
-                                meter.record()?;
-                            }
-                            Ok(())
-                        })
-                        .with_context(|| format!("indexing input chain {}", index + 1))?;
-                        counts[index] = Some(count);
-                        plans.push(None);
-                    }
-                }
-            }
-            Ok(())
-        })?;
-    }
-    Ok(plans)
 }

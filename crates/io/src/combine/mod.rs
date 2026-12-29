@@ -1,6 +1,7 @@
 //! Per-chain selection precedes global numbering. A percentage incurs an
 //! indexing pass, other burn-ins work online. Primary output is owned by
 //! the caller, optional mapping output uses an independent atomic writer.
+mod index;
 mod logs;
 mod numbers;
 mod options;
@@ -142,15 +143,11 @@ fn merge(
     }
     let mut counts = vec![None; opt.paths.len()];
     let mut indexing = Meter::new(ctx, "index records", opt.kind, None);
-    let indexed = if opt.kind == Kind::Tree {
-        trees::index::parallel(opt, ctx, &mut counts, &mut indexing)?
-    } else {
-        vec![]
-    };
+    let indexed = index::parallel(opt, ctx, &mut counts, &mut indexing)?;
     for (i, path) in opt.paths.iter().enumerate() {
         if counts[i].is_none() && matches!(opt.burn(i+1),Burnin::Percent(p) if p>0) {
             let count = match opt.kind {
-                Kind::Log => logs::count(path, ctx, opt.r.memory_limit, &mut indexing),
+                Kind::Log => logs::count(path, ctx, opt.r.memory_limit, &mut indexing, 0),
                 Kind::Tree => {
                     crate::newick::records(path, ctx, opt.r.memory_limit, |_, _| indexing.record())
                 }
@@ -183,18 +180,25 @@ fn merge(
             if opt.r.compat == Compat::Beast2 && opt.interval.is_some() && opt.every.is_some() {
                 sel.report.warnings.push("FX renumbering prevents includeEvery initialization; use --thin for actual record thinning".into())
             }
+            let plan = indexed.get(i).and_then(Option::as_ref);
+            if plan.is_some() {
+                ensure!(
+                    stamp(path)? == origins[i],
+                    "input {chain} changed between passes"
+                );
+            }
             match opt.kind {
-                Kind::Log => logs::write(path, ctx, &mut sel, &mut layout, w, &mut combining)?,
+                Kind::Log => {
+                    let width = match plan {
+                        Some(index::Plan::Numeric(width)) => Some(*width),
+                        _ => None,
+                    };
+                    logs::write(path, ctx, &mut sel, &mut layout, w, &mut combining, width)?
+                }
                 Kind::Tree => {
-                    if let Some(plan) = indexed
-                        .get(i)
-                        .and_then(Option::as_ref)
-                        .filter(|plan| plan.compatible(&labels))
+                    if let Some(index::Plan::Tree(plan)) = plan
+                        && plan.compatible(&labels)
                     {
-                        ensure!(
-                            stamp(path)? == origins[i],
-                            "input {chain} changed between passes"
-                        );
                         plan.write(path, ctx, &mut sel, &mut labels, w, &mut combining)?
                     } else {
                         trees::write(path, ctx, &mut sel, &mut labels, w, &mut combining)?

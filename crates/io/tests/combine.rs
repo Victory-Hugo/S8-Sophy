@@ -514,3 +514,103 @@ fn rounding_is_per_chain_never_on_the_pool() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn verified_numeric_rows_match_the_general_decoder_and_keep_provenance() -> Result<()> {
+    use std::io::Write;
+    let dir = tempdir()?;
+    let a = dir.path().join("a.log");
+    let b = dir.path().join("b.log.gz");
+    let c = dir.path().join("c.log");
+    let d = dir.path().join("d.log");
+    let header = "state\tx\ty\tz\r\n";
+    let mut number = header.to_owned();
+    let mut other = header.replace("state", "Sample");
+    let begin = 9_007_199_254_740_993i128;
+    for i in 0..101i128 {
+        number.push_str(&format!(
+            "{}\t-{i}.\t.{i}\t+{i}.1234567890123456789\r\n",
+            begin + i * 413
+        ));
+        other.push_str(&format!(
+            "{}\t+{i}\t-{i}.12\t0.1234567891234567890\n",
+            i * 413
+        ));
+    }
+    fs::write(&a, number.trim_end())?;
+    let mut zip = flate2::write::GzEncoder::new(fs::File::create(&b)?, flate2::Compression::fast());
+    zip.write_all(other.as_bytes())?;
+    zip.finish()?;
+    // Reordered values and uncommon records must take the generic path.
+    fs::write(&c, "state\tz\ty\tx\n0\t1\t2\t3\n413\t5\t6\t7\n")?;
+    fs::write(
+        &d,
+        "state\tx\ty\tz\n0\t-1e-3\tNA\t+3\n# split\nstate\tx\ty\tz\n413\t\t0.5\t2\n",
+    )?;
+    for compat in [Compat::Sophy, Compat::Beastx, Compat::Beast2] {
+        let mut r = with(req(&[&a, &b, &c, &d]), &[("renumber", "true")]);
+        r.burnin = Some(Burnin::Percent(15));
+        r.compat = compat;
+        r.thin = 3;
+        let mut reference = None;
+        for threads in [1, 2, 4] {
+            let m = dir.path().join(format!("{compat}-{threads}.tsv"));
+            r.threads = threads;
+            r.options.insert("audit".into(), m.to_str().unwrap().into());
+            let out = execute(&r)?;
+            let data = (out, fs::read(m)?);
+            if let Some(first) = &reference {
+                assert_eq!(&data, first)
+            } else {
+                reference = Some(data)
+            }
+        }
+    }
+    let mut invalid = req(&[&a, &d]);
+    invalid.burnin = Some(Burnin::Percent(15));
+    for bad in [
+        "0\t1\t1\tlabel\n",
+        "0\t1.0\t2.0\n",
+        "99999999999999999999999999999999999999999\t1\t2\t3\n",
+        "0\t1\t2\t3\n0\t1\t2\t3\n",
+    ] {
+        fs::write(&d, format!("{header}{bad}"))?;
+        for n in [1, 2] {
+            invalid.threads = n;
+            assert!(execute(&invalid).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn log_worker_oversize_retry_does_not_duplicate_progress() -> Result<()> {
+    let d = tempdir()?;
+    let a = d.path().join("wide.log");
+    let mut data = String::from("state\tx\n");
+    for i in 0..8193 {
+        data.push_str(&format!("{i}\t{i}.0\n"))
+    }
+    data.push_str(&format!("8193\t0.{}\n", "0".repeat((2 << 20) + 1)));
+    fs::write(&a, data)?;
+    let mut r = with(req(&[&a, &a]), &[("renumber", "true")]);
+    r.threads = 2;
+    r.burnin = Some(Burnin::Percent(10));
+    r.memory_limit = 16 << 20;
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    let c = Context {
+        progress: Some(tx),
+        ..Context::default()
+    };
+    let mut parallel = vec![];
+    run(&r, &c, &mut parallel)?;
+    let calls: Vec<_> = rx
+        .try_iter()
+        .filter(|e| e.stage == "index records")
+        .map(|e| e.done)
+        .collect();
+    assert_eq!(calls, [8192, 16384, 16388]);
+    r.threads = 1;
+    assert_eq!(execute(&r)?.as_bytes(), parallel);
+    Ok(())
+}
