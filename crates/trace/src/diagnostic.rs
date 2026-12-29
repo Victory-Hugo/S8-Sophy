@@ -81,7 +81,15 @@ fn constant(x: &[f64]) -> bool {
 
 /// Compute R-hat and optionally autocorrelation ESS on a split matrix, in
 /// column-major order. Using the common 1/N covariance denominator is critical.
-fn evaluate(mut x: Vec<f64>, n: usize, need_ess: bool) -> (Option<f64>, Option<f64>) {
+fn evaluate(x: Vec<f64>, n: usize, need_ess: bool) -> (Option<f64>, Option<f64>) {
+    evaluate_inner(x, n, need_ess, true)
+}
+fn evaluate_inner(
+    mut x: Vec<f64>,
+    n: usize,
+    need_ess: bool,
+    use_fft: bool,
+) -> (Option<f64>, Option<f64>) {
     if constant(&x) {
         return (None, None);
     }
@@ -103,21 +111,28 @@ fn evaluate(mut x: Vec<f64>, n: usize, need_ess: bool) -> (Option<f64>, Option<f
     if !need_ess || n < 3 || !total.is_finite() || total <= 0. || within == 0. {
         return (rhat, None);
     }
+    let normalize = |s: f64| 1. - (within - s / size) / total;
+    let direct = |lag: usize| {
+        normalize(
+            x.chunks_exact(n)
+                .map(|chain| crate::fft::dot(&chain[..n - lag], &chain[lag..]))
+                .sum(),
+        )
+    };
     let mut fft: Option<Vec<f64>> = None;
     let mut rho = |lag: usize| {
         // Avoid a transform if the positive sequence stops after the first lags.
-        if lag >= 64 && n >= 1024 && fft.is_none() {
+        if use_fft && lag >= 64 && n >= 1024 && fft.is_none() {
             fft = Some(crate::fft::pooled_covariance(&x, n));
         }
-        let s = match &fft {
-            Some(terms) => terms[lag],
-            None => x
-                .chunks_exact(n)
-                .map(|chain| crate::fft::dot(&chain[..n - lag], &chain[lag..]))
-                .sum(),
-        };
-        1. - (within - s / size) / total
+        match &fft {
+            Some(terms) => normalize(terms[lag]),
+            None => direct(lag),
+        }
     };
+    // Small FFT roundoff can flip the sign of a nearly cancelling pair and
+    // change every following term. Recompute such decisions directly.
+    let sign_guard = 64. * f64::EPSILON * (n as f64).log2().ceil() * (1. + within / total);
     // Geyer's initial positive sequence, monotone in adjacent-pair sums. The
     // last unpaired positive even lag contributes once, not twice.
     let mut pair = 1. + rho(1);
@@ -129,8 +144,13 @@ fn evaluate(mut x: Vec<f64>, n: usize, need_ess: bool) -> (Option<f64>, Option<f
         sum += pair.min(previous);
         previous = previous.min(pair);
         t += 2;
-        let even = rho(t);
+        let mut even = rho(t);
         pair = even + rho(t + 1);
+        if use_fft && t >= 64 && n >= 1024 && (pair.abs() <= sign_guard || even.abs() <= sign_guard)
+        {
+            even = direct(t);
+            pair = even + direct(t + 1);
+        }
         last = even.max(0.);
     }
     // posterior 1.8.1's short-chain case uses the lag-zero coefficient in
@@ -300,6 +320,23 @@ mod tests {
                     (v.unwrap() / expected - 1.).abs() < 1e-9,
                     "{n}, {d:?}, {expected}"
                 )
+            }
+        }
+    }
+
+    #[test]
+    fn fft_and_direct_cutoff_agree_for_short_periods_and_long_tails() {
+        for n in [1024, 1025, 2049] {
+            for cycle in [5.5, 2.25, 3., 512., 513., 4096.] {
+                let v: Vec<_> = (0..n * 4)
+                    .map(|j| ((j % n) as f64 * 2. * PI / cycle).cos() + (j / n) as f64 * 0.0001)
+                    .collect();
+                let direct = super::evaluate_inner(v.clone(), n, true, false);
+                let fft = super::evaluate_inner(v, n, true, true);
+                assert_eq!(direct.0, fft.0);
+                assert!(
+                    (direct.1.unwrap() - fft.1.unwrap()).abs() <= 1e-10 * direct.1.unwrap().max(1.)
+                );
             }
         }
     }

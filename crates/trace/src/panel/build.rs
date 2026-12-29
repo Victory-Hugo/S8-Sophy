@@ -53,6 +53,48 @@ fn bounds(values: &[f64], profile: Compat, interval: bool) -> Bounds {
     }
 }
 
+/// The default estimates view needs no second sort, so exact column
+/// projections can build the same panel after releasing each raw column.
+fn estimate<'a>(
+    profile: Compat,
+    chain: usize,
+    name: &str,
+    row: &Value,
+    ordinal: usize,
+) -> Result<Layer<'a>> {
+    let get = |k: &str| {
+        row[k]
+            .as_f64()
+            .with_context(|| format!("non-finite estimate {k} for {name}"))
+    };
+    let b = Bounds {
+        min: get("min")?,
+        low: row["hpd95"][0]
+            .as_f64()
+            .context("missing lower HPD endpoint")?,
+        mean: get("mean")?,
+        median: get("median")?,
+        high: row["hpd95"][1]
+            .as_f64()
+            .context("missing upper HPD endpoint")?,
+        max: get("max")?,
+    };
+    let total = row["count"].as_u64().unwrap_or_default() as usize;
+    let mut d = Datum::point(
+        ordinal as f64,
+        if profile == Compat::Tracer {
+            b.mean
+        } else {
+            b.median
+        },
+    );
+    d.count = Some(total);
+    let mut layer = Layer::new(chain, name, "interval", vec![d]);
+    layer.bounds = Some(b);
+    layer.total = total;
+    Ok(layer)
+}
+
 fn distribution<'a>(
     r: &Request,
     chain: usize,
@@ -60,7 +102,13 @@ fn distribution<'a>(
     method: &str,
     values: &[f64],
     ordinal: usize,
+    budget: u64,
 ) -> Result<Layer<'a>> {
+    let storage = (values.len() as u64).saturating_mul(16);
+    ensure!(
+        storage <= budget,
+        "distribution workspace exceeds memory limit"
+    );
     ensure!(!values.is_empty(), "distribution has no observations");
     let b = bounds(values, r.compat, matches!(method, "interval" | "violin"));
     let mut layer = if matches!(method, "box" | "interval") {
@@ -88,10 +136,15 @@ fn distribution<'a>(
         let (kind, curve) = match method {
             "histogram" | "frequency" => (
                 "histogram",
-                density::histogram(values, r, if method == "frequency" { 50 } else { 100 })?,
+                density::histogram(
+                    values,
+                    r,
+                    if method == "frequency" { 50 } else { 100 },
+                    budget,
+                )?,
             ),
-            "kde" | "density" => ("kde", density::gaussian(values, r, false)?),
-            "violin" => ("violin", density::gaussian(values, r, true)?),
+            "kde" | "density" => ("kde", density::gaussian(values, r, false, budget)?),
+            "violin" => ("violin", density::gaussian(values, r, true, budget)?),
             _ => bail!("invalid distribution style {method}"),
         };
         let mut points = Vec::with_capacity(curve.points.len());
@@ -292,6 +345,13 @@ fn joint<'a>(
                         .push(value);
                 }
             }
+            let mut remaining = limit
+                .checked_sub(
+                    (f.rows() as u64).saturating_mul(16)
+                        + (groups.len() as u64).saturating_mul(128),
+                )
+                .context("grouped samples exceed memory limit")?;
+            let mut charged = layers.len();
             for (key, values) in groups {
                 ctx.check()?;
                 let label = c.label(key as f64);
@@ -302,10 +362,12 @@ fn joint<'a>(
                     r.opt("group-style").unwrap_or("box"),
                     &values,
                     layers.len(),
+                    remaining,
                 )?;
                 layer.label = format!("{} · {} | {} = {}", f.chain, v.name, c.name, label);
                 layer.group = Some(label);
-                layers.push(layer)
+                layers.push(layer);
+                charge(layers, &mut charged, &mut remaining)?;
             }
         }
         "scatter" => {
@@ -389,7 +451,8 @@ pub(super) fn layers<'a>(
         .unwrap_or(0);
     let mut remaining = r
         .memory_limit
-        .saturating_sub(frames.iter().map(Frame::memory).sum::<u64>());
+        .saturating_sub(frames.iter().map(Frame::memory).sum::<u64>())
+        .saturating_sub(crate::report::output_bytes(rows));
     let mut charged = 0;
     let multi = rows.len() > 1;
     for f in frames {
@@ -449,9 +512,20 @@ pub(super) fn layers<'a>(
                         } else {
                             panel
                         };
-                        let values = c.clean(f.start);
-                        let mut layer =
-                            distribution(r, f.chain, &c.name, style, &values, layers.len())?;
+                        let mut layer = if style == "interval" {
+                            estimate(r.compat, f.chain, &c.name, v, layers.len())?
+                        } else {
+                            let values = c.clean(f.start);
+                            distribution(
+                                r,
+                                f.chain,
+                                &c.name,
+                                style,
+                                &values,
+                                layers.len(),
+                                remaining,
+                            )?
+                        };
                         if c.kind == Kind::Time {
                             layer.unit = "decimal year".into();
                         }
@@ -474,29 +548,23 @@ pub(super) fn layers<'a>(
     {
         for (i, c) in frames[0].columns.iter().enumerate() {
             let v = &rows[index + i];
-            let mut l = if c.categorical() {
+            let mut l = if c.categorical()
+                || (matches!(panel, "estimates" | "density") && v["frequencies"].is_array())
+            {
                 categorical(0, &c.name, v)?
+            } else if matches!(panel, "estimates" | "interval") {
+                estimate(r.compat, 0, &c.name, v, layers.len())?
             } else {
                 let values: Vec<f64> = frames
                     .iter()
                     .flat_map(|f| f.columns[i].data[f.start..].iter().copied())
                     .filter(|x| x.is_finite())
                     .collect();
-                distribution(
-                    r,
-                    0,
-                    &c.name,
-                    if panel == "estimates" {
-                        "interval"
-                    } else {
-                        panel
-                    },
-                    &values,
-                    layers.len(),
-                )?
+                distribution(r, 0, &c.name, panel, &values, layers.len(), remaining)?
             };
             l.label = format!("Combined · {}", c.name);
             layers.push(l);
+            charge(&layers, &mut charged, &mut remaining)?;
         }
     }
     charge(&layers, &mut charged, &mut remaining)?;

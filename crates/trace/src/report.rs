@@ -213,10 +213,14 @@ fn combine_parameter(r: &Request, ctx: &Context, frames: &[Frame], k: usize) -> 
         "combined parameter {} has no valid values",
         first.name
     );
-    let mut row = json!({"column":first.name,"kind":first.kind,"chain":0,"combined":true,"count":merged.data.len(),"compat":r.compat,"compat_version":crate::version(r.compat),"filter":r.opt("filter")});
-    if merged.categorical() {
+    if first.kind == Kind::Integer && frames.iter().any(|f| f.columns[k].kind != Kind::Integer) {
+        merged.kind = Kind::Real;
+    }
+    let mut row = json!({"column":first.name,"kind":merged.kind,"chain":0,"combined":true,"count":merged.data.len(),"compat":r.compat,"compat_version":crate::version(r.compat),"filter":r.opt("filter")});
+    if merged.categorical() || merged.kind == Kind::Integer {
         extend(&mut row, frequencies(&merged, &merged.data)?)
-    } else {
+    }
+    if !merged.categorical() {
         extend(
             &mut row,
             serde_json::to_value(
@@ -225,6 +229,52 @@ fn combine_parameter(r: &Request, ctx: &Context, frames: &[Frame], k: usize) -> 
         )
     }
     Ok(row)
+}
+
+/// Upper estimate for tables still alive during column projection and
+/// figure construction. Include all previously charged rows, including the
+/// grouped and combined panels.
+pub(crate) fn output_bytes(rows: &[Value]) -> u64 {
+    let mut sum = 0u64;
+    for row in rows {
+        let length = |key: &str| row[key].as_array().map_or(0, |v| v.len() as u64);
+        sum = sum.saturating_add(8192).saturating_add(
+            1024u64.saturating_mul(length("frequencies").saturating_add(length("acf"))),
+        );
+        if let Some(series) = row["diagnostic_series"].as_array() {
+            let n = series
+                .first()
+                .and_then(|p| p["ess"].as_array())
+                .map_or(0, |v| v.len() as u64);
+            sum = sum.saturating_add((series.len() as u64).saturating_mul(2048 + 256 * n));
+        }
+    }
+    sum
+}
+
+fn diagnostic_bytes(frames: &[Frame], delta: i128) -> Result<u64> {
+    ensure!(delta > 0, "diagnostic-step must be positive");
+    let first = frames.iter().map(|f| f.selected()[0]).max().unwrap();
+    let end = frames
+        .iter()
+        .map(|f| *f.states.last().unwrap())
+        .min()
+        .unwrap();
+    ensure!(first <= end, "chains have no overlapping states");
+    let steps = end
+        .abs_diff(first)
+        .div_ceil(delta as u128)
+        .saturating_add(1);
+    let slots = frames[0]
+        .columns
+        .iter()
+        .filter(|c| !c.categorical())
+        .count() as u128;
+    let bytes = steps
+        .saturating_mul(slots)
+        .saturating_mul(2048 + 256 * frames.len() as u128);
+    u64::try_from(bytes)
+        .context("diagnostic series exceeds address space; increase diagnostic-step")
 }
 
 pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<Vec<Value>> {
@@ -244,11 +294,31 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
     } else {
         0
     };
+    if let Some(delta) = r.opt("diagnostic-step") {
+        remaining = remaining
+            .checked_sub(diagnostic_bytes(frames, delta.parse()?)?)
+            .context("diagnostic series exceeds memory budget; increase diagnostic-step")?;
+    }
     for &(f, c) in &tasks {
         let categories = if c.categorical() {
             c.codes.len()
         } else if c.kind == Kind::Integer {
-            c.data.len().min(200)
+            if r.opt("types").is_some() {
+                let mut unique = std::collections::HashSet::new();
+                for &x in &c.data[f.start..] {
+                    if x.is_finite() && unique.insert(x as i64) {
+                        ensure!(
+                            (unique.len() as u64).saturating_mul(1024) <= remaining,
+                            "memory budget exceeded by integer frequencies in {}",
+                            c.name
+                        );
+                    }
+                }
+                unique.len()
+            } else {
+                // Automatic integer inference is limited to 200 levels.
+                c.data.len().min(200)
+            }
         } else {
             0
         };
@@ -258,6 +328,11 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
             categories.saturating_add(lags.min(f.rows()))
         };
         let reserve = 8192u64.saturating_add((extra as u64).saturating_mul(1024));
+        let reserve = if r.flag("combined") {
+            reserve.saturating_mul(2)
+        } else {
+            reserve
+        };
         remaining = remaining
             .checked_sub(reserve)
             .context("memory budget exceeded by parameter tables")?;
