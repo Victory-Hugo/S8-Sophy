@@ -212,6 +212,15 @@ class Check:
                     key=k.replace(".0","_low").replace(".1","_high")
                     self.compare(case,k,select(row,k),float(t[key]))
         self.compare("gui","reload",digest(folder/"reloaded.tsv"),digest(folder/"explicit.tsv"))
+        self.compare("gui","clear filters",digest(folder/"cleared.tsv"),digest(folder/"explicit.tsv"))
+        filtered=self.rust("gui-conditional","tracer",[log],"--burnin-states","0","--filter","theta=23..26")
+        with (folder/"filtered.tsv").open() as stream:
+            ref=list(csv.DictReader(stream,delimiter="\t"))
+        for actual,reference in zip(filtered,ref):
+            if reference["type"]!="real":continue
+            case="gui.filter."+reference["column"]
+            self.compare(case,"mean",actual["mean"],float(reference["mean"]))
+            self.compare(case,"count",actual["count"],int(reference["count"]),True)
         self.compare("gui","trace table",digest(folder/"single-3.tsv"),digest(folder/"table.tsv"))
         with open(folder/"ui.tsv") as f:events=list(csv.DictReader(f,delimiter="\t"))
         for phase in ("single","paired","multiple","combined","temporal","removed","empty"):
@@ -221,6 +230,38 @@ class Check:
                 self.observations.append(f'Tracer {e["phase"]} data-table export: {e["details"]}')
         raw=(folder/"raw.tsv").read_text().splitlines()
         if len(raw)!=91:self.observations.append(f"Tracer raw export retained {len(raw)-1} of 90 draws (step 1000).")
+    def panels(self):
+        log=self.root/"ui.log"
+        for panel,columns,file in [
+            ("kde",["theta"],"single-1.tsv"),("histogram",["theta"],"Histogram-1.tsv"),
+            ("violin",["theta"],"Violin-1.tsv"),("bar",["category"],"category-1.tsv"),
+            ("trace",["theta"],"single-3.tsv"),("scatter",["theta","beta"],"paired-2.tsv"),
+            ("bubble",["integer","category"],"discrete-2.tsv")]:
+            tag="panel-"+panel
+            dest=self.root/(tag+".tsv")
+            flags=["--burnin-states","0","--panel",panel,"--panel-data",dest,
+                   "--svg",self.root/(tag+".svg"),"--pdf",self.root/(tag+".pdf")]
+            for c in columns:flags+=["--column",c]
+            self.rust(tag,"tracer",[log],*flags)
+            with (self.root/"ui"/file).open() as src:
+                ref=list(csv.reader(src,delimiter="\t"))[1:]
+            with dest.open() as src:
+                actual=list(csv.DictReader(src,delimiter="\t"))
+            if panel=="scatter":
+                # Tracer's default ESS-limited display picks floor(n / k) steps.
+                # The exact export in Sophy contains every paired observation.
+                actual=[actual[i*(len(actual)//len(ref))] for i in range(len(ref))]
+            self.compare(tag,"points",len(actual),len(ref),True)
+            for i,(row,pair) in enumerate(zip(actual,ref)):
+                for k,value in zip(["x","y"],pair):
+                    self.compare(f"{tag}.{i}",k,float(row[k]),float(value))
+                if panel=="bubble":
+                    a,b=map(float,pair)
+                    exact=sum(i%4==a and i%3==b for i in range(90))
+                    self.compare(f"{tag}.{i}","frequency",int(row["count"]),exact,True)
+            self.run(tag+"-fonts",["pdffonts",self.root/(tag+".pdf")])
+            extracted=self.run(tag+"-text",["pdftotext",self.root/(tag+".pdf"),"-"])
+            self.compare(tag,"extractable text","Sophy" in extracted,True)
     def execute(self):
         self.run("compile-x",[self.jdk/"javac","-d",self.classes,"-cp",os.pathsep.join(map(str,[self.x,*self.fx])),"tools/trace_Probe.java"])
         self.run("compile-ui",[self.jdk/"javac","-d",self.classes,"-cp",self.tracer,"tools/trace_Tracer.java"])
@@ -229,6 +270,7 @@ class Check:
         self.cli()
         self.posterior(groups)
         self.gui()
+        self.panels()
     def save(self):
         write_tsv(self.root/"commands.tsv",["case","command","exit","stdout_sha256","stderr_sha256"],self.cmds)
         write_tsv(self.root/"differences.tsv",["case","field","sophy","reference","absolute_error","threshold","status"],self.diffs)

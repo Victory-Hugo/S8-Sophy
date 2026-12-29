@@ -33,6 +33,8 @@ struct History {
     filter: Option<String>,
     warnings: Vec<&'static str>,
     points: Vec<Point>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview: Option<serde_json::Value>,
 }
 
 fn tsv(histories: &[History], w: &mut dyn Write) -> Result<()> {
@@ -294,6 +296,7 @@ impl Selection<'_> {
             filter: r.opt("filter").map(str::to_owned),
             warnings,
             points,
+            preview: None,
         })
     }
 }
@@ -409,6 +412,39 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
         }
     }
     ctx.check()?;
+    if ["preview-width", "svg", "pdf"]
+        .iter()
+        .any(|key| r.opt(key).is_some())
+    {
+        use crate::panel::{Datum, Layer};
+        let mean = r.opt("center") == Some("mean");
+        let layers = histories
+            .iter()
+            .map(|h| {
+                let dots = h
+                    .points
+                    .iter()
+                    .map(|p| Datum {
+                        x: p.time,
+                        y: (if mean { p.mean } else { p.median.or(p.mean) }).unwrap_or(f64::NAN),
+                        count: Some(p.count),
+                        lower: p.lower,
+                        upper: p.upper,
+                        ..Datum::default()
+                    })
+                    .collect();
+                let mut l = Layer::new(h.chain, &h.model, "demography", dots);
+                l.unit = h.unit.into();
+                l.root = h
+                    .root
+                    .as_ref()
+                    .map(|v| [v.hpd95[0], v.median, v.mean, v.hpd95[1]].map(|z| h.grid.time(z)));
+                l
+            })
+            .collect::<Vec<_>>();
+        crate::panel::draw(r, ctx, "demography", &layers)?;
+        histories[0].preview = Some(crate::panel::preview(r, &layers)?);
+    }
     export::traces(r, ctx, frames)?;
     if let Some(path) = r.opt("panel-data") {
         sophy_model::atomic(Path::new(path), |o| tsv(&histories, o))?;

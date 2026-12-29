@@ -14,3 +14,5 @@ rayon.workspace = true
 tempfile.workspace = true
 libm = "0.2.16"
 rustfft = "6.4.1"
+svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
+ttf-parser = "0.25"

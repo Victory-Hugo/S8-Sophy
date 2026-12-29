@@ -2,10 +2,12 @@
 mod batch;
 mod data;
 mod demography;
+mod density;
 mod diagnostic;
 mod export;
 mod fft;
 mod numeric;
+mod panel;
 mod report;
 mod stats;
 use anyhow::{Result, ensure};
@@ -231,7 +233,89 @@ pub const SPECS: &[Spec] = &[
         "PATH",
         "Write the exact panel table as UTF-8 TSV",
     ),
-    Spec::new("panel", "NAME", "Estimates or acf"),
+    Spec::new(
+        "panel",
+        "NAME",
+        "estimates, interval, trace, acf, density, kde, histogram, violin, box, bar, joint, scatter, bubble, group, correlation, diagnostics",
+    ),
+    Spec::new(
+        "pdf",
+        "PATH",
+        "Save the panel as a vector PDF with embedded fonts",
+    ),
+    Spec::new("svg", "PATH", "Save the panel as editable SVG"),
+    Spec::new(
+        "plot-font",
+        "FILE",
+        "Additional TrueType or OpenType font for missing glyphs",
+    ),
+    Spec::new("title", "TITLE", "Chart title"),
+    Spec::new("x-range", "MIN..MAX", "Visible horizontal bounds"),
+    Spec::new("y-range", "MIN..MAX", "Visible vertical bounds"),
+    Spec::new(
+        "style",
+        "MARK",
+        "Line or points on traces, cross or points on scatter plots",
+    ),
+    Spec::new("group-by", "KEY", "Colour by trace (default), file or both"),
+    Spec::new(
+        "group-style",
+        "STYLE",
+        "Interval and grouped distributions as box, violin or interval",
+    ),
+    Spec::new(
+        "legend",
+        "POSITION",
+        "none, top, top-right, right, bottom-right, bottom, bottom-left, left, top-left",
+    ),
+    Spec::new("translucent", "", "Translucent scatter markers"),
+    Spec::new("show-points", "", "Draw paired points on correlation cells"),
+    Spec::new(
+        "hide-burnin",
+        "",
+        "Hide discarded prefix in the Tracer trace panel",
+    ),
+    Spec::new(
+        "sample-only",
+        "",
+        "Limit preview to at most 500 points per layer",
+    ),
+    Spec::new(
+        "sample",
+        "N",
+        "Maximum points per layer in preview only, at least 4",
+    ),
+    Spec::new(
+        "preview-width",
+        "N",
+        "Requested preview points per layer, at least 4",
+    ),
+    Spec::new("relative", "", "Scale density or histogram peak to one"),
+    Spec::new(
+        "bandwidth",
+        "H",
+        "Positive Gaussian kernel bandwidth in parameter units",
+    ),
+    Spec::new(
+        "density-grid",
+        "N",
+        "KDE convolution grid, powers of two in 64..65536, default 512",
+    ),
+    Spec::new(
+        "metric",
+        "NAME",
+        "Diagnostic panel rhat, rhat_rank, rhat_folded, ess, ess_bulk, ess_tail, ess_mean or mcse_mean",
+    ),
+    Spec::new(
+        "center",
+        "STAT",
+        "Temporal summary mean or median (default)",
+    ),
+    Spec::new(
+        "solid-interval",
+        "",
+        "Fill the credible interval for demographic layers",
+    ),
     Spec::new(
         "lags",
         "N",
@@ -281,9 +365,48 @@ fn validate(r: &Request) -> Result<()> {
         "specify both runtime-seconds and runtime-source"
     );
     ensure!(
-        matches!(r.opt("panel"), None | Some("estimates" | "acf")),
+        r.opt("panel").is_none_or(|p| panel::NAMES.contains(&p)),
         "unknown panel"
     );
+    ensure!(
+        !r.flag("hide-burnin") || !r.flag("display-burnin"),
+        "choose hide-burnin or display-burnin"
+    );
+    for (k, allowed) in [
+        ("style", &["line", "points", "cross"][..]),
+        ("group-by", &["trace", "file", "both"]),
+        ("group-style", &["box", "violin", "interval"]),
+        (
+            "legend",
+            &[
+                "none",
+                "top",
+                "top-right",
+                "right",
+                "bottom-right",
+                "bottom",
+                "bottom-left",
+                "left",
+                "top-left",
+            ],
+        ),
+        (
+            "metric",
+            &[
+                "rhat",
+                "rhat_rank",
+                "rhat_folded",
+                "ess",
+                "ess_bulk",
+                "ess_tail",
+                "ess_mean",
+                "mcse_mean",
+            ],
+        ),
+        ("center", &["median", "mean"]),
+    ] {
+        ensure!(r.opt(k).is_none_or(|v| allowed.contains(&v)), "invalid {k}");
+    }
     let mut outputs = std::collections::HashSet::new();
     if let Some(o) = &r.output {
         outputs.insert(o.as_path());
@@ -324,7 +447,8 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
             "one elapsed time per chain required"
         );
     }
-    let rows = report::summaries(r, ctx, &frames)?;
+    let mut rows = report::summaries(r, ctx, &frames)?;
+    panel::run(r, ctx, &frames, &mut rows)?;
     ctx.check()?;
     export::traces(r, ctx, &frames)?;
     export::write(r, &frames, &rows, w)
