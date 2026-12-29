@@ -89,6 +89,17 @@ fn attributes(w: &mut dyn Write, fields: &Fields, compat: Compat) -> Result<()> 
     }
     Ok(())
 }
+pub(crate) fn native_bytes(fields: &Summary, root: bool, compat: Compat) -> Result<Vec<u8>> {
+    let mut data = vec![u8::from(
+        !root || compat == Compat::Beast2 || !fields.edge_attributes.is_empty(),
+    )];
+    attributes(&mut data, &fields.attributes, compat)?;
+    if data[0] != 0 {
+        data.push(b':');
+        attributes(&mut data, &fields.edge_attributes, compat)?;
+    }
+    Ok(data)
+}
 fn nexus(
     cat: &Catalog,
     target: &Target,
@@ -162,11 +173,17 @@ fn nexus(
                 taxon(w, &node.label)?;
             }
         }
-        let fields = &annotations.values[i];
-        attributes(w, &fields.attributes, opt.compat)?;
-        if i != root || opt.compat == Compat::Beast2 || !fields.edge_attributes.is_empty() {
-            w.write_all(b":")?;
-            attributes(w, &fields.edge_attributes, opt.compat)?;
+        let bytes = if annotations.values.native {
+            annotations.values.bytes(i)?
+        } else {
+            std::borrow::Cow::Owned(native_bytes(
+                &annotations.values.summary(i)?,
+                i == root,
+                opt.compat,
+            )?)
+        };
+        w.write_all(&bytes[1..])?;
+        if bytes[0] != 0 {
             real(w, node.length)?;
         }
     }
@@ -195,7 +212,7 @@ struct Row<'a> {
     height: Option<f64>,
     length: Option<f64>,
     #[serde(flatten)]
-    summary: Option<&'a Summary>,
+    summary: Option<Summary>,
 }
 #[derive(Serialize)]
 pub(crate) struct Comparison {
@@ -233,7 +250,7 @@ pub(crate) struct Export<'a> {
     pub comparison: Option<Comparison>,
 }
 impl Export<'_> {
-    fn rows(&self) -> impl Iterator<Item = Row<'_>> {
+    fn rows(&self) -> impl Iterator<Item = Result<Row<'_>>> {
         let cat = self.cat;
         let ann = self.annotations;
         let compact = self.opt.compact;
@@ -244,7 +261,20 @@ impl Export<'_> {
             if !compact && item.leaf() || item.count == 0 && i.is_none() {
                 return None;
             }
-            Some(Row {
+            let summary = match i {
+                Some(index) => match ann.values.summary(index) {
+                    Ok(mut s) => {
+                        if self.target.tree.nodes[index].length < 0. {
+                            s.warnings
+                                .push("negative branch after height assignment".into());
+                        }
+                        Some(s)
+                    }
+                    Err(e) => return Some(Err(e)),
+                },
+                None => None,
+            };
+            Some(Ok(Row {
                 id,
                 clade: (!compact).then(|| cat.labels(id)),
                 children: (compact && !item.leaf()).then(|| match i {
@@ -273,8 +303,8 @@ impl Export<'_> {
                 on_mcc: self.opt.topology == Topology::Mcc && i.is_some(),
                 height: i.map(|k| self.target.layout.heights[k]),
                 length: i.map(|k| self.target.tree.nodes[k].length),
-                summary: i.map(|k| &ann.values[k]),
-            })
+                summary,
+            }))
         })
     }
     fn tsv(&self, w: &mut dyn Write) -> Result<()> {
@@ -285,6 +315,7 @@ impl Export<'_> {
         let show = |v: Option<f64>| v.map_or_else(|| "NA".into(), |x| x.to_string());
         for r in self.rows() {
             self.plan.ctx.check()?;
+            let r = r?;
             writeln!(
                 w,
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -329,13 +360,7 @@ impl Export<'_> {
                 .filter(|&&id| !self.cat[id].leaf())
                 .map(|&id| self.cat[id].supports(n))
                 .reduce(f64::min);
-            let warnings = a
-                .values
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| !v.warnings.is_empty())
-                .map(|(i, v)| (i, v.warnings.as_slice()))
-                .collect();
+            let warnings = a.warnings.iter().map(|(&k, v)| (k, v.as_slice())).collect();
             let overview = Overview {
                 settings: self.opt,
                 chains: &self.plan.chains,
@@ -357,7 +382,7 @@ impl Export<'_> {
                 reference: self.comparison.as_ref(),
                 passes: self.plan.passes,
                 batches: a.batches,
-                temp_peak_bytes: self.plan.external_peak,
+                temp_peak_bytes: self.plan.external_peak.max(a.peak),
                 index_bytes: self.cat.bytes(),
                 batch_estimate_bytes: a.max_batch_bytes,
                 negative_edges: &a.negative,
@@ -373,7 +398,7 @@ impl Export<'_> {
                 let mut sequence = serializer.serialize_seq(None)?;
                 for row in self.rows() {
                     self.plan.ctx.check()?;
-                    sequence.serialize_element(&row)?;
+                    sequence.serialize_element(&row?)?;
                 }
                 sequence.end()?;
                 writeln!(w)?;

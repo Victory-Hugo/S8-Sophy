@@ -5,15 +5,19 @@ use crate::clades::{Catalog, Id, Lca, NONE};
 use crate::matching::Matcher;
 use crate::options::{Heights, Settings};
 use crate::selection::Plan;
+use crate::storage::{Builder, Summaries};
 use crate::topology::Target;
-use crate::traits::{Observations, Schema, Summary};
+use crate::traits::{Observations, Schema};
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
 use sophy_model::{Compat, Format};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub(crate) struct Annotations {
-    pub values: Vec<Summary>,
+    pub values: Summaries,
+    pub warnings: BTreeMap<usize, Vec<String>>,
+    pub peak: u64,
     pub positions: Vec<Id>,
     pub common: Option<Vec<f64>>,
     pub negative: Vec<usize>,
@@ -92,7 +96,17 @@ pub(crate) fn collect(
     for (i, &id) in target.layout.ids.iter().enumerate() {
         positions[id as usize] = i as Id;
     }
-    let mut values = Vec::with_capacity(node_count);
+    let temp = sophy_model::TempBudget::new(plan.req)?;
+    let mut values = Builder::new(plan.req, node_count, &temp)?;
+    let mut warnings = BTreeMap::<usize, Vec<String>>::new();
+    let native = values.native;
+    let pool = (plan.req.threads > 1 && node_count > 16)
+        .then(|| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(plan.req.threads)
+                .build()
+        })
+        .transpose()?;
     let need_ca = opt.heights == Heights::Ca && !opt.fixed;
     let report_all = !opt.compact
         && !opt.fixed
@@ -171,35 +185,50 @@ pub(crate) fn collect(
             start as u64,
             Some(node_count as u64),
         )?;
-        let reduce = |(j, mut v): (usize, Observations)| {
-            plan.ctx.check()?;
-            let i = j + start;
-            let leaf = target.tree.nodes[i].children.is_empty();
-            v.verify_count(cat[target.layout.ids[i]].count, leaf, opt)?;
-            v.finish(
-                target.layout.heights[i],
-                leaf,
-                i + 1 == node_count,
-                schema.as_ref().unwrap(),
-                opt,
-            )
-        };
-        let summaries = if plan.req.threads > 1 && draws.len() > 16 {
-            draws
-                .into_par_iter()
-                .enumerate()
-                .map(reduce)
-                .collect::<Result<Vec<_>>>()?
-        } else {
-            draws
-                .into_iter()
-                .enumerate()
-                .map(reduce)
-                .collect::<Result<Vec<_>>>()?
-        };
-        for (i, (height, summary)) in batch.nodes.clone().zip(summaries) {
-            target.layout.heights[i] = height;
-            values.push(summary);
+        // Keep at most a small window of completed maps live. Rayon returns
+        // results in index order, independent of worker scheduling.
+        let mut pending = draws.into_iter().enumerate();
+        loop {
+            let chunk = pending.by_ref().take(1024).collect::<Vec<_>>();
+            if chunk.is_empty() {
+                break;
+            }
+            let reduce = |(j, mut v): (usize, Observations)| -> Result<_> {
+                plan.ctx.check()?;
+                let i = j + start;
+                let leaf = target.tree.nodes[i].children.is_empty();
+                v.verify_count(cat[target.layout.ids[i]].count, leaf, opt)?;
+                let (height, summary) = v.finish(
+                    target.layout.heights[i],
+                    leaf,
+                    i + 1 == node_count,
+                    schema.as_ref().unwrap(),
+                    opt,
+                )?;
+                let bytes = if native {
+                    crate::export::native_bytes(&summary, i + 1 == node_count, opt.compat)?
+                } else {
+                    serde_json::to_vec(&summary)?
+                };
+                Ok((i, height, bytes, summary.warnings))
+            };
+            let summaries = if let Some(pool) = &pool {
+                pool.install(|| {
+                    chunk
+                        .into_par_iter()
+                        .map(reduce)
+                        .collect::<Result<Vec<_>>>()
+                })?
+            } else {
+                chunk.into_iter().map(reduce).collect::<Result<Vec<_>>>()?
+            };
+            for (i, height, bytes, notes) in summaries {
+                target.layout.heights[i] = height;
+                values.push(bytes)?;
+                if !notes.is_empty() {
+                    warnings.insert(i, notes);
+                }
+            }
         }
     }
     if let Some(sums) = &mut common {
@@ -218,8 +247,9 @@ pub(crate) fn collect(
         node.length = target.layout.branch(i);
         if node.length < 0. {
             negative.push(i);
-            values[i]
-                .warnings
+            warnings
+                .entry(i)
+                .or_default()
                 .push("negative branch after height assignment".into());
         }
     }
@@ -229,7 +259,9 @@ pub(crate) fn collect(
         Some(node_count as u64),
     )?;
     Ok(Annotations {
-        values,
+        values: values.finish()?,
+        warnings,
+        peak: temp.peak(),
         positions,
         common,
         negative,

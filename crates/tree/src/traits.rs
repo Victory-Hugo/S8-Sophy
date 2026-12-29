@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type Fields = BTreeMap<String, Value>;
 
-#[derive(Default, Serialize, Debug)]
+#[derive(Default, Serialize, serde::Deserialize, Debug)]
+#[serde(default)]
 pub(crate) struct Summary {
     pub attributes: Fields,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
