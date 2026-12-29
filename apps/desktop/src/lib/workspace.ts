@@ -26,12 +26,14 @@ export interface Workspace {
   distribution: string
   diagnosticPanel: string
   useAll: boolean
+  combineAll: boolean
+  follow: boolean
 }
 export const initial: Workspace = {
   version: 1, name: "Untitled project", screen: "Dashboard", theme: "system",
   logs: [], trees: [], selected: [], burnin: {percent: 10}, thin: 1, compat: "sophy",
   format: "auto", options: {}, resources: {}, treeAction: "annotate", combineKind: "logs",
-  distribution: "density", diagnosticPanel: "acf", useAll: true,
+  distribution: "density", diagnosticPanel: "acf", useAll: true, combineAll: true, follow: true,
 }
 
 export const names: Record<Compat, string> = {
@@ -85,10 +87,11 @@ export function makeTask(w: Workspace, catalog: Catalog): Task {
   const chain_burnin: Task["chain_burnin"] = {}
   source.forEach((s, i) => { if (s.burnin) chain_burnin[String(i + 1)] = s.burnin })
   const selected = a === "trace" || (a === "analyse" && !w.useAll) || a === "monitor"
+    || (a === "combine" && w.combineKind === "logs" && !w.combineAll)
   return {
     ...catalog.defaults, ...w.resources, version: 1, action: a, compat: w.compat,
     inputs: source.map(s => s.path), input_format: w.format, chain_burnin,
-    burnin: w.burnin, thin: w.thin, columns: selected ? w.selected : [],
+    burnin: w.burnin, thin: w.thin, columns: selected && !options.tag ? w.selected : [],
     output: null, format: "json", options,
   }
 }

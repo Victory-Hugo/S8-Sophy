@@ -6,7 +6,6 @@ export function display(value: unknown, compact = true): string {
   return String(value)
 }
 export const number = new Intl.NumberFormat("en-US")
-export const short = (v: number) => Number(v.toPrecision(4)).toString()
 export function bytes(n: number) {
   return n < 1024 ? n + " B" : n < 2 ** 20 ? (n / 1024).toFixed(1) + " KiB" : (n / (2 ** 20)).toFixed(1) + " MiB"
 }

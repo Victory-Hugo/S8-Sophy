@@ -2,11 +2,13 @@ import { create } from "zustand"
 import { engine, type Catalog, type Job, type Mode, type Page, type Task } from "./engine"
 import { action, amendOption, guessKind, initial, type Kind, type Source, type Workspace } from "./workspace"
 
-export type Modal = "paths" | "export" | "command" | "help" | null
+export type Modal = "paths" | "export" | "command" | "help" | "options" | "save" | "open" | "new" | null
 interface State {
   catalog?: Catalog
   w: Workspace
   inspector: boolean
+  publication: boolean
+  forcedKind?: Kind
   rail: boolean
   nav: boolean
   modal: Modal
@@ -23,14 +25,17 @@ interface State {
 }
 
 export const useApp = create<State>(() => ({
-  w: initial, inspector: true, rail: true, nav: true,
+  w: initial, inspector: true, publication: false, rail: true, nav: true,
   modal: null, error: "", notice: "", host: "", pending: false, paused: false,
   page: 0, reload: 0,
 }))
 export const update = useApp.setState
 export const get = useApp.getState
 export const change = (patch: Partial<Workspace>) =>
-  update(s => ({ w: { ...s.w, ...patch } }))
+  update(s => ({
+    w: { ...s.w, ...patch },
+    ...(patch.screen && patch.screen !== s.w.screen ? {publication: false, error: "", notice: ""} : {}),
+  }))
 export const setOption = (name: string, value: string) => {
   const { w } = get()
   change({options: amendOption(w, action(w), name, value)})
@@ -114,8 +119,9 @@ function nextTick(ms: number) {
     wake = clear
   })
 }
-export function run(task: Task, mode: Mode = "preview", snapshot?: {id: number; output: string}) {
-  if (!snapshot) stop(mode !== "export")
+export function run(task: Task, mode: Mode = "preview", variant?: "render" | {id: number; output: string; generation: number}) {
+  if (!variant || variant === "render") stop(mode !== "export")
+  else wake?.()
   const ticket = ++token
   update({mode, pending: true, paused: false, error: "", notice: ""})
   const failed = (err: unknown) => {
@@ -129,6 +135,10 @@ export function run(task: Task, mode: Mode = "preview", snapshot?: {id: number; 
   const poll = async (id: number) => {
     let generation: number | undefined
     while (ticket === token) {
+      if (get().paused && get().job?.status === "watching") {
+        await nextTick(200)
+        continue
+      }
       const job = await engine.poll(id)
       if (ticket !== token) return
       const done = !["running", "watching"].includes(job.status)
@@ -139,7 +149,7 @@ export function run(task: Task, mode: Mode = "preview", snapshot?: {id: number; 
       if (job.status === "written") return update({notice: "Export complete"})
       if ((job.status === "ready" || job.status === "watching") && job.pages > 0 &&
         generation !== job.generation && !get().paused) {
-        await readPage(0, id)
+        await readPage(Math.min(get().page, job.pages - 1), id)
         generation = job.generation
       }
       if (done || ticket !== token) return
@@ -148,7 +158,9 @@ export function run(task: Task, mode: Mode = "preview", snapshot?: {id: number; 
   }
   serial = serial.then(async () => {
     if (ticket !== token) return
-    const {id} = snapshot ? await engine.snapshot(snapshot.id, snapshot.output) : await engine.start(task, mode)
+    const {id} = variant === "render" ? await engine.render(task)
+      : variant ? await engine.snapshot(variant.id, variant.output, variant.generation)
+      : await engine.start(task, mode)
     if (ticket !== token) {
       await engine.cancel(id).catch(() => {})
       return

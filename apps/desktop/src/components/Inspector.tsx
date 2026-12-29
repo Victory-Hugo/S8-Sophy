@@ -1,5 +1,6 @@
 import {useState} from "react"
 import {Plus, SlidersHorizontal, Trash2} from "lucide-react"
+import {Shortcuts} from "./Options"
 import {Input} from "./ui/input"
 import {Field, IconButton} from "./Common"
 import {change, editSource, setOption, useApp} from "@/lib/store"
@@ -9,8 +10,13 @@ import type {Burnin, Compat, InputFormat} from "@/lib/engine"
 
 function Burn({value, set, chain}: {value: Burnin | null; set: (burn: Burnin | null) => void; chain?: boolean}) {
   const [unit, n] = value ? Object.entries(value)[0] : ["", 0]
-  const update = (key: string, val: number) => {
-    if (!Number.isSafeInteger(val) || val < 0 && key !== "states" || key === "percent" && val > 99) return
+  const update = (key: string, val: number | string) => {
+    if (key === "states") {
+      if (/^-?\d+$/.test(String(val))) set({states: String(val)})
+      return
+    }
+    val = Number(val)
+    if (!Number.isSafeInteger(val) || val < 0 || key === "percent" && val > 100) return
     set(key ? {[key]: val} as Burnin : null)
   }
   return <div className="burn">
@@ -21,12 +27,12 @@ function Burn({value, set, chain}: {value: Burnin | null; set: (burn: Burnin | n
         <option value="samples">Samples</option>
         <option value="states">State</option>
       </select>
-      {unit && <Input type="number" className="number" aria-label={chain ? "Chain burn-in" : "Burn-in"} data-testid={chain ? "chain-burn-in" : "burn-in"}
-        value={n} min={unit === "states" ? undefined : 0} max={unit === "percent" ? 99 : undefined}
-        onChange={e => update(unit, Number(e.target.value))}/>}
+      {unit && <Input type={unit === "states" ? "text" : "number"} className="number" aria-label={chain ? "Chain burn-in" : "Burn-in"} data-testid={chain ? "chain-burn-in" : "burn-in"}
+        value={n} min={unit === "states" ? undefined : 0} max={unit === "percent" ? 100 : undefined}
+        onChange={e => update(unit, e.target.value)}/>}
     </div>
     {unit === "percent" && <div className="range">
-      <input type="range" aria-label="Burn-in percent" min="0" max="99" step="1" value={n} onChange={e => update(unit, +e.target.value)}/>
+      <input type="range" aria-label="Burn-in percent" min="0" max="100" step="1" value={n} onChange={e => update(unit, +e.target.value)}/>
       <span>{n}%</span>
     </div>}
   </div>
@@ -89,5 +95,6 @@ export function Inspector() {
         </label>
       </>}
     </section>
+    <Shortcuts/>
   </aside>
 }
