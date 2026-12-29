@@ -180,7 +180,9 @@ if __name__=='__main__':
     parser.add_argument('--trials',type=int,default=5)
     opt=parser.parse_args()
     wanted=opt.case or list(SPECS)
-    assert __debug__ and len(set(wanted))==len(wanted)
+    if not __debug__:
+        sys.exit('validation requires Python assertions, remove -O')
+    assert len(set(wanted))==len(wanted)
     assert 'trace-tracer' not in wanted or os.environ.get('DISPLAY'), 'launch under xvfb-run -a'
     assert not sp.check_output(['git','status','--porcelain'])
     assert opt.out.is_relative_to(Path('reports/evidence'))

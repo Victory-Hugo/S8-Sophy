@@ -29,7 +29,9 @@ def cp(paths):
 def prepare(classes):
     classes.mkdir(exist_ok=True,parents=True)
     for file, deps in [('trace_Probe',[X,*FX]),('trace_Tracer',[TRACER])]:
-        sp.run([JDK/'javac','-cp',cp(deps),'-d',classes,'tools/'+file+'.java'],check=True)
+        # The FX distribution embeds Java 17. Both drivers must be loadable
+        # there as well as on the independently pinned Java 21 runtime.
+        sp.run([JDK/'javac','--release','17','-cp',cp(deps),'-d',classes,'tools/'+file+'.java'],check=True)
 
 
 class Bench:
