@@ -6,6 +6,7 @@ node attributes and edge attributes separately. Do not print taxon labels.
 """
 import argparse
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -60,11 +61,11 @@ def value(s):
         return clean(s)
     try:
         v = float(s)
-        if not math.isfinite(v):
-            raise ValueError("nonfinite tree field")
-        return v
     except ValueError:
         return s
+    if not math.isfinite(v):
+        raise ValueError("nonfinite tree field")
+    return v
 
 
 def newick_tokens(s):
@@ -111,7 +112,7 @@ def newick_tokens(s):
         yield s[j:i]
 
 
-def read(text):
+def read(text, *, sampled_ancestors=False):
     translation = {}
     body = None
     for stmt in split(text, ";"):
@@ -127,6 +128,8 @@ def read(text):
                 raise ValueError("multiple result trees")
             body = stmt.split("=", 1)[1]
         elif stmt.startswith("("):
+            if body is not None:
+                raise ValueError("multiple result trees")
             body = stmt
     if not body:
         raise ValueError("missing result tree")
@@ -147,6 +150,15 @@ def read(text):
                 raise ValueError("unary or incomplete clade")
             key = tuple(sorted(t for k in kids for t in k))
             nodes[key] = {"length": 0.0, "node": {}, "edge": {}}
+            if sampled_ancestors:
+                # Node.isDirectAncestor requires exact equality of parent
+                # and leaf height. A tiny nonzero output edge must not pass
+                # solely because it fits the ordinary numeric tolerance.
+                ancestors = [k[0] for k in kids if len(k)==1 and nodes[k]["length"]==0.0]
+                if len(ancestors)>1:
+                    raise ValueError("ambiguous direct ancestor in representative tree")
+                if ancestors:
+                    nodes[key]["sampled_ancestor"]=ancestors[0]
             edge = False
             if stack:
                 stack[-1].append(key)
@@ -163,7 +175,10 @@ def read(text):
                             raise ValueError("duplicate output annotation")
                         attrs[field] = value(raw.strip())
         elif edge:
-            nodes[key]["length"] = float(tok)
+            length = float(tok)
+            if not math.isfinite(length):
+                raise ValueError("nonfinite tree length")
+            nodes[key]["length"] = length
         elif key is None:
             name = translation.get(tok, clean(tok))
             if name in label_set:
@@ -216,17 +231,20 @@ def canonicalize(attrs):
     return attrs
 
 
-def compare(reference, candidate, *, limit=LIMIT, verbose=False):
+def compare(reference, candidate, *, limit=LIMIT, verbose=False, sampled_ancestors=False):
     ref = Path(reference).read_bytes()
     test = Path(candidate).read_bytes()
-    a = read(ref.decode("utf-8-sig"))
-    b = read(test.decode("utf-8-sig"))
+    a = read(ref.decode("utf-8-sig"),sampled_ancestors=sampled_ancestors)
+    b = read(test.decode("utf-8-sig"),sampled_ancestors=sampled_ancestors)
     result = {
         "reference_sha256": hashlib.sha256(ref).hexdigest(),
         "candidate_sha256": hashlib.sha256(test).hexdigest(),
         "reference_nodes": len(a), "candidate_nodes": len(b),
         "reference_tips": sum(len(k) == 1 for k in a),
         "candidate_tips": sum(len(k) == 1 for k in b),
+        "check_sampled_ancestors": sampled_ancestors,
+        "reference_ancestors": sum("sampled_ancestor" in node for node in a.values()),
+        "candidate_ancestors": sum("sampled_ancestor" in node for node in b.values()),
         "numeric_fields": 0, "exact_fields": 0,
         "missing_clades": len(a.keys()-b.keys()), "extra_clades": len(b.keys()-a.keys()),
         "max_abs": 0.0, "max_scaled": 0.0, "mismatches": 0, "first": [],
@@ -266,8 +284,14 @@ def compare(reference, candidate, *, limit=LIMIT, verbose=False):
             if x != y:
                 fail(k, path, "value", x, y)
 
-    if result["missing_clades"] or result["extra_clades"]:
-        result["mismatches"] += result["missing_clades"]+result["extra_clades"]
+    for kind, left, right in (("missing",a,b), ("extra",b,a)):
+        count = result[kind+"_clades"]
+        if count:
+            examples = heapq.nsmallest(10-len(result["first"]),
+                (k for k in left if k not in right), key=lambda k:(len(k), k))
+            for key in examples:
+                fail(key, "tree",kind+"-clade")
+            result["mismatches"] += count-len(examples)
     for key in sorted(a.keys()&b.keys()):
         for entry in (a[key],b[key]):
             for kind in ("node","edge"):
@@ -283,7 +307,9 @@ if __name__ == "__main__":
     parser.add_argument("candidate")
     parser.add_argument("--verbose", action="store_true",help="include mismatch values, use synthetic data only")
     parser.add_argument("--fixture", action="store_true", help="use the stricter 1e-12 fixture tolerance")
+    parser.add_argument("--sampled-ancestors", action="store_true", help="match direct ancestor identities as in FX")
     args = parser.parse_args()
-    report=compare(args.reference,args.candidate,limit=1e-12 if args.fixture else LIMIT,verbose=args.verbose)
+    report=compare(args.reference,args.candidate,limit=1e-12 if args.fixture else LIMIT,verbose=args.verbose,
+                   sampled_ancestors=args.sampled_ancestors)
     print(json.dumps(report,ensure_ascii=False))
     raise SystemExit(0 if report["status"]=="PASS" else 1)

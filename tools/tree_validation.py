@@ -93,7 +93,24 @@ def compare_metrics(a, b):
 
 
 def compare_tree(case, ref_path, candidate, meta, upstream_log, folder):
-    result = compare(ref_path,candidate,limit=1e-12 if case.input.name=="all.trees" else 1e-10)
+    sa=case.id.startswith("FX-") and "--no-sa" not in case.options
+    check(meta["settings"]["sampled_ancestors"]==sa,"wrong ancestor processing mode")
+    result = compare(ref_path,candidate,limit=1e-12 if case.input.name=="all.trees" else 1e-10,
+                     sampled_ancestors=sa)
+    if case.id in ("FX-SA","FX-NOSA","FX-SA-MIX","FX-NOSA-MIX"):
+        mixed=case.id.endswith("-MIX")
+        expected=2/3 if mixed and sa else 1.0
+        check(meta["samples"]==(3 if mixed else 2),"sampled ancestor sample count differs")
+        check(numbers_close(math.log(expected),meta["score"],1e-12),"ancestor-aware clade score differs")
+        for path in (ref_path,candidate):
+            nodes=read(path.read_text(),sampled_ancestors=sa)
+            identities={k:v["sampled_ancestor"] for k,v in nodes.items() if "sampled_ancestor" in v}
+            check(identities==({("A","B"):"A"} if sa else {}),"wrong direct ancestor or parent clade")
+            branch=nodes[("A","B")]["node"]
+            check(numbers_close(expected,branch["posterior"],1e-12),"ancestor-aware support differs")
+            check(numbers_close(5/3 if mixed and not sa else 2.0,branch["height"],1e-12),
+                  "ancestor-aware conditional height differs")
+        result["ancestor_support"]=expected
     if "-OPT" in case.id or case.id.endswith("-NOVEL"):
         method=meta["settings"]["topology"]
         if case.id.endswith("-NOVEL"):
