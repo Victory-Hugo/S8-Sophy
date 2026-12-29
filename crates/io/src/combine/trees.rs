@@ -1,3 +1,4 @@
+pub(super) mod index;
 use super::{
     numbers::formatted,
     options::Options,
@@ -33,24 +34,21 @@ impl Labels {
     fn header(
         &mut self,
         path: &Path,
-        rec: Record<'_>,
-        taxa: &Taxa,
+        offset: u64,
+        (names, direct): (&[String], bool),
         opt: &Options<'_>,
         w: &mut dyn Write,
     ) -> Result<()> {
-        self.ids = taxa
-            .names
+        self.ids = names
             .iter()
             .enumerate()
             .map(|(i, n)| (n.clone(), i))
             .collect();
-        self.codes = (1..=taxa.names.len()).map(|i| i.to_string()).collect();
+        self.codes = (1..=names.len()).map(|i| i.to_string()).collect();
         if opt.lossless || opt.preview {
             return Ok(());
         }
-        if taxa.direct_codes()
-            && rec.offset != 0
-            && !(opt.r.compat == Compat::Beastx && (opt.decimal || opt.strip))
+        if direct && offset != 0 && !(opt.r.compat == Compat::Beastx && (opt.decimal || opt.strip))
         {
             let mut source = reader(path)?;
             let prefix = source.fill_buf()?;
@@ -62,9 +60,9 @@ impl Labels {
                 .get(..6)
                 .is_some_and(|v| v.eq_ignore_ascii_case(b"#nexus"))
             {
-                let mut limited = source.take(rec.offset);
+                let mut limited = source.take(offset);
                 let len = std::io::copy(&mut limited, w)?;
-                ensure!(len == rec.offset, "tree header changed during merge");
+                ensure!(len == offset, "tree header changed during merge");
                 writeln!(w)?;
                 if opt.r.compat == Compat::Beast2 {
                     writeln!(w)?
@@ -75,14 +73,14 @@ impl Labels {
         writeln!(
             w,
             "#NEXUS\n\nBegin taxa;\n\tDimensions ntax={};\n\tTaxlabels",
-            taxa.names.len()
+            names.len()
         )?;
-        for name in &taxa.names {
+        for name in names {
             writeln!(w, "\t\t{}", quote(name))?
         }
         writeln!(w, "\t\t;\nEnd;\n\nBegin trees;\n\tTranslate")?;
-        for (i, name) in taxa.names.iter().enumerate() {
-            let separator = if i + 1 == taxa.names.len() { "" } else { "," };
+        for (i, name) in names.iter().enumerate() {
+            let separator = if i + 1 == names.len() { "" } else { "," };
             writeln!(w, "\t\t{} {}{separator}", i + 1, quote(name))?
         }
         writeln!(w, "\t\t;")?;
@@ -229,7 +227,7 @@ pub(super) fn write(
             })?;
             if rec.index == 0 {
                 if labels.ids.is_empty() {
-                    labels.header(path, rec, taxa, opt, w)?
+                    labels.header(path, rec.offset, (&taxa.names, taxa.direct_codes()), opt, w)?
                 }
                 order = labels.indices(taxa)?;
                 sel.report.width = order.len();

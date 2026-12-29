@@ -142,8 +142,13 @@ fn merge(
     }
     let mut counts = vec![None; opt.paths.len()];
     let mut indexing = Meter::new(ctx, "index records", opt.kind, None);
+    let indexed = if opt.kind == Kind::Tree {
+        trees::index::parallel(opt, ctx, &mut counts, &mut indexing)?
+    } else {
+        vec![]
+    };
     for (i, path) in opt.paths.iter().enumerate() {
-        if matches!(opt.burn(i+1),Burnin::Percent(p) if p>0) {
+        if counts[i].is_none() && matches!(opt.burn(i+1),Burnin::Percent(p) if p>0) {
             let count = match opt.kind {
                 Kind::Log => logs::count(path, ctx, opt.r.memory_limit, &mut indexing),
                 Kind::Tree => {
@@ -180,7 +185,21 @@ fn merge(
             }
             match opt.kind {
                 Kind::Log => logs::write(path, ctx, &mut sel, &mut layout, w, &mut combining)?,
-                Kind::Tree => trees::write(path, ctx, &mut sel, &mut labels, w, &mut combining)?,
+                Kind::Tree => {
+                    if let Some(plan) = indexed
+                        .get(i)
+                        .and_then(Option::as_ref)
+                        .filter(|plan| plan.compatible(&labels))
+                    {
+                        ensure!(
+                            stamp(path)? == origins[i],
+                            "input {chain} changed between passes"
+                        );
+                        plan.write(path, ctx, &mut sel, &mut labels, w, &mut combining)?
+                    } else {
+                        trees::write(path, ctx, &mut sel, &mut labels, w, &mut combining)?
+                    }
+                }
             }
             sel.finish()
         };
