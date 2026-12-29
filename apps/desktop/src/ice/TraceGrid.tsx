@@ -9,8 +9,9 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react"
+import { flushSync } from "react-dom"
 import { ArrowDown, ArrowUp } from "lucide-react"
-import { useApp } from "@/lib/store"
+import { get, useApp } from "@/lib/store"
 import { TraceSplitter, setTracerUI, tableFocus, usePanelScroll, useTracerUI } from "./TraceLayout"
 import { type SortKey, type TraceIndex, typeCode } from "./traceIndex"
 import { essLabel, exact, pretty } from "./traceModel"
@@ -150,6 +151,8 @@ const ParameterRow = memo(function ParameterRow({
 interface Drag {
   id: number
   node: HTMLDivElement
+  capture: HTMLElement
+  painted: boolean
   rows: NodeListOf<HTMLElement>
   selection: ReturnType<typeof beginSelection>
   names: string[]
@@ -205,6 +208,7 @@ export function TraceGrid({
   // A late ESS index can reorder the table between pointerdown and
   // pointerup. Freeze display order until the gesture has finished.
   const drag = useRef<Drag | undefined>(undefined)
+  const queued = useRef<{ finish: () => void; cancel: () => void } | undefined>(undefined)
   const [, syncOrder] = useState(0)
   const names = drag.current?.names ?? available
   const { ref, onScroll, top, height, moveTo } = usePanelScroll("parameters", ready, names.length > 100)
@@ -237,19 +241,62 @@ export function TraceGrid({
     drag.current = undefined
     cancelAnimationFrame(d.frame)
     delete d.node.dataset.selecting
-    if (d.node.hasPointerCapture(d.id)) d.node.releasePointerCapture(d.id)
+    if (d.capture.hasPointerCapture(d.id)) d.capture.releasePointerCapture(d.id)
     if (d.names !== available && d.node.isConnected) syncOrder((n) => n + 1)
     if (commit) {
-      anchor.current = d.names[d.selection.start]
-      setLead(d.names[d.end])
-      choose(d.selection.commit(d.end))
+      const apply = () => {
+        anchor.current = d.names[d.selection.start]
+        setLead(d.names[d.end])
+        choose(d.selection.commit(d.end))
+      }
+      if (d.painted || d.moved) {
+        apply()
+        return
+      }
+      // A fast tap may arrive entirely between paints. Let the local row
+      // highlight reach the display before replacing the chart. A subsequent
+      // input must still see the committed anchor, selection and export task.
+      const before = get().w
+      let timer = 0
+      const frame = requestAnimationFrame(() => {
+        timer = window.setTimeout(finish, 0)
+      })
+      const fallback = window.setTimeout(finish, 75)
+      function cancel() {
+        cancelAnimationFrame(frame)
+        window.clearTimeout(timer)
+        window.clearTimeout(fallback)
+        queued.current = undefined
+      }
+      function finish() {
+        if (queued.current?.finish !== finish) return
+        cancel()
+        const active = get().w
+        if (
+          active.screen === before.screen &&
+          active.logs === before.logs &&
+          active.selected === before.selected
+        ) {
+          apply()
+        }
+      }
+      queued.current = { finish, cancel }
     } else paint(d, true)
   }
   useEffect(() => {
     const abort = () => stop(false)
+    const flush = () => {
+      const pending = queued.current
+      if (pending) flushSync(pending.finish)
+    }
+    window.addEventListener("pointerdown", flush, true)
+    window.addEventListener("keydown", flush, true)
     window.addEventListener("blur", abort)
     return () => {
+      window.removeEventListener("pointerdown", flush, true)
+      window.removeEventListener("keydown", flush, true)
       window.removeEventListener("blur", abort)
+      queued.current?.cancel()
       abort()
     }
   }, [])
@@ -290,9 +337,11 @@ export function TraceGrid({
     const i = Number(row.dataset.index)
     const top = node.getBoundingClientRect().top
     const selection = beginSelection(names, i, anchor.current, selectedSet, e)
-    drag.current = {
+    const gesture: Drag = {
       id: e.pointerId,
       node,
+      capture: row,
+      painted: false,
       rows: node.querySelectorAll<HTMLElement>(".sp-param"),
       selection,
       names,
@@ -307,15 +356,26 @@ export function TraceGrid({
       previous: 0,
       moved: false,
     }
+    drag.current = gesture
     node.focus({ preventScroll: true })
-    node.setPointerCapture(e.pointerId)
+    // WebKitGTK invalidates the entire work surface if the list takes
+    // capture immediately. A real drag transfers capture to the stable list
+    // before autoscroll can recycle the row that received the press.
+    row.setPointerCapture(e.pointerId)
     node.dataset.selecting = "true"
-    paint(drag.current)
+    paint(gesture)
+    requestAnimationFrame(() => {
+      gesture.painted = true
+    })
   }
   function move(e: PointerEvent<HTMLDivElement>) {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     if (!d.moved && Math.abs(e.clientY - d.startY) < 2) return
+    if (!d.moved && e.type === "pointermove") {
+      d.node.setPointerCapture(d.id)
+      d.capture = d.node
+    }
     d.moved = true
     d.y = e.clientY - d.top
     refresh(d)
@@ -391,7 +451,10 @@ export function TraceGrid({
         stop(true)
       }}
       onPointerCancel={() => stop(false)}
-      onLostPointerCapture={() => stop(false)}
+      onLostPointerCapture={(e) => {
+        if (e.target !== e.currentTarget && e.currentTarget.hasPointerCapture(e.pointerId)) return
+        if (drag.current?.id === e.pointerId) stop(false)
+      }}
       onClick={(e) => {
         // Keyboard and assistive activation have no pointer sequence.
         if (e.detail || drag.current) return
