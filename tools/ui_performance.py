@@ -163,8 +163,9 @@ class Tracer:
         x, y, w, h = self.rects['panel']
         if page == 'trace':
             return [(x + w // 2, y + 30, 36, h - 80)]
-        # Statistics in columns 2 and 3 and a strip across the interval plot.
-        return [(x + 205, y + 25, 190, 72), (x + 8, y + h - 320, 170, 246)]
+        # Include the entire value range of the interval plot. All of some
+        # integer distributions can sit outside the bottom half of the chart.
+        return [(x + 205, y + 25, 290, 150), (x + 8, y + 225, 245, h - 260)]
 
     def report(self):
         return dict(tracer_sha256=sha(JAR), jdk_sha256=sha(JDK / 'java'),

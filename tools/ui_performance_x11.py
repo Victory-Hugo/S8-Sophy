@@ -55,7 +55,7 @@ def reference(rect, target, alternatives):
     # than any competing selection. Never accept an ambiguous probe.
     separation = min((target ^ other).bit_count() for other in alternatives)
     if separation < 12:
-        raise ValueError('insufficient distinction in warmed pixel probes')
+        raise ValueError(f'insufficient distinction for {rect[2]} × {rect[3]} probe ({separation} bits)')
     return (rect, target, separation // 8)
 
 
