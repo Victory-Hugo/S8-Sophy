@@ -16,13 +16,46 @@ import sys
 import tempfile
 import time
 
-from measure import date,host,lock,read_mem,run,save,sha
+from measure import cg,date,host,lock,read_int,read_mem,run,save,sha
 from partition_capacity import sizing
 
 
 SCALES=((100,1000),(10000,10000),(100000,10000))
 DIALECT='workload-v1'
 GIB=1<<30
+
+
+def oracle_plan(tips,retained):
+    """Mirror scale_oracle.rs. The sort and attribute files have disjoint lifetimes."""
+    assert tips>=2 and 0<retained<=65535 and retained*tips<2**32-1
+    entries=(tips-1)*retained
+    nodes=2*tips-1
+    width=(tips-1).bit_length()
+    tape=8*((tips*retained*width+63)//64+1)
+    freq=2*entries
+    spooled=16*entries
+    shards=128
+    sort_max=min(spooled,128<<20)
+    # During scoring all write buffers and the input parser have been dropped.
+    intake=tape+shards*(64<<10)+(2<<20)+384*tips
+    scoring=tape+freq+sort_max+4*(tips+retained)+(1<<20)
+    # Attributes follow selection after the permutation, ranks and sort files
+    # have been released. Four f64 series per node grow by powers of two.
+    per=max(5000000//retained,1024)
+    files=(nodes+per-1)//per
+    capacity=max(4,1<<(retained-1).bit_length())
+    attributes=nodes*1536+files*(1<<19)+min(nodes,per)*4*8*capacity
+    return dict(leaf_bits=width,permutation_bytes=tape,frequency_bytes=freq,
+                sort_shards=shards,sort_buffer_max_bytes=sort_max,
+                selection_bytes_spooled=spooled,attribute_spool_max_bytes=25*nodes*retained,
+                peak_temp_estimate=max(spooled,25*nodes*retained),
+                bulk_memory_estimate=max(intake,scoring,attributes)+(64<<20))
+
+
+def require_oracle_memory(estimate):
+    assert read_mem('MemAvailable')*1024>estimate+3*GIB, 'insufficient available host memory'
+    limit=read_int(cg()/'memory.max')
+    assert limit is None or limit>=estimate, 'oracle estimate exceeds local cgroup memory ceiling'
 
 
 def generate(exe,path,first,n,tips,diverse):
@@ -79,12 +112,14 @@ def scenario(args,tips,n,diverse,output):
     # verification reclaim the four components before annotation.
     input_estimate=size*66+tips*160
     selection=sizing(tips,n-n//10,args.memory_mib<<20)
-    oracle_memory=22*tips*(n-n//10)
-    assert available>max(2*input_estimate,input_estimate+args.temp_gib*GIB)+(8<<30)
-    assert read_mem('MemAvailable')*1024>oracle_memory+3*GIB
+    oracle=oracle_plan(tips,n-n//10)
+    oracle_memory=oracle['bulk_memory_estimate']
+    peak=max(args.temp_gib*GIB,oracle['peak_temp_estimate'])
+    assert available>max(2*input_estimate,input_estimate+peak)+(8<<30)
+    require_oracle_memory(oracle_memory)
     plan=dict(tips=tips,count=n,variant=variant,estimated_source_bytes=input_estimate,
               binary_selection_max_estimate_bytes=selection['safe_upper_bytes'],
-              binary_selection_plan=selection,oracle_bulk_memory_estimate=oracle_memory,
+              binary_selection_plan=selection,oracle_bulk_memory_estimate=oracle_memory,oracle_plan=oracle,
               temp_budget=args.temp_gib*GIB,memory_budget=args.memory_mib<<20,available_disk=available,
               generation='4 strictly consecutive slices, chain=1, seed=20261229, first state zero',
               started=started,formal_scale=(tips,n) in SCALES)
@@ -129,11 +164,17 @@ def scenario(args,tips,n,diverse,output):
         assert stats['settings']['hpd']==[0.95]
         assert stats['temp_peak_bytes']<=args.temp_gib*GIB
         assert stats['selection_peak_bytes']==selection['selection_peak_bytes']
-        assert read_mem('MemAvailable')*1024>oracle_memory+3*GIB
+        require_oracle_memory(oracle_memory)
+        assert shutil.disk_usage(temp).free>oracle['peak_temp_estimate']+(8<<30)
         audit=checked([args.oracle,merged,tree,summary,temp],path/'oracle',[merged,tree,summary],temp)
         finding=json.loads((path/'oracle.out').read_text())
         assert finding['status']=='PASS' and finding['max_scaled_error']<=1e-10
         assert finding['nodes_verified']==tips*2-1 and finding['candidate_scores_checked']==n-n//10
+        for key in ('permutation_bytes','frequency_bytes','selection_bytes_spooled','sort_shards'):
+            assert finding[key]==oracle[key], key
+        assert finding['sort_buffer_bytes']<=oracle['sort_buffer_max_bytes']
+        assert finding['attribute_bytes_spooled']<=oracle['attribute_spool_max_bytes']
+        assert finding['bytes_spooled']==finding['attribute_bytes_spooled']+finding['selection_bytes_spooled']
         result=dict(status='PASS',started=started,finished=date(),scale=plan,merged_sha256=expected,
                     merge=merge_info,annotation=timing,readback=readback,witness=witness,
                     oracle=audit,comparison=finding,annotation_sha256=sha(tree),summary_sha256=sha(summary),

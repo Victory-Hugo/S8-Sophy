@@ -1,7 +1,6 @@
 //! Independent exhaustive oracle for tools/workload.rs, restricted to that dialect.
-//! This intentionally uses far more RAM than the program under test. No production
+//! Exact packed permutations and bounded anonymous sort shards. No production
 //! tree parsers, identity indices, scoring, or statistical helpers are used.
-use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -172,92 +171,311 @@ impl Samples {
     }
 }
 
-// All post-burn-in permutation slices are kept in a contiguous RAM array.
-// Each tag is merely a bucket selector. Equal tags of the same cardinality
-// are verified by direct membership, including adversarial tag collisions.
-#[derive(Clone, Copy)]
+// These constants are mirrored by the runner's oracle_plan(). No disk record
+// is a proof of equality. Tags only narrow the direct membership comparisons.
+const SHARD_BITS: u32 = 7;
+const SHARDS: usize = 1 << SHARD_BITS;
+const WRITE_BUFFER: usize = 64 << 10;
+const READ_BUFFER: usize = 1 << 20;
+const ENTRY_BYTES: usize = 16;
+const SORT_RECORDS: usize = (128 << 20) / ENTRY_BYTES;
+
+// Store zero-based labels, including bits spanning two words. The extra zero
+// word permits a uniform two-word read even at the end of the last tree.
+struct Tape {
+    words: Vec<u64>,
+    bits: usize,
+    mask: u64,
+    len: usize,
+}
+impl Tape {
+    fn new(tips: usize, n: usize) -> Self {
+        let bits = (tips - 1).ilog2() as usize + 1;
+        let count = tips.checked_mul(n).unwrap().checked_mul(bits).unwrap();
+        Self {
+            words: vec![0; count.div_ceil(64) + 1],
+            bits,
+            mask: (1 << bits) - 1,
+            len: 0,
+        }
+    }
+    fn push(&mut self, label: usize) {
+        let id = (label - 1) as u64;
+        assert!(id <= self.mask);
+        let bit = self.len * self.bits;
+        let (i, shift) = (bit >> 6, bit & 63);
+        self.words[i] |= id << shift;
+        if shift + self.bits > 64 {
+            self.words[i + 1] |= id >> (64 - shift);
+        }
+        self.len += 1;
+    }
+    fn leaves(&self, e: Entry) -> impl Iterator<Item = usize> + '_ {
+        let start = e.start as usize;
+        let end = start + e.size as usize;
+        assert!(end <= self.len);
+        (start..end).map(|i| {
+            let bit = i * self.bits;
+            let word = bit >> 6;
+            let pair = (self.words[word] as u128) | ((self.words[word + 1] as u128) << 64);
+            ((pair >> (bit & 63)) as u64 & self.mask) as usize
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 struct Entry {
     tag: u32,
     size: u32,
     start: u32,
     ordinal: u32,
 }
+const _: () = assert!(size_of::<Entry>() == ENTRY_BYTES);
 impl Entry {
-    fn leaves(self, all: &[u32]) -> &[u32] {
-        &all[self.start as usize..(self.start + self.size) as usize]
-    }
     fn key(self) -> u64 {
         (self.tag as u64) << 32 | self.size as u64
     }
+    fn shard(self) -> usize {
+        (self.tag >> (32 - SHARD_BITS)) as usize
+    }
+    fn bytes(self) -> [u8; ENTRY_BYTES] {
+        ((self.key() as u128) | ((self.start as u128) << 64) | ((self.ordinal as u128) << 96))
+            .to_le_bytes()
+    }
+    fn decode(bytes: [u8; ENTRY_BYTES]) -> Self {
+        let value = u128::from_le_bytes(bytes);
+        Self {
+            size: value as u32,
+            tag: (value >> 32) as u32,
+            start: (value >> 64) as u32,
+            ordinal: (value >> 96) as u32,
+        }
+    }
 }
 
-fn winner(input: &str, tips: usize, burn: usize, n: usize) -> (usize, f64, usize) {
-    assert!(n <= u16::MAX as usize && n * tips < u32::MAX as usize);
+struct Counts<'a> {
+    tape: &'a Tape,
+    freq: Vec<u16>,
+    marks: Vec<u32>,
+    matches: Vec<u32>,
+    unique: usize,
+    n: usize,
+    passes: usize,
+}
+impl<'a> Counts<'a> {
+    fn new(tape: &'a Tape, tips: usize, n: usize) -> Self {
+        Self {
+            tape,
+            freq: vec![0; (tips - 1) * n],
+            marks: vec![u32::MAX; tips],
+            matches: Vec::with_capacity(n),
+            unique: 0,
+            n,
+            passes: 0,
+        }
+    }
+    fn mark(&mut self, first: Entry) {
+        self.matches.clear();
+        self.matches.push(first.ordinal);
+        // A shard-local index would alias old marks on every shard boundary.
+        for id in self.tape.leaves(first) {
+            self.marks[id] = first.ordinal;
+        }
+    }
+    fn consider(&mut self, first: Entry, candidate: Entry) {
+        if self.freq[candidate.ordinal as usize] == 0
+            && self
+                .tape
+                .leaves(candidate)
+                .all(|id| self.marks[id] == first.ordinal)
+        {
+            self.matches.push(candidate.ordinal);
+        }
+    }
+    fn assign(&mut self) {
+        assert!(self.matches.len() <= self.n);
+        self.unique += 1;
+        for &i in &self.matches {
+            self.freq[i as usize] = self.matches.len() as u16;
+        }
+    }
+    fn sorted(&mut self, entries: &mut [Entry]) {
+        entries.sort_unstable_by_key(|e| e.key());
+        let mut start = 0;
+        while start < entries.len() {
+            let mut end = start + 1;
+            while end < entries.len() && entries[end].key() == entries[start].key() {
+                end += 1;
+            }
+            if end == start + 1 {
+                self.unique += 1;
+                self.freq[entries[start].ordinal as usize] = 1;
+            } else {
+                for index in start..end {
+                    let first = entries[index];
+                    if self.freq[first.ordinal as usize] > 0 {
+                        continue;
+                    }
+                    self.mark(first);
+                    for &e in &entries[index + 1..end] {
+                        self.consider(first, e);
+                    }
+                    self.assign();
+                }
+            }
+            start = end;
+        }
+    }
+    // Oversized single-key collisions cannot be split by any remaining key bit.
+    // Revisit the same anonymous file once for each unassigned exact clade.
+    fn collision(&mut self, file: &mut File, key: u64, mut remaining: usize) {
+        while remaining != 0 {
+            self.passes += 1;
+            let mut anchor = None;
+            read_entries(file, |e| {
+                if e.key() != key || self.freq[e.ordinal as usize] != 0 {
+                    return;
+                }
+                if let Some(first) = anchor {
+                    self.consider(first, e);
+                } else {
+                    anchor = Some(e);
+                    self.mark(e);
+                }
+            });
+            assert!(anchor.is_some());
+            remaining -= self.matches.len();
+            self.assign();
+        }
+    }
+    // In a skewed shard split on a bit that is known to differ. The two passes
+    // reuse one sort buffer and never duplicate any records on disk.
+    fn bucket(
+        &mut self,
+        file: &mut File,
+        entries: &mut Vec<Entry>,
+        limit: usize,
+        mask: u64,
+        value: u64,
+    ) {
+        self.passes += 1;
+        entries.clear();
+        let mut lo = u64::MAX;
+        let mut hi = u64::MIN;
+        let mut count = 0usize;
+        read_entries(file, |e| {
+            let key = e.key();
+            if key & mask == value {
+                lo = lo.min(key);
+                hi = hi.max(key);
+                count += 1;
+                if entries.len() < limit {
+                    entries.push(e);
+                }
+            }
+        });
+        if count <= limit {
+            self.sorted(entries);
+        } else if lo == hi {
+            self.collision(file, lo, count);
+        } else {
+            let bit = 1u64 << (lo ^ hi).ilog2();
+            self.bucket(file, entries, limit, mask | bit, value);
+            self.bucket(file, entries, limit, mask | bit, value | bit);
+        }
+    }
+}
+
+fn record_count(file: &File) -> usize {
+    let bytes = usize::try_from(file.metadata().unwrap().len()).unwrap();
+    assert_eq!(bytes % ENTRY_BYTES, 0);
+    bytes / ENTRY_BYTES
+}
+
+fn read_entries(file: &mut File, mut visit: impl FnMut(Entry)) {
+    let n = record_count(file);
+    file.rewind().unwrap();
+    let mut input = BufReader::with_capacity(READ_BUFFER, file);
+    for _ in 0..n {
+        let mut bytes = [0; ENTRY_BYTES];
+        input.read_exact(&mut bytes).unwrap();
+        visit(Entry::decode(bytes));
+    }
+    assert!(input.fill_buf().unwrap().is_empty());
+}
+
+#[derive(Debug)]
+struct Selection {
+    index: usize,
+    score: f64,
+    unique: usize,
+    tape_bytes: usize,
+    frequency_bytes: usize,
+    spooled: usize,
+    largest_shard: usize,
+    sort_bytes: usize,
+    read_passes: usize,
+}
+
+fn winner(input: &str, tips: usize, burn: usize, n: usize, scratch: &Path) -> Selection {
+    assert!(
+        tips >= 2
+            && n > 0
+            && n <= u16::MAX as usize
+            && n.checked_mul(tips).unwrap() < u32::MAX as usize
+    );
     let mut source = Samples::open(input, tips, burn);
-    let mut all = Vec::with_capacity(tips * n);
-    let mut entries = Vec::with_capacity((tips - 1) * n);
+    let mut all = Tape::new(tips, n);
+    let mut shards: Vec<_> = (0..SHARDS)
+        .map(|_| BufWriter::with_capacity(WRITE_BUFFER, tempfile_in(scratch).unwrap()))
+        .collect();
+    let mut ordinal = 0u32;
     for i in burn..burn + n {
         source.next(i);
         for node in &source.nodes {
             if node.size == 1 {
-                all.push(node.label as u32);
+                all.push(node.label);
             } else {
-                entries.push(Entry {
+                let entry = Entry {
                     tag: node.tag,
                     size: node.size,
-                    start: all.len() as u32 - node.size,
-                    ordinal: entries.len() as u32,
-                });
+                    start: all.len as u32 - node.size,
+                    ordinal,
+                };
+                shards[entry.shard()].write_all(&entry.bytes()).unwrap();
+                ordinal += 1;
             }
         }
     }
     drop(source);
-    assert_eq!(all.len(), tips * n);
-    assert_eq!(entries.len(), (tips - 1) * n);
-    entries.par_sort_unstable_by_key(|e| e.key());
-    let mut freq = vec![0u16; entries.len()];
-    let mut marks = vec![usize::MAX; tips + 1];
-    let mut start = 0;
-    let mut unique = 0;
-    let mut matches = Vec::with_capacity(n);
-    while start < entries.len() {
-        let key = entries[start].key();
-        let mut end = start + 1;
-        while end < entries.len() && entries[end].key() == key {
-            end += 1;
+    assert_eq!(all.len, tips * n);
+    assert_eq!(ordinal as usize, (tips - 1) * n);
+    let files: Vec<_> = shards
+        .into_iter()
+        .map(|w| w.into_inner().unwrap())
+        .collect();
+    let stored = files.iter().map(record_count).sum::<usize>();
+    assert_eq!(stored, ordinal as usize);
+    let largest = files.iter().map(record_count).max().unwrap();
+    let limit = largest.min(SORT_RECORDS);
+    let mut entries = Vec::with_capacity(limit);
+    let mut counts = Counts::new(&all, tips, n);
+    for mut file in files {
+        if record_count(&file) != 0 {
+            counts.bucket(&mut file, &mut entries, limit, 0, 0);
         }
-        if end == start + 1 {
-            unique += 1;
-            freq[entries[start].ordinal as usize] = 1;
-        } else {
-            for index in start..end {
-                let first = entries[index];
-                if freq[first.ordinal as usize] > 0 {
-                    continue;
-                }
-                unique += 1;
-                matches.clear();
-                matches.push(first.ordinal);
-                for &id in first.leaves(&all) {
-                    marks[id as usize] = index;
-                }
-                for &e in &entries[index + 1..end] {
-                    if freq[e.ordinal as usize] == 0
-                        && e.leaves(&all).iter().all(|&id| marks[id as usize] == index)
-                    {
-                        matches.push(e.ordinal);
-                    }
-                }
-                assert!(matches.len() <= n);
-                for &i in &matches {
-                    freq[i as usize] = matches.len() as u16;
-                }
-            }
-        }
-        start = end;
     }
+    let Counts {
+        freq,
+        unique,
+        passes,
+        ..
+    } = counts;
+    let tape_bytes = all.words.len() * 8;
     drop(entries);
     drop(all);
+    // Restore the original tree and postorder node order before summing.
     let lookup: Vec<f64> = (0..=n).map(|i| (i as f64 / n as f64).ln()).collect();
     let mut best = f64::NEG_INFINITY;
     let mut chosen = 0;
@@ -269,7 +487,17 @@ fn winner(input: &str, tips: usize, burn: usize, n: usize) -> (usize, f64, usize
             best = score;
         }
     }
-    (chosen, best, unique)
+    Selection {
+        index: chosen,
+        score: best,
+        unique,
+        tape_bytes,
+        frequency_bytes: freq.len() * 2,
+        spooled: stored * ENTRY_BYTES,
+        largest_shard: largest * ENTRY_BYTES,
+        sort_bytes: limit * ENTRY_BYTES,
+        read_passes: passes,
+    }
 }
 
 struct Target<'a> {
@@ -592,7 +820,13 @@ fn main() {
     assert_eq!(summary["settings"]["compat"], "sophy");
     assert_eq!(summary["chains"][0]["total"], n + skip);
     assert_eq!(summary["chains"][0]["last"]["state"], (n + skip - 1) * 1000);
-    let (index, score, unique) = winner(&a[1], tips, skip, n);
+    let selection = winner(&a[1], tips, skip, n, Path::new(&a[4]));
+    let Selection {
+        index,
+        score,
+        unique,
+        ..
+    } = selection;
     assert_eq!(summary["source"]["index"], index);
     assert_eq!(summary["source"]["state"], 1000 * index);
     assert_eq!(summary["branches"], unique);
@@ -613,8 +847,108 @@ fn main() {
         "{}",
         json!({"status":"PASS","samples":n,"tips":tips,"nodes_verified":2*tips-1,
         "conditional_and_ancestor_fields":mode=="ca","clades_verified":unique,
-        "candidate_scores_checked":n,"mcc_index":index,"mcc_score":score,"bytes_spooled":bytes,
+        "candidate_scores_checked":n,"mcc_index":index,"mcc_score":score,"bytes_spooled":bytes+selection.spooled as u64,
+        "attribute_bytes_spooled": bytes, "selection_bytes_spooled": selection.spooled,
+        "permutation_bytes":selection.tape_bytes,"frequency_bytes":selection.frequency_bytes,
+        "sort_shards":SHARDS,"largest_shard_bytes":selection.largest_shard,
+        "sort_buffer_bytes":selection.sort_bytes,"shard_read_passes":selection.read_passes,
         "numeric_checks":diff.checked,"max_scaled_error":diff.max,"largest_node":diff.node,
         "largest_field":diff.field,"reference":diff.expected,"actual":diff.observed})
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(tag: u32, size: u32, start: u32, ordinal: u32) -> Entry {
+        Entry {
+            tag,
+            size,
+            start,
+            ordinal,
+        }
+    }
+
+    #[test]
+    fn exact_packed_permutations_across_word_and_16_bit_boundaries() {
+        for tips in [
+            2, 3, 4, 7, 32, 63, 64, 65, 255, 256, 257, 65535, 65536, 65537, 100000, 131073,
+        ] {
+            let mut tape = Tape::new(tips, 2);
+            for label in (1..=tips).chain((1..=tips).rev()) {
+                tape.push(label);
+            }
+            let first = entry(0, tips as u32, 0, 0);
+            let second = entry(0, tips as u32, tips as u32, 1);
+            assert!(tape.leaves(first).eq(0..tips));
+            assert!(tape.leaves(second).eq((0..tips).rev()));
+            if tips == 100000 {
+                assert_eq!(tape.bits, 17);
+            }
+        }
+        let edge = entry(u32::MAX, 100000, 900000000, 899990999);
+        assert_eq!(Entry::decode(edge.bytes()), edge);
+        assert_eq!(edge.shard(), SHARDS - 1);
+    }
+
+    #[test]
+    fn exact_membership_distinguishes_labels_with_the_same_low_16_bits() {
+        let mut tape = Tape::new(100000, 2);
+        for id in [1, 2, 65537, 2] {
+            tape.push(id);
+        }
+        let mut counts = Counts::new(&tape, 100000, 2);
+        counts.sorted(&mut [entry(7, 2, 0, 0), entry(7, 2, 2, 99999)]);
+        assert_eq!(counts.unique, 2);
+        assert_eq!((counts.freq[0], counts.freq[99999]), (1, 1));
+    }
+
+    #[test]
+    fn distinct_sets_survive_tag_collisions_stale_marks_and_recursive_passes() {
+        // In shard A, label 2 is marked by the first group. In shard B
+        // [3,2] must not match [3,4] despite that leftover mark and equal tag.
+        let mut tape = Tape::new(8, 4);
+        for id in [1, 2, 2, 1, 3, 4, 3, 2, 4, 3, 2, 3, 4, 5, 6, 3, 4] {
+            tape.push(id);
+        }
+        let tag = 1 << 31;
+        let records = [
+            entry(1, 2, 0, 0),
+            entry(1, 2, 2, 1),
+            entry(tag, 2, 4, 2),
+            entry(tag, 2, 6, 3),
+            entry(tag, 2, 8, 4),
+            entry(tag, 2, 10, 5),
+            entry(tag, 3, 12, 6),
+            entry(tag, 2, 15, 7),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = tempfile_in(dir.path()).unwrap();
+        let mut b = tempfile_in(dir.path()).unwrap();
+        for e in records {
+            let file = if e.shard() == 0 { &mut a } else { &mut b };
+            file.write_all(&e.bytes()).unwrap();
+        }
+        for limit in [1, 2, 3, 5, 6, 8] {
+            for reverse in [false, true] {
+                let mut counts = Counts::new(&tape, 8, 4);
+                let mut buffer = Vec::with_capacity(limit);
+                let mut files = [&mut a, &mut b];
+                if reverse {
+                    files.reverse();
+                }
+                for file in files {
+                    counts.bucket(file, &mut buffer, limit, 0, 0);
+                }
+                assert_eq!(counts.unique, 4);
+                assert_eq!(counts.freq[..8], [2, 2, 3, 2, 3, 2, 1, 3]);
+                assert!(counts.freq[8..].iter().all(|&v| v == 0));
+                assert_eq!(buffer.capacity(), limit);
+                if limit < 5 {
+                    assert!(counts.passes > 4);
+                }
+            }
+        }
+    }
 }
