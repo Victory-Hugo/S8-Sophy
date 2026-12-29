@@ -1,22 +1,23 @@
-import {z} from "zod"
-import {actions, type Catalog} from "./engine"
-import {screens, type Workspace} from "./workspace"
+import { z } from "zod"
+import { actions, type Catalog } from "./engine"
+import { screens, type Workspace } from "./workspace"
 
 // Projects are user-provided documents, never scripts or automatic exports.
 // Keep their schema independent of view components and reject unknown commands.
 const anchor = z.union([z.int(), z.string().regex(/^-?\d+$/)])
 const burn = z.union([
-  z.strictObject({percent: z.int().min(0).max(100)}),
-  z.strictObject({samples: z.int().nonnegative()}),
-  z.strictObject({states: anchor}),
+  z.strictObject({ percent: z.int().min(0).max(100) }),
+  z.strictObject({ samples: z.int().nonnegative() }),
+  z.strictObject({ states: anchor }),
 ])
-const source = z.strictObject({path: z.string().min(1), enabled: z.boolean(), burnin: burn.optional()})
+const source = z.strictObject({ path: z.string().min(1), enabled: z.boolean(), burnin: burn.optional() })
 const workspace = z.strictObject({
   version: z.literal(1),
   name: z.string(),
   screen: z.enum(screens),
   theme: z.enum(["light", "dark", "system"]),
-  logs: z.array(source), trees: z.array(source),
+  logs: z.array(source),
+  trees: z.array(source),
   selected: z.array(z.string().min(1)),
   burnin: burn.nullable(),
   thin: z.int().positive(),
@@ -34,29 +35,45 @@ const workspace = z.strictObject({
   monitorKind: z.enum(["logs", "trees"]).default("logs"),
   distribution: z.string().min(1),
   diagnosticPanel: z.enum(["acf", "diagnostics"]),
-  useAll: z.boolean(), combineAll: z.boolean(), follow: z.boolean(),
+  useAll: z.boolean(),
+  combineAll: z.boolean(),
+  follow: z.boolean(),
 })
-const schema = z.strictObject({host: z.string(), workspace})
-export function openProject(document: unknown, catalog: Catalog, host: string): Workspace {
+const layout = z.strictObject({
+  nav: z.boolean(),
+  rail: z.boolean(),
+  inspector: z.boolean(),
+  publication: z.boolean(),
+})
+const schema = z.strictObject({ host: z.string(), workspace, layout: layout.optional() })
+export function openProject(
+  document: unknown,
+  catalog: Catalog,
+  host: string,
+): { w: Workspace; layout?: z.infer<typeof layout> } {
   const result = schema.safeParse(document)
   if (!result.success) {
     const issue = result.error.issues[0]
     throw Error("Invalid project at " + issue.path.join(".") + " · " + issue.message)
   }
   if (result.data.host !== host) {
-    throw Error(result.data.host ? "Connect to the project's SSH host first: " + result.data.host : "Disconnect SSH before opening a local project.")
+    throw Error(
+      result.data.host
+        ? "Connect to the project's SSH host first: " + result.data.host
+        : "Disconnect SSH before opening a local project.",
+    )
   }
   const w = result.data.workspace
   for (const action of actions) {
     const specs = catalog.actions[action]
     for (const [key, value] of Object.entries(w.options[action] ?? {})) {
-      const spec = specs.find(s => s.name === key)
+      const spec = specs.find((s) => s.name === key)
       if (!spec || catalog.outputs.includes(key)) throw Error("Invalid project option: " + key)
       if (!spec.value && !["true", "false"].includes(value)) throw Error("Invalid flag: " + key)
     }
   }
   for (const sources of [w.logs, w.trees]) {
-    if (new Set(sources.map(s => s.path)).size !== sources.length) throw Error("Duplicate project input")
+    if (new Set(sources.map((s) => s.path)).size !== sources.length) throw Error("Duplicate project input")
   }
-  return w
+  return { w, layout: result.data.layout }
 }
