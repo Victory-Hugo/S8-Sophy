@@ -157,6 +157,9 @@ impl App {
                     self.view.pages = Some(p);
                     self.view.page(0)?;
                 }
+                Product::Vector(_) => {
+                    anyhow::bail!("unexpected vector preview in terminal session")
+                }
                 Product::Written => self.status = format!("Exported · {time:.1} ms"),
                 Product::Live(f) => {
                     self.running = !self.r.options.contains_key("cutoffs")

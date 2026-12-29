@@ -420,9 +420,10 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
         }
     }
     ctx.check()?;
-    if ["preview-width", "svg", "pdf"]
-        .iter()
-        .any(|key| r.opt(key).is_some())
+    if ctx.vector.is_some()
+        || ["preview-width", "svg", "pdf"]
+            .iter()
+            .any(|key| r.opt(key).is_some())
     {
         use crate::panel::{Datum, Layer};
         let mean = r.opt("center") == Some("mean");

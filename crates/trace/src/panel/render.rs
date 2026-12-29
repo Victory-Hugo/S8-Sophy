@@ -921,6 +921,14 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
     if let Some(path) = r.opt("svg") {
         ctx.atomic(Path::new(path), |w| Ok(w.write_all(svg.as_bytes())?))?;
     }
+    if let Some(tx) = &ctx.vector {
+        ensure!(
+            svg.len() <= 2 << 20,
+            "SVG exceeds the 2 MiB inline limit, export the vector file instead"
+        );
+        tx.try_send(svg)
+            .map_err(|_| anyhow::anyhow!("vector receiver unavailable"))?;
+    }
     if let (Some(path), Some(data)) = (r.opt("pdf"), pdf) {
         ctx.atomic(Path::new(path), |w| Ok(w.write_all(&data)?))?;
     }

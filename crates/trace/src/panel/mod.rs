@@ -356,15 +356,16 @@ fn tsv(panel: &str, layers: &[Layer<'_>], ctx: &Context, w: &mut dyn Write) -> R
     Ok(())
 }
 pub(crate) fn draw(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>]) -> Result<()> {
-    if r.opt("pdf").is_some() || r.opt("svg").is_some() {
+    if ctx.vector.is_some() || r.opt("pdf").is_some() || r.opt("svg").is_some() {
         render::write(r, ctx, panel, layers)?;
     }
     Ok(())
 }
 pub(crate) fn run(r: &Request, ctx: &Context, frames: &[Frame], rows: &mut [Value]) -> Result<()> {
-    if ["panel", "preview-width", "panel-data", "svg", "pdf"]
-        .iter()
-        .all(|k| r.opt(k).is_none())
+    if ctx.vector.is_none()
+        && ["panel", "preview-width", "panel-data", "svg", "pdf"]
+            .iter()
+            .all(|k| r.opt(k).is_none())
     {
         return Ok(());
     }

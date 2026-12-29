@@ -79,3 +79,52 @@ fn rapid_changes_reject_stale_pages_and_preview_does_not_export() -> Result<()> 
     wait(&mut s, &watch["id"], "cancelled")?;
     Ok(())
 }
+
+#[test]
+fn inline_vector_matches_the_exact_file_writer_and_publishes_nothing() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("trace.log");
+    let file = d.path().join("plot.svg");
+    fs::write(&p, "state\tx\n0\t1.0\n1\t2.0\n2\t3.0\n")?;
+    let task = json!({"action":"trace","inputs":[p],"options":{"panel":"trace","svg":file}});
+    let mut s = Session::new()?;
+    let job = s.call(json!({"op":"render","task":task}))?;
+    wait(&mut s, &job["id"], "ready")?;
+    let page = s.call(json!({"op":"page","id":job["id"],"index":0}))?;
+    assert!(!file.exists());
+    let job = s.call(json!({"op":"start","task":task,"mode":"export"}))?;
+    wait(&mut s, &job["id"], "written")?;
+    assert_eq!(page["data"]["svg"], fs::read_to_string(file)?);
+    Ok(())
+}
+
+#[test]
+fn snapshot_exports_only_the_page_seen_by_the_client_even_after_another_poll() -> Result<()> {
+    use std::io::Write;
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("trace.log");
+    let output = d.path().join("snapshot.json");
+    fs::write(&p, "state\tx\n0\t1.0\n1\t2.0\n2\t3.0\n")?;
+    let task = json!({"action":"monitor","inputs":[p],"options":{"interval-ms":"20"}});
+    let mut s = Session::new()?;
+    let id = s.call(json!({"op":"start","task":task,"mode":"watch"}))?["id"].clone();
+    wait(&mut s, &id, "watching")?;
+    let received = s.call(json!({"op":"page","id":id,"index":0}))?;
+    assert_eq!(received["data"]["generation"], 1);
+    writeln!(fs::OpenOptions::new().append(true).open(p)?, "3\t4.0")?;
+    let start = Instant::now();
+    while s.call(json!({"op":"poll","id":id}))?["generation"] == 1 {
+        ensure!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        s.call(json!({"op":"snapshot","id":id,"generation":2,"output":output}))
+            .is_err()
+    );
+    let export = s.call(json!({"op":"snapshot","id":id,"generation":1,"output":output}))?;
+    wait(&mut s, &export["id"], "written")?;
+    let saved: Value = serde_json::from_slice(&fs::read(output)?)?;
+    assert_eq!(saved["chains"][0]["complete"], 3);
+    assert_eq!(saved["cutoffs"], received["data"]["cutoffs"]);
+    Ok(())
+}

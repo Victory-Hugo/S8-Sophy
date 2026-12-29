@@ -35,6 +35,7 @@ pub fn catalog() -> Value {
 #[serde(rename_all = "snake_case")]
 enum Mode {
     Preview,
+    Render,
     Watch,
     Export,
 }
@@ -55,6 +56,9 @@ enum Query {
         task: Value,
         mode: Mode,
     },
+    Render {
+        task: Value,
+    },
     Poll {
         id: u64,
     },
@@ -64,6 +68,7 @@ enum Query {
     },
     Snapshot {
         id: u64,
+        generation: Option<u64>,
         output: PathBuf,
     },
     Cancel {
@@ -141,6 +146,8 @@ pub struct Session {
     error: Option<String>,
     progress: Option<Progress>,
     product: Option<Product>,
+    // Poll can get ahead of the client. Only pin a generation delivered by page().
+    displayed: Option<(u64, Request)>,
 }
 
 impl Session {
@@ -155,12 +162,22 @@ impl Session {
             error: None,
             progress: None,
             product: None,
+            displayed: None,
         })
     }
     fn start(&mut self, mut task: Request, mode: Mode) -> Result<Value> {
         ensure!(
             !task.inputs.iter().any(|p| p.as_os_str() == "-"),
             "desktop and remote jobs require file paths"
+        );
+        let render = matches!(mode, Mode::Render);
+        ensure!(
+            !render
+                || matches!(
+                    task.action,
+                    Action::Analyse | Action::Trace | Action::Demography
+                ),
+            "vector rendering requires a trace or demographic panel"
         );
         let watch = matches!(mode, Mode::Watch);
         let export = matches!(mode, Mode::Export);
@@ -175,7 +192,7 @@ impl Session {
             if task.action == Action::Combine {
                 task.options.insert("preview".into(), "true".into());
             }
-            if task.action == Action::Demography || task.opt("panel").is_some() {
+            if render || task.action == Action::Demography || task.opt("panel").is_some() {
                 task.options
                     .entry("preview-width".into())
                     .or_insert_with(|| "1200".into());
@@ -204,7 +221,10 @@ impl Session {
         validate(&task)?;
         self.started = Instant::now();
         self.task = task;
-        self.id = if export {
+        self.displayed = None;
+        self.id = if render {
+            self.worker.render(self.task.clone())
+        } else if export {
             self.worker.export(self.task.clone())
         } else {
             self.worker.start(self.task.clone(), watch)
@@ -222,6 +242,7 @@ impl Session {
     }
     fn pages(&self) -> usize {
         match self.product.as_ref() {
+            Some(Product::Vector(_)) => 1,
             Some(Product::Result(p)) => p.page_count(),
             Some(Product::Live(f)) => f.parameters.len().div_ceil(LIVE_PAGE).max(1),
             _ => 0,
@@ -238,7 +259,14 @@ impl Session {
                 Ok(product) => {
                     self.status = match product {
                         Product::Written => "written",
-                        Product::Result(_) => "ready",
+                        Product::Result(_) | Product::Vector(_) => "ready",
+                        Product::Live(ref f)
+                            if self.task.opt("cutoffs").is_some()
+                                || self.task.opt("snapshots").and_then(|v| v.parse().ok())
+                                    == Some(f.generation) =>
+                        {
+                            "ready"
+                        }
                         Product::Live(_) => "watching",
                     };
                     self.product = Some(product);
@@ -253,6 +281,7 @@ impl Session {
         let mut generation = 0;
         let mut bytes = 0;
         match self.product.as_ref() {
+            Some(Product::Vector(s)) => bytes = s.len() as u64,
             Some(Product::Result(p)) => bytes = p.len_bytes(),
             Some(Product::Live(f)) => generation = f.generation,
             _ => {}
@@ -283,7 +312,9 @@ impl Session {
                     ),
                 }
             }
+            Some(Product::Vector(svg)) => (0, json!({"svg":svg}), Value::Null),
             Some(Product::Live(f)) => {
+                self.displayed = f.replay(&self.task).ok().map(|r| (f.generation, r));
                 let start = index * LIVE_PAGE;
                 let end = f.parameters.len().min(start + LIVE_PAGE);
                 let v = json!({"generation":f.generation,"observed_seconds":f.observed_seconds,
@@ -297,6 +328,7 @@ impl Session {
     }
     pub fn cancel(&mut self) {
         self.worker.cancel();
+        self.displayed = None;
         self.status = "cancelled";
         self.elapsed_ms = self.started.elapsed().as_secs_f64() * 1000.;
         self.product = None;
@@ -316,6 +348,7 @@ impl Session {
                 limit,
                 search,
             } => columns(&decode_task(task)?, offset, limit.unwrap_or(100), &search)?,
+            Query::Render { task } => self.start(decode_task(task)?, Mode::Render)?,
             Query::Start { task, mode } => self.start(decode_task(task)?, mode)?,
             Query::Poll { id } => self.poll(id)?,
             Query::Page { id, index } => self.page(id, index)?,
@@ -324,12 +357,20 @@ impl Session {
                 self.cancel();
                 json!({"cancelled":true})
             }
-            Query::Snapshot { id, output } => {
+            Query::Snapshot {
+                id,
+                output,
+                generation,
+            } => {
                 self.check(id)?;
-                let Some(Product::Live(frame)) = &self.product else {
-                    bail!("no live snapshot")
-                };
-                let mut replay = frame.export_request(&self.task)?;
+                let (shown, mut replay) = self
+                    .displayed
+                    .clone()
+                    .context("display a valid snapshot before export")?;
+                ensure!(
+                    generation.is_none_or(|g| g == shown),
+                    "snapshot changed, select the displayed generation again"
+                );
                 replay.output = Some(output);
                 self.start(replay, Mode::Export)?
             }

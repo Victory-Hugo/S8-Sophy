@@ -186,6 +186,7 @@ impl Write for Pages {
 pub enum Product {
     Result(Pages),
     Live(Frame),
+    Vector(String),
     Written,
 }
 pub struct Update {
@@ -193,12 +194,17 @@ pub struct Update {
     pub result: Result<Product>,
     pub elapsed: Duration,
 }
+enum Kind {
+    Preview,
+    Watch,
+    Export,
+    Render,
+}
 struct Work {
     id: u64,
     r: Request,
     c: Context,
-    watch: bool,
-    export: bool,
+    kind: Kind,
 }
 type Slot<T> = Arc<Mutex<Option<T>>>;
 pub struct Worker {
@@ -220,14 +226,7 @@ impl Worker {
             .name("sophy-worker".into())
             .spawn(move || {
                 while rx.recv().is_ok() {
-                    let Some(Work {
-                        id,
-                        r,
-                        c,
-                        watch,
-                        export,
-                    }) = jobs.lock().unwrap().take()
-                    else {
+                    let Some(Work { id, r, c, kind }) = jobs.lock().unwrap().take() else {
                         continue;
                     };
                     let started = Instant::now();
@@ -241,7 +240,18 @@ impl Worker {
                         }
                     };
                     let status = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-                        if export {
+                        if matches!(kind, Kind::Render) {
+                            let (tx, rx) = mpsc::sync_channel(1);
+                            let context = Context {
+                                vector: Some(tx),
+                                ..c.clone()
+                            };
+                            run(&r, &context, &mut io::sink())?;
+                            let svg = rx.try_recv().map_err(|_| {
+                                anyhow::anyhow!("no vector plot available for this request")
+                            })?;
+                            publish(Ok(Product::Vector(svg)), started.elapsed());
+                        } else if matches!(kind, Kind::Export) {
                             ensure!(
                                 r.output.is_some()
                                     || super::AUX_OUTPUTS.iter().any(|name| r.opt(name).is_some()),
@@ -251,7 +261,7 @@ impl Worker {
                             // local copy of all primary rows for the workspace.
                             run(&r, &c, &mut io::sink())?;
                             publish(Ok(Product::Written), started.elapsed());
-                        } else if r.action == Action::Monitor && watch {
+                        } else if r.action == Action::Monitor && matches!(kind, Kind::Watch) {
                             let mut mon = Monitor::new(&r)?;
                             loop {
                                 let tick = Instant::now();
@@ -320,13 +330,16 @@ impl Worker {
         self.id += 1;
     }
     pub fn start(&mut self, r: Request, watch: bool) -> u64 {
-        self.schedule(r, watch, false)
+        self.schedule(r, if watch { Kind::Watch } else { Kind::Preview })
     }
     /// Run an explicit file export. The client can choose auxiliary outputs alone.
     pub fn export(&mut self, r: Request) -> u64 {
-        self.schedule(r, false, true)
+        self.schedule(r, Kind::Export)
     }
-    fn schedule(&mut self, r: Request, watch: bool, export: bool) -> u64 {
+    pub(crate) fn render(&mut self, r: Request) -> u64 {
+        self.schedule(r, Kind::Render)
+    }
+    fn schedule(&mut self, r: Request, kind: Kind) -> u64 {
         self.cancel();
         let (tx, rx) = mpsc::sync_channel(8);
         self.events = Some(rx);
@@ -338,8 +351,7 @@ impl Worker {
             id: self.id,
             r,
             c: self.active.clone(),
-            watch,
-            export,
+            kind,
         });
         let _ = self.wake.as_ref().unwrap().try_send(());
         self.id

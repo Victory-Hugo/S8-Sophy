@@ -196,6 +196,8 @@ pub struct Context {
     pub timeline: Option<Timeline>,
     pub cancelled: Arc<AtomicBool>,
     pub progress: Option<SyncSender<Progress>>,
+    /// A single in-memory SVG using the same geometry and fonts as file export.
+    pub vector: Option<SyncSender<String>>,
 }
 impl Context {
     pub fn mark(&self, event: &'static str) {
