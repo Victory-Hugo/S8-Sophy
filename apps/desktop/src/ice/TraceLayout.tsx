@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent, type UIEvent } from "react"
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type UIEvent } from "react"
 import { create } from "zustand"
 import type { SortKey } from "./traceIndex"
 
@@ -14,6 +14,11 @@ interface Layout {
   showBurn: boolean
   labels: boolean
   jointLayer: number
+  highlight?: number
+  compareEss: boolean
+  sampling: boolean
+  methods: boolean
+  distributionGroup?: string
 }
 
 // Transient UI state belongs to the tool, never to a Rust request. Search text
@@ -29,17 +34,34 @@ export const useTracerUI = create<Layout>(() => ({
   showBurn: true,
   labels: true,
   jointLayer: 0,
+  compareEss: false,
+  sampling: false,
+  methods: false,
 }))
 export const setTracerUI = useTracerUI.setState
 
 const scrolls = new Map<string, [number, number]>()
 export const lanePositions = new Map<string, number>()
+export const tableFocus: { parameter?: string; lead?: string; file?: string } = {}
+export const fileStates = new Map<string, { state: string; samples: number }>()
+export interface ChartWindow {
+  identity: string
+  start?: number
+  end?: number
+  selected?: Record<string, boolean>
+}
+export const chartWindows = new Map<"joint" | "marginal", ChartWindow>()
 // A new project or host must not inherit searches, selected legend layers,
 // transient dialogs, in-flight pointer gestures or positions from the old one.
 // Stored divider widths are application preferences and contain no file data.
 export function resetTracerUI() {
   scrolls.clear()
   lanePositions.clear()
+  fileStates.clear()
+  chartWindows.clear()
+  delete tableFocus.file
+  delete tableFocus.parameter
+  delete tableFocus.lead
   setTracerUI({ ...useTracerUI.getInitialState(), generation: useTracerUI.getState().generation + 1 }, true)
 }
 export function clearScroll(key: string) {
@@ -48,8 +70,12 @@ export function clearScroll(key: string) {
 
 // These keys identify a fixed number of panels, never individual log files
 // or parameters. Only virtualized views need a React update on vertical scroll.
-export function usePanelScroll(key: string, ready: boolean, virtual = false) {
-  const ref = useRef<HTMLDivElement>(null)
+export function usePanelScroll<T extends HTMLElement = HTMLDivElement>(
+  key: string,
+  ready: boolean,
+  virtual = false,
+) {
+  const ref = useRef<T>(null)
   const [top, setTop] = useState(() => scrolls.get(key)?.[0] ?? 0)
   const [height, setHeight] = useState(400)
   useLayoutEffect(() => {
@@ -64,12 +90,24 @@ export function usePanelScroll(key: string, ready: boolean, virtual = false) {
     observer.observe(node)
     return () => observer.disconnect()
   }, [ready, virtual, key])
-  function onScroll(e: UIEvent<HTMLDivElement>) {
+  function onScroll(e: UIEvent<T>) {
     const node = e.currentTarget
     if (ready) scrolls.set(key, [node.scrollTop, node.scrollLeft])
     if (virtual) setTop(node.scrollTop)
   }
-  return { ref, onScroll, top, height }
+  const moveTo = useCallback(
+    (y: number) => {
+      const node = ref.current
+      if (!node) return
+      node.scrollTop = y
+      if (ready) scrolls.set(key, [node.scrollTop, node.scrollLeft])
+      // Synchronize the virtual window before paint rather than waiting for
+      // the next browser scroll event after a large jump.
+      if (virtual) setTop(node.scrollTop)
+    },
+    [key, ready, virtual],
+  )
+  return { ref, onScroll, top, height, moveTo }
 }
 
 const storageKey = "sophy.tracer.sizes.v1"
@@ -101,19 +139,22 @@ export function useTraceSizes() {
     for (const name of dimensions) {
       if (sizes[name]) root.style.setProperty(variable(name), sizes[name] + "px")
     }
-    function reset() {
-      scrolls.clear()
-      lanePositions.clear()
-      for (const name of dimensions) {
-        root!.style.removeProperty(variable(name))
-        delete sizes[name]
-      }
-      save()
-    }
-    window.addEventListener("sophy:reset-tracer", reset)
-    return () => window.removeEventListener("sophy:reset-tracer", reset)
   }, [])
 }
+
+// The shared View settings dialog can reset the layout while a different
+// tool is active and no Tracer panel is mounted.
+function resetSizes() {
+  scrolls.clear()
+  lanePositions.clear()
+  const root = document.querySelector<HTMLElement>(".sp-app")
+  for (const name of dimensions) {
+    root?.style.removeProperty(variable(name))
+    delete sizes[name]
+  }
+  save()
+}
+if (typeof window !== "undefined") window.addEventListener("sophy:reset-tracer", resetSizes)
 
 interface Drag {
   id: number
@@ -146,7 +187,9 @@ export function TraceSplitter({
   function limit() {
     const parent = control().parentElement!
     const available = horizontal ? parent.clientHeight : parent.clientWidth
-    return max <= 1 ? Math.max(min, Math.floor(available * max)) : max
+    const cap = max <= 1 ? Math.max(min, Math.floor(available * max)) : max
+    // Reserve the summary height and divider required by .sp-sideplots.
+    return name === "density" ? Math.max(min, Math.min(cap, available - 176)) : cap
   }
   function apply(value?: number, cap = max) {
     const root = ref.current?.closest<HTMLElement>(".sp-app")

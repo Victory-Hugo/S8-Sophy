@@ -16,11 +16,9 @@
   min-width: 0;
   min-height: 0;
   flex: 1;
-  grid-template-rows: clamp(
-      92px,
-      var(--tracer-files, min(39%, var(--tracer-initial-files))),
-      57%
-    ) 12px minmax(0, 1fr);
+  grid-template-rows:
+    clamp(92px, var(--tracer-files, min(39%, var(--tracer-initial-files))), 57%)
+    12px minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   user-select: none;
   -webkit-user-select: none;
@@ -116,6 +114,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   scrollbar-width: thin;
   padding: 0;
   outline-offset: -1px;

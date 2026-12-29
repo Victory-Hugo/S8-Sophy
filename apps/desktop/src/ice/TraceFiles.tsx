@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react"
+import { Fragment, memo, useLayoutEffect, useRef, useState } from "react"
 import { Check, Minus, Plus, RotateCcw, X } from "lucide-react"
 import { chooseFiles } from "@/lib/hooks"
 import type { Burnin } from "@/lib/engine"
@@ -6,7 +6,7 @@ import { change, get, retry, useApp } from "@/lib/store"
 import { fileName, type Source } from "@/lib/workspace"
 import { chainColor } from "./traceAxis"
 import { burnText, pretty } from "./traceModel"
-import { usePanelScroll } from "./TraceLayout"
+import { fileStates, tableFocus, usePanelScroll } from "./TraceLayout"
 import type { ChainIndex } from "./traceIndex"
 import { beginSelection, type Modifiers } from "./traceSelection"
 
@@ -108,7 +108,7 @@ interface FileInfo {
   state: string
   samples: number
 }
-export function TraceFiles({ chains }: { chains?: ChainIndex[] }) {
+export const TraceFiles = memo(function TraceFiles({ chains }: { chains?: ChainIndex[] }) {
   const logs = useApp((s) => s.w.logs)
   const combined = useApp((s) => s.w.tracerCombined !== false)
   const burnin = useApp((s) => s.w.burnin)
@@ -116,14 +116,15 @@ export function TraceFiles({ chains }: { chains?: ChainIndex[] }) {
   const reload = useApp((s) => s.reload)
   const [editing, edit] = useState<string>()
   const { ref, onScroll } = usePanelScroll("files", !!logs.length)
-  const anchor = useRef<string | undefined>(undefined)
+  const anchor = useRef<string | undefined>(tableFocus.file)
   const active = logs.filter((s) => s.enabled)
   const pooled = combined && active.length > 1
-  const states = useRef({ host, reload, byPath: new Map<string, FileInfo>() })
+  const states = useRef({ host, reload, byPath: fileStates })
   const known = states.current
   const byPath = new Map<string, FileInfo>()
-  if (known.host === host && known.reload === reload) {
-    for (const { path } of logs) {
+  if (known.host === host) {
+    for (const { path, enabled } of logs) {
+      if (enabled && known.reload !== reload) continue
       const info = known.byPath.get(path)
       if (info) byPath.set(path, info)
     }
@@ -136,6 +137,8 @@ export function TraceFiles({ chains }: { chains?: ChainIndex[] }) {
   }
   useLayoutEffect(() => {
     states.current = { host, reload, byPath }
+    fileStates.clear()
+    for (const [path, info] of byPath) fileStates.set(path, info)
   })
   function activate(paths: string[], together: boolean) {
     if (!paths.length) return
@@ -155,13 +158,13 @@ export function TraceFiles({ chains }: { chains?: ChainIndex[] }) {
       new Set(active.map((s) => s.path)),
       keys,
     )
-    anchor.current = paths[selection.start]
+    anchor.current = tableFocus.file = paths[selection.start]
     activate(selection.commit(i), false)
   }
   function remove() {
     const rest = logs.map((file, i) => ({ ...file, slot: file.slot ?? i + 1 })).filter((s) => !s.enabled)
     if (rest.length) rest[0].enabled = true
-    anchor.current = undefined
+    anchor.current = tableFocus.file = undefined
     edit(undefined)
     change({ logs: rest, tracerRange: undefined, ...(!rest.length ? { selected: [] } : {}) })
   }
@@ -212,6 +215,13 @@ export function TraceFiles({ chains }: { chains?: ChainIndex[] }) {
             </tr>
           </thead>
           <tbody>
+            {!logs.length && (
+              <tr>
+                <td colSpan={3} className="sp-muted">
+                  No files loaded
+                </td>
+              </tr>
+            )}
             {logs.map((s, i) => {
               const slot = s.slot ?? i + 1
               const file = fileName(s.path)
@@ -311,4 +321,4 @@ export function TraceFiles({ chains }: { chains?: ChainIndex[] }) {
       </div>
     </section>
   )
-}
+})

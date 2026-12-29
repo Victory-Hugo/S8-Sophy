@@ -51,6 +51,11 @@ export function keyboardIndex(key: string, current: number, length: number, page
 export const rowHeight = 25
 export const headerHeight = 26
 
+export function centeredRow(index: number, viewport: number) {
+  const space = Math.max(0, viewport - headerHeight - rowHeight)
+  return Math.max(0, Math.round(index * rowHeight - space / 2))
+}
+
 export function rowUnderPointer(y: number, scroll: number, height: number, length: number) {
   const offset = scroll + Math.max(0, Math.min(height - 1, y) - headerHeight)
   return Math.max(0, Math.min(length - 1, Math.floor(offset / rowHeight)))

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
 import {
   beginSelection,
+  centeredRow,
   edgeScroll,
   headerHeight,
   keyboardIndex,
@@ -83,7 +84,8 @@ it("bounds mounted rows and clamps a stale offset when filtering a large file", 
 })
 
 it("drops searches, sorting, overlay and scroll state when changing projects", async () => {
-  const { lanePositions, resetTracerUI, useTracerUI, setTracerUI } = await import("../src/ice/TraceLayout")
+  const { chartWindows, fileStates, tableFocus, lanePositions, resetTracerUI, useTracerUI, setTracerUI } =
+    await import("../src/ice/TraceLayout")
   const before = useTracerUI.getState().generation
   setTracerUI({
     query: "clock",
@@ -96,7 +98,25 @@ it("drops searches, sorting, overlay and scroll state when changing projects", a
     jointLayer: 4,
   })
   lanePositions.set("lanes-0", 400)
+  tableFocus.parameter = "clock"
+  chartWindows.set("marginal", { identity: "clock", start: 5, end: 25 })
+  fileStates.set("chain1", { state: "30", samples: 4 })
   resetTracerUI()
+  expect(tableFocus.parameter).toBeUndefined()
+  expect(chartWindows.size).toBe(0)
+  expect(fileStates.size).toBe(0)
   expect(lanePositions.size).toBe(0)
   expect(useTracerUI.getState()).toEqual({ ...useTracerUI.getInitialState(), generation: before + 1 })
+})
+
+it("reveals the selected search result after returning to a virtual 260-row list", () => {
+  const viewport = 332
+  const selected = 243
+  const target = centeredRow(selected, viewport)
+  const [first, last] = visibleWindow(260, target, viewport)
+  expect(first).toBeLessThanOrEqual(selected)
+  expect(last).toBeGreaterThan(selected)
+  expect(selected * rowHeight).toBeGreaterThanOrEqual(target)
+  expect((selected + 1) * rowHeight + headerHeight).toBeLessThanOrEqual(target + viewport)
+  expect(centeredRow(0, viewport)).toBe(0)
 })

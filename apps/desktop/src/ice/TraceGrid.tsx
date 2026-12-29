@@ -10,11 +10,13 @@ import {
   type ReactNode,
 } from "react"
 import { ArrowDown, ArrowUp } from "lucide-react"
-import { TraceSplitter, setTracerUI, usePanelScroll, useTracerUI } from "./TraceLayout"
+import { useApp } from "@/lib/store"
+import { TraceSplitter, setTracerUI, tableFocus, usePanelScroll, useTracerUI } from "./TraceLayout"
 import { type SortKey, type TraceIndex, typeCode } from "./traceIndex"
 import { essLabel, exact, pretty } from "./traceModel"
 import {
   beginSelection,
+  centeredRow,
   edgeScroll,
   headerHeight,
   keyboardIndex,
@@ -33,6 +35,7 @@ const fields = [
 
 const TableHead = memo(function TableHead() {
   const sort = useTracerUI((s) => s.sort)
+  const multi = useApp((s) => s.w.logs).filter((log) => log.enabled).length > 1
   const descending = useTracerUI((s) => s.descending)
   function order(field: SortKey) {
     setTracerUI({
@@ -47,7 +50,16 @@ const TableHead = memo(function TableHead() {
           <button
             type="button"
             aria-label={"Sort by " + label}
-            title={sort === key ? (descending ? "Restore file order" : "Sort descending") : "Sort ascending"}
+            title={[
+              multi && key === "mean"
+                ? "Mean across enabled files"
+                : multi && key === "ess"
+                  ? "Sum of per-file ESS"
+                  : "",
+              sort === key ? (descending ? "Restore file order" : "Sort descending") : "Sort ascending",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
             data-order={sort === key ? (descending ? "descending" : "ascending") : undefined}
             onClick={() => order(key)}
           >
@@ -138,7 +150,9 @@ const ParameterRow = memo(function ParameterRow({
 interface Drag {
   id: number
   node: HTMLDivElement
+  rows: NodeListOf<HTMLElement>
   selection: ReturnType<typeof beginSelection>
+  names: string[]
   baseline: Set<string>
   startY: number
   y: number
@@ -153,11 +167,18 @@ interface Drag {
 
 // Write only to mounted row highlights during pointer capture. The table body
 // can virtualize as it scrolls while the analysis and toolbar remain untouched.
-function paint(d: Drag, revert = false) {
-  for (const item of d.node.querySelectorAll<HTMLElement>(".sp-param")) {
-    const selected = String(
-      revert ? d.baseline.has(item.dataset.column!) : d.selection.includes(Number(item.dataset.index), d.end),
-    )
+function paint(d: Drag, revert = false, previous?: number) {
+  const rows = d.rows
+  if (!rows.length) return
+  const first = Number(rows[0].dataset.index)
+  const last = first + rows.length - 1
+  // A fixed anchor means a pointer move can only affect rows between
+  // the old and new lead, even after the pointer reverses direction.
+  const lo = previous == null ? first : Math.max(first, Math.min(previous, d.end))
+  const hi = previous == null ? last : Math.min(last, Math.max(previous, d.end))
+  for (let index = lo; index <= hi; index++) {
+    const item = rows[index - first]
+    const selected = String(revert ? d.baseline.has(d.names[index]) : d.selection.includes(index, d.end))
     if (item.getAttribute("aria-selected") === selected) continue
     item.setAttribute("aria-selected", selected)
     item.setAttribute("aria-pressed", selected)
@@ -165,7 +186,7 @@ function paint(d: Drag, revert = false) {
 }
 
 export function TraceGrid({
-  names,
+  names: available,
   index,
   selected,
   loading,
@@ -181,17 +202,34 @@ export function TraceGrid({
   choose: (names: string[]) => void
   children: ReactNode
 }) {
-  const { ref, onScroll, top, height } = usePanelScroll("parameters", ready, names.length > 100)
-  const [first, last] = visibleWindow(names.length, top, height)
+  // A late ESS index can reorder the table between pointerdown and
+  // pointerup. Freeze display order until the gesture has finished.
   const drag = useRef<Drag | undefined>(undefined)
-  const anchor = useRef(selected[0])
-  const [lead, setLead] = useState(selected[0])
+  const [, syncOrder] = useState(0)
+  const names = drag.current?.names ?? available
+  const { ref, onScroll, top, height, moveTo } = usePanelScroll("parameters", ready, names.length > 100)
+  const [first, last] = visibleWindow(names.length, top, height)
+  const narrowed = useTracerUI((s) => (s.query ? 1 : 0) | (s.filter ? 2 : 0))
+  const before = useRef(narrowed)
+  const anchor = useRef(tableFocus.parameter ?? selected[0])
+  const [lead, setLead] = useState(tableFocus.lead ?? selected[0])
   const selectedSet = useMemo(() => new Set(selected), [selected])
-  const indexOfLead = selectedSet.has(lead) ? names.indexOf(lead) : -1
-  const current = indexOfLead >= 0 ? indexOfLead : names.findIndex((n) => selectedSet.has(n))
+  const current = useMemo(() => {
+    const indexOfLead = selectedSet.has(lead) ? names.indexOf(lead) : -1
+    return indexOfLead >= 0 ? indexOfLead : names.findIndex((n) => selectedSet.has(n))
+  }, [lead, selectedSet, names])
   useLayoutEffect(() => {
     if (selected.length === 1 && !drag.current) anchor.current = selected[0]
-  }, [selected])
+    // The selected row may be thousands of positions away from the single
+    // result shown by a search. Restore that row on clearing, without
+    // overriding the user's ordinary scrolling when switching tabs/tools.
+    if (before.current & ~narrowed && current >= 0 && ref.current) {
+      moveTo(centeredRow(current, ref.current.clientHeight))
+    }
+    before.current = narrowed
+    tableFocus.parameter = anchor.current
+    tableFocus.lead = lead
+  }, [selected, current, narrowed, moveTo, ref, lead])
 
   function stop(commit: boolean) {
     const d = drag.current
@@ -200,9 +238,10 @@ export function TraceGrid({
     cancelAnimationFrame(d.frame)
     delete d.node.dataset.selecting
     if (d.node.hasPointerCapture(d.id)) d.node.releasePointerCapture(d.id)
+    if (d.names !== available && d.node.isConnected) syncOrder((n) => n + 1)
     if (commit) {
-      anchor.current = names[d.selection.start]
-      setLead(names[d.end])
+      anchor.current = d.names[d.selection.start]
+      setLead(d.names[d.end])
       choose(d.selection.commit(d.end))
     } else paint(d, true)
   }
@@ -215,14 +254,18 @@ export function TraceGrid({
     }
   }, [])
   useLayoutEffect(() => {
-    if (drag.current) paint(drag.current)
-  })
+    const d = drag.current
+    if (!d) return
+    d.rows = d.node.querySelectorAll<HTMLElement>(".sp-param")
+    paint(d)
+  }, [first, last, names, selectedSet])
 
   function refresh(d: Drag) {
     const end = rowUnderPointer(d.y, d.scroll, d.height, names.length)
     if (end === d.end) return
+    const previous = d.end
     d.end = end
-    paint(d)
+    paint(d, false, previous)
   }
   function tick(d: Drag, time: number) {
     d.frame = 0
@@ -250,7 +293,9 @@ export function TraceGrid({
     drag.current = {
       id: e.pointerId,
       node,
+      rows: node.querySelectorAll<HTMLElement>(".sp-param"),
       selection,
+      names,
       baseline: selectedSet,
       startY: e.clientY,
       y: e.clientY - top,
@@ -314,8 +359,8 @@ export function TraceGrid({
     if (next == null) return
     e.preventDefault()
     const bottom = (next + 1) * rowHeight + headerHeight
-    if (next * rowHeight < node.scrollTop) node.scrollTop = next * rowHeight
-    else if (bottom > node.scrollTop + node.clientHeight) node.scrollTop = bottom - node.clientHeight
+    if (next * rowHeight < node.scrollTop) moveTo(next * rowHeight)
+    else if (bottom > node.scrollTop + node.clientHeight) moveTo(bottom - node.clientHeight)
     select(next, e)
   }
   return (
