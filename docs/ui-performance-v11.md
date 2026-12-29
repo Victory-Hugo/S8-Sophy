@@ -1,4 +1,6 @@
-# Sophy V11 桌面交互、动画与数值复核
+# Sophy V11 预览版桌面交互、动画与数值复核
+
+本文记录开发期间的独立复测。正式候选版从锁定的提交重新构建，串行重测六组 Sophy 和五组原版 Tracer 窗口。解压验收证据包后，在 `reports/FINAL.md` 查看该次结果，在 `reports/evidence/ui-timing/` 查看逐次测量。请用各自的文件哈希核对两个版本。
 
 本次在 Linux release 桌面版中实际导入原始七链，调节 Burn-in 并检查参数表、Estimates 和 Trace。窗口保持 1,440 × 900，底层为 WSL2 上的 WebKitGTK 2.52.6、1,600 × 1,000 Xvfb，同机 24 个逻辑 CPU。每个测试组独立运行，最高内存设为 2,400 MiB，禁止使用交换空间。计时覆盖 XTEST 按下至虚拟屏幕实际显示，排除首次导入、首次计算与物理显示设备扫描。Windows EXE 的逐帧动效在独立的三种模式下核验，本文表格只报告 Linux 的交互时延。
 
@@ -94,7 +96,7 @@
 
 **原生菜单与按钮分开观察。** 此 Linux WebKitGTK 环境支持 `select:open`，不支持 `appearance: base-select` 和 `select::picker(select)`。实际选择外观时，触发按钮有动画，选项层由 GTK 原生显示。菜单在按下后 25、55、85、120、160 和 230 毫秒附近各读一帧。排除按钮上下各 8 像素的整条区域后，六帧相对打开前均有 7,208 个不同像素，彼此相同。该采样阶段未观察到选项层渐变。
 
-Windows EXE 使用 WebView2，其三种动效模式的逐帧对照由 Windows 测试单独完成。请参阅[桌面说明](desktop.md)。本报告用 Windows 原生功能记录校验交付文件与同一批日志，包括 9 张截图、7 个独立 CLI 示例、七链载入和选中参数与 CLI 的统计核对。
+Windows EXE 使用 WebView2，三种动效模式的逐帧对照见 [Windows 复测](validation-history.md#按钮与下拉菜单)。本报告用 Windows 原生功能记录校验预览版程序与同一批日志，包括 9 张截图、7 个独立 CLI 示例、七链载入和选中参数与 CLI 的统计核对。
 
 ## 按住、连续选择与内存
 
@@ -213,14 +215,14 @@ Linux 原生 GUI 在每种设置下逐个选择全部 77 个参数。两版 GUI 
 
 本轮匿名计时和逐次结果位于 `reports/inspection/v11/`，独立控件取帧在 `reports/inspection/v11-feedback/`。控制输入含原始七链、等距副本与大链快照的散列。跨轮复核同时检查 V8 与 V11 使用相同的旧版对照、原版对照、统计结果、极值校验和屏幕计时驱动。原版不等距输入拒绝的记录与无效操作均保留在历史证据中。
 
-在项目目录重放下列命令。核验交付文件时，`bin` 应指向保留 V11 对应四个可执行程序与 WebView2Loader.dll 的目录。
+在原开发目录重放下列命令。带 `--release-bin` 的检查依赖另存于 `scratch/snapshot-v11` 的四个预览版可执行程序和 WebView2Loader.dll。下表列出了这五个文件的哈希。其他四项汇总只需要对应的测量记录与脚本。
 
 ```sh
 p=reports/inspection
 /usr/bin/python3 tools/ui_performance_report.py --bundle "$p/v11" | cmp - "$p/v11-summary.json"
 /usr/bin/python3 tools/ui_performance_compare.py "$p/v8" "$p/v11" --pooled | cmp - "$p/v8-v11.json"
 /usr/bin/python3 tools/ui_performance_compare.py "$p/v8" "$p/v11" \
-  --windows reports/win-real-11 --release-bin bin | cmp - "$p/v11-release.json"
+  --windows "$p/win-real-11" --release-bin scratch/snapshot-v11 | cmp - "$p/v11-release.json"
 /usr/bin/python3 tools/ui_performance_feedback_report.py "$p/v11-feedback" \
   "$p/v11/ui-after-raw-740.json" | cmp - "$p/v11-controls.json"
 /usr/bin/python3 tools/ui_performance_endurance.py "$p/v11" \
@@ -241,7 +243,7 @@ bash tools/guard.sh 2400 bash tools/desktop-test.sh tools/ui_performance.py \
   --out reports/inspection/endurance-rerun/ui-after-raw-740-1200-0.json
 ```
 
-| 交付文件 | SHA-256 |
+| V11 预览版文件 | SHA-256 |
 |---|---|
 | Linux 桌面 | `211e6c8db84b74504b075c96792f5a110cb981b22c037c7c679a2c6978ef3e28` |
 | Linux CLI | `c2f9a3bd7e1319cae9b568cab295ddd5e7eb71409d58487dccac093d333e3f20` |

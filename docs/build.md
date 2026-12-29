@@ -53,7 +53,7 @@ python3 tools/platform_build.py --desktop --offline --out reports/native-macos.j
 
 ## Linux 完整验收环境
 
-验收程序在第一组正式测量前自动运行 `python3 tools/evidence.py --precheck`，检查本轮构建、功能和跨平台原件。该步骤只读，不签发通过记录。全部长时间测试结束后重新核验这些数据，再生成最终台账。
+验收程序先串行启动六组 Sophy 与五组原版 Tracer 窗口，从真实鼠标事件计时到屏幕更新，记录保存在 `reports/evidence/ui-timing/`。随后在第一组命令行基准前自动运行 `python3 tools/evidence.py --precheck`，检查本轮构建、功能、界面计时和跨平台原件。该步骤只读，不签发通过记录。全部长时间测试结束后重新核验这些数据，再生成最终台账。
 
 正式复验依赖准备完毕的开发仓库。源码包保留程序、测试、工具、锁文件和原件清单。科研文件、原版分析程序与本地缓存均单独保管。验收需要以下输入和环境。
 
