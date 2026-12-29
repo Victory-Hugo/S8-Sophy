@@ -160,8 +160,10 @@ export function TreeTrace({ report, dark, id, reset }: ResultProps) {
   const chains = useMemo(() => rows(report.chains), [report])
   const series = useMemo<Series[]>(
     () =>
-      chains.map((row) => ({
+      chains.map((row, i) => ({
         name: "Chain " + row.chain,
+        chainContrast: chains.length > 1,
+        traceIndex: i,
         data: rows(row.distance_trace).map((point) => [
           isRow(point.source) ? point.source.state : null,
           point.symmetric_rf,

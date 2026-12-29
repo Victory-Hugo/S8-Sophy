@@ -13,9 +13,9 @@ export function Parameters() {
   const [offset, setOffset] = useState(0)
   const { names, total, pageSize, delphy } = useColumns(search, offset)
   const w = useApp((s) => s.w)
-  const { selected } = w
   const tag = w.options[action(w)]?.tag
   const all = w.screen === "Estimates" && w.useAll
+  const selected = all || tag ? [] : w.selected
   const [manual, setManual] = useState("")
   function select(columns: string[]) {
     if (!columns.length) return

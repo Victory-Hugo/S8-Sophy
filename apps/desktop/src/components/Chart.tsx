@@ -9,8 +9,9 @@ import {
   MarkLineComponent,
   TooltipComponent,
 } from "echarts/components"
-import { palette } from "@/lib/palette"
-import { rows, type Row } from "@/lib/engine"
+import { chainPalette, palette } from "@/lib/palette"
+import type { Series } from "@/lib/series"
+export { layers, type Series } from "@/lib/series"
 
 use([
   CanvasRenderer,
@@ -24,64 +25,6 @@ use([
   MarkLineComponent,
 ])
 
-export interface Series {
-  name: string
-  data: unknown[]
-  kind?: "line" | "bar" | "scatter"
-  shade?: boolean
-  dashed?: boolean
-  colorGroup?: number
-  threshold?: number
-  categorical?: boolean
-  parameter?: string
-  traceIndex?: number
-}
-export function layers(data: Row[], by = "trace", mark = "line"): Series[] {
-  const row = data[0]
-  if (!row) return []
-  const metadata = rows(row.layers)
-  const keys = new Map<unknown, number>()
-  const used = new Map<unknown, number>()
-  return rows(row.preview).map((layer, i) => {
-    const meta = metadata[i]
-    const type = String(meta?.kind || row.panel)
-    const source = data.find((r) => r.chain === meta?.chain && r.column === meta?.column)
-    const discrete = type === "bar" && Array.isArray(source?.frequencies)
-    const points = discrete
-      ? rows(source.frequencies).map((f) => [String(f.label), f.probability])
-      : Array.isArray(layer.points)
-        ? layer.points
-        : []
-    const boundary = source?.first_state
-    const key = by === "file" ? meta?.chain : by === "both" ? layer.label : (meta?.group ?? meta?.column)
-    if (!keys.has(key)) keys.set(key, keys.size)
-    const traceIndex = used.get(key) ?? 0
-    used.set(key, traceIndex + 1)
-    return {
-      name: String(layer.label),
-      data: points,
-      categorical: discrete,
-      colorGroup: keys.get(key),
-      traceIndex,
-      parameter: typeof meta?.column === "string" ? meta.column : undefined,
-      kind: ["histogram", "bar", "frequency"].includes(type)
-        ? "bar"
-        : (type === "trace" && mark === "points") ||
-            ["joint", "scatter", "bubble", "correlation"].includes(type)
-          ? "scatter"
-          : "line",
-      shade: ["density", "kde"].includes(type),
-      threshold:
-        type === "trace" &&
-        meta?.state_origin === "0" &&
-        typeof boundary === "number" &&
-        Array.isArray(points[0]) &&
-        points[0][0] < boundary
-          ? boundary
-          : undefined,
-    }
-  })
-}
 interface Props {
   series: Series[]
   dark: boolean
@@ -109,8 +52,10 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
     const ink = dark ? "#c8d3df" : "#40566a"
     const line = dark ? "#354353" : "#dce3ea"
     const subtle = dark ? "#1e2a37" : "#f2f6fa"
-    const colors = palette(series.reduce((n, s, i) => Math.max(n, (s.colorGroup ?? i) + 1), 0))
-    const patterns = ["solid", [6, 3], [2, 3], [6, 2, 2, 2]]
+    const count = series.reduce((n, s, i) => Math.max(n, (s.colorGroup ?? i) + 1), 0)
+    const colors = series.some((s) => s.chainContrast) ? chainPalette(count, dark) : palette(count)
+    const patterns = ["solid", [7, 3], [2, 3], [7, 2, 2, 2], [12, 4], [4, 2, 4, 5]]
+    const symbols = ["circle", "diamond", "triangle", "rect", "roundRect"]
     const categorical = series.length > 0 && series.every((s) => s.categorical)
     const options: EChartsCoreOption = {
       color: colors,
@@ -188,7 +133,7 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
                 lineStyle: { width: 1, color: colors[s.colorGroup ?? index], type: "dashed" },
                 label: { show: false },
               },
-        symbol: "circle",
+        symbol: symbols[(s.traceIndex ?? 0) % symbols.length],
         symbolSize: s.kind === "scatter" ? 5 : 4,
         lineStyle: {
           width: 1.6,
