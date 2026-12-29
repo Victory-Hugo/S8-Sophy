@@ -54,6 +54,58 @@ fn extend(dst: &mut Value, extra: Value) {
     }
 }
 
+/// Rename only after all joins, semantic lookups and conditionals by input
+/// name. Apply swaps simultaneously and leave raw field indices untouched.
+pub(crate) fn relabel(r: &Request, frames: &mut [Frame], rows: &mut [Value]) -> Result<()> {
+    let Some(raw) = r.opt("rename") else {
+        return Ok(());
+    };
+    let mut changes = BTreeMap::new();
+    for item in raw.split(',') {
+        let (name, label) = item
+            .split_once('=')
+            .context("expected NAME=LABEL in rename")?;
+        ensure!(
+            !label.trim().is_empty()
+                && !label.chars().any(char::is_control)
+                && !["chain", "index", "state", "sample"]
+                    .iter()
+                    .any(|s| label.trim().eq_ignore_ascii_case(s)),
+            "invalid or reserved parameter label"
+        );
+        ensure!(
+            changes.insert(name, label).is_none(),
+            "duplicate parameter in rename: {name}"
+        );
+        ensure!(
+            frames
+                .iter()
+                .any(|f| f.columns.iter().any(|c| c.name == name)),
+            "rename requires selected column {name}"
+        );
+    }
+    for frame in frames {
+        let mut seen = std::collections::HashSet::new();
+        for column in &mut frame.columns {
+            if let Some(label) = changes.get(column.name.as_str()) {
+                column.name = (*label).into();
+            }
+            ensure!(
+                seen.insert(column.name.as_str()),
+                "duplicate output parameter {}",
+                column.name
+            );
+        }
+    }
+    for row in rows {
+        if let Some(&label) = row["column"].as_str().and_then(|n| changes.get(n)) {
+            row["source_column"] = row["column"].clone();
+            row["column"] = json!(label);
+        }
+    }
+    Ok(())
+}
+
 fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<Value> {
     ctx.check()?;
     let values = col.clean(frame.start);

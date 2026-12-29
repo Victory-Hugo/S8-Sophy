@@ -141,7 +141,12 @@ fn x_full(r: &Request, f: &Frame, rows: &[Value], w: &mut dyn Write) -> Result<(
     if let Some(name) = r.opt("marginal") {
         let m = &rows
             .iter()
-            .find(|row| row["column"] == name)
+            .find(|row| {
+                row["source_column"]
+                    .as_str()
+                    .or_else(|| row["column"].as_str())
+                    == Some(name)
+            })
             .context("missing marginal column")?["marginal"];
         writeln!(
             w,
@@ -197,7 +202,7 @@ fn x_short(r: &Request, f: &Frame, rows: &[Value], w: &mut dyn Write) -> Result<
     if let Some(name) = r.opt("marginal") {
         let m = &rows
             .iter()
-            .find(|v| v["column"] == name)
+            .find(|v| v["source_column"].as_str().or_else(|| v["column"].as_str()) == Some(name))
             .context("missing marginal column")?["marginal"];
         write!(w, "{}\t{}\t", plain(&m["aicm"]), plain(&m["bootstrap_se"]))?;
     }

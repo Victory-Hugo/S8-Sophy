@@ -201,6 +201,7 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
     }
     let mut all = results.into_iter().flatten().collect::<Vec<_>>();
     ctx.mark("statistics_ready");
+    report::relabel(r, &mut schema, &mut all)?;
     panel::run(r, ctx, &schema, &mut all)?;
     export::traces(r, ctx, &schema)?;
     export::write(r, &schema, &all, w)?;

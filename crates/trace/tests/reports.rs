@@ -381,3 +381,49 @@ fn charge_dense_outputs_before_computing() -> anyhow::Result<()> {
     assert!(run(&r).unwrap_err().to_string().contains("histogram data"));
     Ok(())
 }
+
+#[test]
+fn rename_preserves_sources_and_selections() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("simple.log");
+    write(
+        &input,
+        "state\talpha\tbeta\n0\t001.25\t10\n10\t002.50\t20\n20\t004.25\t30\n",
+    )?;
+    let mut r = Request {
+        inputs: vec![input],
+        burnin: Some(Burnin::Samples(0)),
+        ..Request::default()
+    };
+    r.options
+        .insert("rename".into(), "alpha=Posterior scale,beta=alpha".into());
+    let original = rows(&r);
+    assert_eq!(original[0]["column"], "Posterior scale");
+    assert_eq!(original[0]["source_column"], "alpha");
+    assert_eq!(original[1]["column"], "alpha");
+    assert_eq!(original[1]["mean"], 20.);
+    r.options.insert("column-batch".into(), "1".into());
+    assert_eq!(rows(&r), original);
+    r.options.remove("column-batch");
+    let selected = dir.path().join("selected.tsv");
+    r.options
+        .insert("selected-trace".into(), selected.to_str().unwrap().into());
+    r.options.insert("filter".into(), "alpha=2..".into());
+    assert_eq!(rows(&r)[0]["count"], 2);
+    let raw = read_to_string(selected)?;
+    assert!(raw.starts_with("chain\tindex\tstate\tPosterior scale\talpha\n1\t1\t10\t002.50\t20\n"));
+    r.options.remove("selected-trace");
+    for name in [
+        "alpha",
+        "alpha=beta",
+        "absent=a",
+        "alpha=x,alpha=y",
+        "alpha= ",
+        "alpha=state",
+        "alpha=A\tB",
+    ] {
+        r.options.insert("rename".into(), name.into());
+        assert!(run(&r).is_err(), "unexpectedly accepted {name}");
+    }
+    Ok(())
+}
