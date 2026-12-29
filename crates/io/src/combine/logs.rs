@@ -1,4 +1,5 @@
 use super::{
+    index::{Indexed, Plan},
     numbers::Transform,
     options::Options,
     select::{Position, Selection},
@@ -11,6 +12,15 @@ use std::{
     io::{BufRead, Write},
     path::Path,
 };
+
+#[derive(Debug)]
+struct RowLimit;
+impl std::fmt::Display for RowLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("log record exceeds memory budget")
+    }
+}
+impl std::error::Error for RowLimit {}
 
 /// Borrow complete lines from the reader unless a line crosses its buffer.
 fn lines(
@@ -30,10 +40,7 @@ fn lines(
         let mut start = 0;
         for end in memchr::memchr_iter(b'\n', bytes) {
             let part = &bytes[start..=end];
-            ensure!(
-                (pending.len() + part.len()) as u64 <= limit,
-                "log record exceeds memory budget"
-            );
+            ensure!((pending.len() + part.len()) as u64 <= limit, RowLimit);
             if pending.is_empty() {
                 f(part)?
             } else {
@@ -45,7 +52,7 @@ fn lines(
         }
         ensure!(
             (pending.len() + bytes.len() - start) as u64 <= limit,
-            "log record exceeds memory budget"
+            RowLimit
         );
         pending.extend_from_slice(&bytes[start..]);
         let n = bytes.len();
@@ -59,38 +66,118 @@ fn lines(
 
 /// Count candidate samples only. Structural errors are never ignored in the
 /// validating pass. A repeated header is not a sample.
+fn is_record(s: &[u8]) -> bool {
+    let line = s
+        .strip_prefix(&[0xef, 0xbb, 0xbf])
+        .unwrap_or(s)
+        .trim_ascii_start();
+    if line.is_empty() || matches!(line[0], b'#' | b'[' | b'/') {
+        return false;
+    }
+    let first = line
+        .strip_prefix(b"\"")
+        .or_else(|| line.strip_prefix(b"'"))
+        .unwrap_or(line);
+    !(first
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"state"))
+        || first
+            .get(..6)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"sample")))
+}
 pub(super) fn count(
     path: &Path,
     ctx: &Context,
     limit: u64,
     meter: &mut super::Meter<'_>,
+    already_sent: usize,
 ) -> Result<usize> {
     let mut rows = 0;
     lines(path, ctx, limit, |s| {
-        let line = s
-            .strip_prefix(&[0xef, 0xbb, 0xbf])
-            .unwrap_or(s)
-            .trim_ascii_start();
-        if line.is_empty() || matches!(line[0], b'#' | b'[' | b'/') {
-            return Ok(());
+        if is_record(s) {
+            rows += 1;
+            if rows > already_sent {
+                meter.record()?
+            }
         }
-        let first = line
-            .strip_prefix(b"\"")
-            .or_else(|| line.strip_prefix(b"'"))
-            .unwrap_or(line);
-        if first
-            .get(..5)
-            .is_some_and(|p| p.eq_ignore_ascii_case(b"state"))
-            || first
-                .get(..6)
-                .is_some_and(|p| p.eq_ignore_ascii_case(b"sample"))
-        {
-            return Ok(());
-        }
-        rows += 1;
-        meter.record()
+        Ok(())
     })?;
     Ok(rows)
+}
+
+fn content(raw: &[u8]) -> &[u8] {
+    let row = raw.strip_suffix(b"\n").unwrap_or(raw);
+    row.strip_suffix(b"\r").unwrap_or(row)
+}
+/// A successful check covers every byte: a nonempty integer spelling for
+/// state, the declared count of decimal fields and only tab delimiters.
+fn numeric_row(s: &[u8], width: usize) -> bool {
+    let mut tabs = memchr::memchr_iter(b'\t', s);
+    let Some(first) = tabs.next() else {
+        return false;
+    };
+    if first == 0 || !s[..first].iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let mut start = first + 1;
+    let mut n = 1;
+    for end in tabs.chain(std::iter::once(s.len())) {
+        if !fixed_decimal(&s[start..end]) {
+            return false;
+        }
+        n += 1;
+        start = end + 1;
+    }
+    n == width
+}
+
+/// Strictly recognize plain numeric TSV in the indexing pass. A missing
+/// cell, quoted category, repeated header or inline comment simply selects
+/// the general parser. No record offsets or parameter arrays are retained.
+pub(super) fn inspect(
+    path: &Path,
+    ctx: &Context,
+    limit: u64,
+    progress: std::sync::mpsc::SyncSender<u64>,
+) -> Result<Indexed> {
+    let mut sent = 0;
+    let mut rows = 0;
+    let mut width = None;
+    let mut first = true;
+    let result = lines(path, ctx, limit, |raw| {
+        let s = content(raw);
+        if !is_record(raw) {
+            if first
+                && (s.starts_with(b"state\t") || s.starts_with(b"Sample\t"))
+                && !s.ends_with(b"\t")
+                && memchr::memchr2(b'\'', b'"', s).is_none()
+            {
+                width = Some(memchr::memchr_iter(b'\t', s).count() + 1);
+            } else {
+                width = None
+            }
+        } else {
+            if width.is_some_and(|n| !numeric_row(s, n)) {
+                width = None
+            }
+            rows += 1;
+            if rows - sent == 8192 {
+                progress.send(8192)?;
+                sent = rows;
+            }
+        }
+        first = false;
+        Ok(())
+    });
+    if matches!(&result,Err(err) if err.is::<RowLimit>()) {
+        return Ok(Indexed::Retry(sent));
+    }
+    result?;
+    progress.send((rows - sent) as u64)?;
+    Ok(Indexed::Ready(
+        rows,
+        width.filter(|_| rows > 0).map(Plan::Numeric),
+    ))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,6 +382,7 @@ pub(super) fn write(
     layout: &mut Layout,
     w: &mut dyn Write,
     meter: &mut super::Meter<'_>,
+    validated_width: Option<usize>,
 ) -> Result<()> {
     let opt = sel.opt;
     let chain = sel.report.chain;
@@ -302,7 +390,36 @@ pub(super) fn write(
     let mut order = vec![];
     let mut copy_suffix = false;
     let mut units = None;
+    let mut numeric = false;
     lines(path, ctx, opt.r.memory_limit, |raw| {
+        if numeric {
+            let s = content(raw);
+            let row = decoder.count() + 1;
+            let offset = decoder.offset();
+            let end = memchr::memchr(b'\t', s).context("indexed log changed between passes")?;
+            let state = crate::parse_state(std::str::from_utf8(&s[..end])?)
+                .with_context(|| format!("log record {row} at byte {offset}"))?;
+            let (index, segment, offset) = decoder.accept_validated(state, raw.len())?;
+            if let Some(out) = sel.next(Position {
+                index,
+                segment,
+                offset,
+                state,
+            })? {
+                if out == state && (opt.r.compat == Compat::Sophy || opt.keep) {
+                    w.write_all(&s[..end])?
+                } else {
+                    write!(w, "{out}")?
+                }
+                w.write_all(&s[end..])?;
+                if opt.r.compat == Compat::Beast2 {
+                    w.write_all(b"\t\n")?
+                } else {
+                    w.write_all(b"\n")?
+                }
+            }
+            return meter.record();
+        }
         let was_header = decoder.names().is_empty();
         let mut emitted = false;
         decoder.line_with_terminator(raw, &mut |_, row, terminator| {
@@ -356,7 +473,7 @@ pub(super) fn write(
             writeln!(w)?;
             Ok(())
         })?;
-        if opt.lossless {
+        if opt.lossless && !opt.preview {
             w.write_all(raw)?
         }
         if emitted {
@@ -379,6 +496,16 @@ pub(super) fn write(
                 && opt.scale.is_none()
                 && opt.r.columns.is_empty()
                 && order.iter().copied().eq(0..order.len());
+            numeric = copy_suffix
+                && validated_width == Some(order.len())
+                && layout
+                    .types
+                    .iter()
+                    .skip(1)
+                    .all(|kind| matches!(kind, Kind::Unknown | Kind::Number));
+            if numeric {
+                layout.types[1..].fill(Kind::Number)
+            }
             sel.report.width = order.len();
             sel.report.order = order.clone();
         } else {

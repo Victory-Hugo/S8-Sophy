@@ -23,7 +23,7 @@ sophy combine --burnin-samples 0 --resample 3000 --resample-start 1000 \
 ```
 
 - 默认输出原生日志或 NEXUS 树。未指定 `-o` 时数据写标准输出，进度与错误发往标准错误。管道中途报错时，调用者要丢弃已经收到的部分结果。
-- 输入自动识别 gzip。输出文件后缀为 `.gz` 时压缩。`--lossless` 校验单个文件并复制解压后的原始字节，包括 BOM、换行形式与末行状态。它要求没有筛选、重编号、格式转换或列选择。
+- 输入自动识别 gzip。输出文件后缀为 `.gz` 时压缩。`--lossless` 校验单个文件并复制解压后的原始字节，包括 BOM、换行形式与末行状态。它要求没有筛选、重编号、格式转换或列选择。与 `--preview` 同用时，只校验并报告完整输入的统计信息。
 - `--preview` 输出 JSON。`--format tsv` 可改为简表。每链可见输入、烧入、抽稀、保留数量，首末状态与输出编号，分段数、间隔变化及警告。JSON 还记录采用的烧入规则、锚点与列序或标签序。预览仍验证完整输入。正式导出在全部链均无保留记录时拒绝提交。
 - `--mapping PATH` 只列保留样本。`--audit PATH` 还列出烧入与抽稀丢弃的样本，两者互斥。字段 `output` 与 `index` 从 0 编号，分别表示全局输出和本链输入序号。`chain` 与 `segment` 从 1 编号。`state` 和 `output_state` 分别为原始及输出状态。`byte` 是文件解压后从 0 开始的记录偏移。`reason` 取 `kept`、`burnin` 或 `thin`。
 - `sophy tui --action combine` 打开交互入口。`i` 新增输入，`f` 进入 Settings 设置 `compat`、`chain-burnin`、`preview` 等。`chain-burnin` 用逗号分隔，例如 `1:percent:10,2:samples:20`。`r` 运行，`o` 选择路径，`x` 导出，`!` 查看命令，`e` 保存重放配置。

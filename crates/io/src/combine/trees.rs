@@ -240,7 +240,7 @@ pub(super) fn write(
             }
             meter.record()
         })?;
-        if opt.lossless {
+        if opt.lossless && !opt.preview {
             w.write_all(bytes)?
         }
         let n = bytes.len();

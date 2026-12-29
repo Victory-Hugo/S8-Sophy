@@ -91,7 +91,7 @@ pub const SPECS: &[Spec] = &[
     Spec::new(
         "lossless",
         "",
-        "Validate and copy one input byte-for-byte after decompression",
+        "Validate one input and copy bytes after decompression, or inspect with --preview",
     ),
     Spec::new(
         "split-restarts",
@@ -358,7 +358,6 @@ impl<'a> Options<'a> {
         if lossless {
             ensure!(
                 r.inputs.len() == 1
-                    && !preview
                     && !decimal
                     && !strip
                     && scale.is_none()

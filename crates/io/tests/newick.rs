@@ -244,3 +244,127 @@ fn borrowed_visitor_matches_owned_postorder() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn recycled_jobs_keep_namespace_attributes_and_call_order() -> anyhow::Result<()> {
+    use sophy_io::newick;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("several.trees");
+    let mut text = String::from("#NEXUS\n");
+    for block in 0..7 {
+        let dictionary = if block % 2 == 0 {
+            "1 'A; tip',2 B,3 C"
+        } else {
+            "1 C,2 B,3 'A; tip'"
+        };
+        text.push_str(&format!("Begin trees; Translate {dictionary};\n"));
+        for i in 0..19 {
+            let state = block * 19 + i;
+            text.push_str(&format!("tree STATE_{state} = [&R][pre{state}]([c]([lead]1[&r={i}]:[&mutations={{a,0}}]1e-3[post],2:0)'N''Q'[n]:2,[tip]3:1)[&root={{1,2}}];\n"));
+        }
+        text.push_str("End;\n");
+    }
+    std::fs::write(&path, &text)?;
+    let expected = newick::parse(&text)?;
+    for (threads, limit) in [
+        (1, 1 << 20),
+        (2, 1 << 20),
+        (4, 8192),
+        (6, 1 << 20),
+        (3, 2048),
+    ] {
+        for include in [true, false] {
+            let position = Rc::new(Cell::new(0));
+            let count = newick::visit_packed(
+                &path,
+                &Default::default(),
+                threads,
+                limit,
+                include,
+                |i, t| {
+                    assert_eq!(i, position.get());
+                    position.set(i + 1);
+                    let owned = &expected[i];
+                    assert_eq!(t.state, owned.state);
+                    assert_eq!(t.nodes.len(), owned.nodes.len());
+                    for (j, n) in owned.nodes.iter().enumerate() {
+                        assert_eq!(n.length, t.nodes[j].length);
+                        assert_eq!(n.children, t.children(j));
+                        if include || n.children.is_empty() {
+                            assert_eq!(n.label, t.label(j));
+                        } else {
+                            assert_eq!("", t.label(j));
+                        }
+                        let a = t.node_attrs(j);
+                        let b = t.edge_attrs(j);
+                        if include {
+                            assert_eq!(a.clone().len(), n.node_attrs.len());
+                            assert_eq!(b.clone().len(), n.edge_attrs.len());
+                            assert!(a.eq(n.node_attrs.iter()));
+                            assert!(b.eq(n.edge_attrs.iter()));
+                        } else {
+                            assert_eq!(a.len() + b.len(), 0);
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+            assert_eq!(position.get(), expected.len());
+            assert_eq!(count, expected.len());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn packed_workers_stop_in_order_and_join_on_error() -> anyhow::Result<()> {
+    use sophy_io::newick;
+    use sophy_model::Context;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("cancel.trees");
+    std::fs::write(&path, "(a,b);".repeat(500))?;
+    for threads in [1, 4] {
+        for cancel in [false, true] {
+            let c = Context::default();
+            let mut calls = 0;
+            let e = newick::visit_packed(&path, &c, threads, 1 << 20, true, |i, _| {
+                assert_eq!(i, calls);
+                calls += 1;
+                if i == 5 {
+                    if cancel {
+                        c.cancel()
+                    } else {
+                        anyhow::bail!("callback stopped")
+                    }
+                }
+                Ok(())
+            })
+            .unwrap_err();
+            assert!(format!("{e:#}").contains(if cancel {
+                "cancelled"
+            } else {
+                "callback stopped"
+            }));
+            assert_eq!(calls, 6);
+        }
+        let mut called = false;
+        assert!(
+            newick::visit_packed(&path, &Default::default(), threads, 16, true, |_, _| {
+                called = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!called);
+    }
+    std::fs::write(
+        &path,
+        "#NEXUS\nBegin trees;Translate 1 A,2 B;tree STATE_0=(1,1);tree STATE_bad=(1,2);End;",
+    )?;
+    let e = newick::visit_packed(&path, &Default::default(), 4, 1 << 20, true, |_, _| Ok(()))
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("duplicate leaf"));
+    Ok(())
+}
