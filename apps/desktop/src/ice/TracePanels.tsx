@@ -304,13 +304,17 @@ function Correlation({ layer, names }: { layer: Layer; names: string[] }) {
   const { ref, onScroll } = usePanelScroll("matrix", true)
   return (
     <div ref={ref} onScroll={onScroll} className="sp-scroller" tabIndex={0}>
-      <table className="tracer-matrix" aria-label="Correlation matrix">
+      <table
+        className="tracer-matrix"
+        aria-label="Correlation matrix"
+        style={{ minWidth: 165 + labels.length * 49, height: labels.length < 7 ? "100%" : undefined }}
+      >
         <thead>
           <tr>
             <th scope="col">Statistic</th>
             {labels.map((name, i) => (
               <th title={name} key={i} scope="col">
-                {i + 1}
+                {labels.length <= 4 ? <TraceName name={name} /> : i + 1}
               </th>
             ))}
           </tr>
@@ -320,7 +324,7 @@ function Correlation({ layer, names }: { layer: Layer; names: string[] }) {
             <tr key={i}>
               <th scope="row">
                 <div className="sp-row">
-                  {i + 1}
+                  {labels.length > 4 && i + 1}
                   <TraceName name={name} />
                 </div>
               </th>
@@ -342,7 +346,7 @@ function Correlation({ layer, names }: { layer: Layer; names: string[] }) {
                         : undefined,
                     }}
                   >
-                    {r == null ? "NA" : r.toFixed(2)}
+                    {r == null ? "NA" : r.toFixed(labels.length < 7 ? 4 : 2)}
                   </td>
                 )
               })}

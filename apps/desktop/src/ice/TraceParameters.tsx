@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react"
+import { useEffect, useMemo, useRef, type CSSProperties } from "react"
 import { ListFilter, RotateCcw, Search, X } from "lucide-react"
 import { ColumnStatus } from "@/components/ColumnStatus"
 import { useTraceColumns } from "@/lib/hooks"
@@ -46,6 +46,8 @@ export function TraceParameters({
   const sort = useTracerUI((s) => s.sort)
   const descending = useTracerUI((s) => s.descending)
   const selected = useApp((s) => s.w.selected)
+  const fileCount = useApp((s) => s.w.logs.length)
+  const initialFileHeight = Math.min(266, 60 + 25 * (fileCount > 1 ? fileCount + 1 : fileCount))
   const input = useRef<HTMLInputElement>(null)
   const queued = useRef<symbol | null>(null)
   const hasThreshold = threshold.trim() !== "" && Number.isFinite(+threshold) && +threshold >= 0
@@ -95,7 +97,10 @@ export function TraceParameters({
   }, [compact, toggle])
 
   const content = (
-    <div className="ice-params">
+    <div
+      className="ice-params"
+      style={{ "--tracer-initial-files": initialFileHeight + "px" } as CSSProperties}
+    >
       <TraceFiles chains={chains} />
       <TraceSplitter name="files" target="tracer-files" min={92} max={0.57} label="Trace Files height" />
       <section className="tracer-parameters">

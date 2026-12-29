@@ -101,6 +101,7 @@ export function TraceCompare({
     () => comparison(names, index, logs, together, detail),
     [names, index, logs, together, detail],
   )
+  const separate = names.length > 1 && table.length <= 10
   const axis = useMemo(() => {
     const range = extent()
     if (ess) range.include(0)
@@ -114,13 +115,13 @@ export function TraceCompare({
       }
     }
     const domain = range.domain()
-    return domain ? valueAxis(domain, 3) : undefined
-  }, [table, ess])
+    return domain ? valueAxis(domain, separate ? 5 : 2) : undefined
+  }, [table, ess, separate])
   const { ref, onScroll, top, height } = usePanelScroll("comparison", true, table.length > 100)
   const [first, last] = visibleWindow(table.length, top, height, stride)
   const visible = Array.from({ length: last - first }, (_, i) => table.get(first + i))
   return (
-    <article className="sp-card tracer-compare">
+    <article className="sp-card tracer-compare" data-separate={separate}>
       <div className="sp-row sp-between sp-chart-head">
         <h2>Compare estimates</h2>
         <select
@@ -145,9 +146,11 @@ export function TraceCompare({
           <thead>
             <tr>
               <th scope="col">Statistic</th>
-              <th scope="col" className="tracer-forest">
-                {axis ? <Axis axis={axis} /> : "Unavailable"}
-              </th>
+              {!separate && (
+                <th scope="col" className="tracer-forest">
+                  {axis ? <Axis axis={axis} /> : "Unavailable"}
+                </th>
+              )}
               {["Mean", "Median", "SD", "MCSE", "95% HPD", "ESS", ...(detail ? ["Samples"] : [])].map((f) => (
                 <th scope="col" key={f}>
                   {f}
@@ -175,16 +178,18 @@ export function TraceCompare({
                     {slot != null ? <span>· C{slot}</span> : combined ? <span>· Combined</span> : null}
                   </div>
                 </td>
-                <td className="tracer-forest">
-                  {axis && (
-                    <Interval
-                      axis={axis}
-                      value={v}
-                      ess={ess}
-                      color={slot ? chainColor(slot) : "var(--sp-accent)"}
-                    />
-                  )}
-                </td>
+                {!separate && (
+                  <td className="tracer-forest">
+                    {axis && (
+                      <Interval
+                        axis={axis}
+                        value={v}
+                        ess={ess}
+                        color={slot ? chainColor(slot) : "var(--sp-accent)"}
+                      />
+                    )}
+                  </td>
+                )}
                 {(["mean", "median", "sd", "mcse", "hpd95", "ess"] as const).map((field) => {
                   const value = v?.[field]
                   return (
@@ -204,6 +209,33 @@ export function TraceCompare({
           </tbody>
         </table>
       </div>
+      {separate && axis && (
+        <div
+          className="tracer-forest-chart"
+          role="group"
+          aria-label={ess ? "ESS comparison" : "Mean and 95% HPD comparison"}
+        >
+          {visible.map(({ name, slot, combined, values }, i) => (
+            <div className="tracer-forest-line" key={i}>
+              <div className="sp-row">
+                <TraceName name={name} />
+                {slot != null ? <span>· C{slot}</span> : combined ? <span>· Combined</span> : null}
+              </div>
+              <div className="tracer-forest-values">
+                {axis.ticks.map((tick) => (
+                  <i key={tick.exact} style={{ left: 100 * tick.at + "%" }} />
+                ))}
+                <Interval value={values} axis={axis} ess={ess} color={chainColor(slot ?? i + 1)} />
+              </div>
+              <span>{pretty(ess ? values?.ess : values?.mean)}</span>
+            </div>
+          ))}
+          <div className="tracer-forest-line tracer-forest-scale">
+            <span>{ess ? "ESS" : "Mean · 95% HPD"}</span>
+            <Axis axis={axis} />
+          </div>
+        </div>
+      )}
       <p className="sp-hint">
         {ess ? "ESS on a shared scale" : "Mean and 95% HPD in original parameter units"} ·{" "}
         {pretty(table.length)} estimates

@@ -77,6 +77,12 @@ export const TraceName = memo(function TraceName({ name }: { name: string }) {
   )
 })
 
+function meanLabel(value: number | null | undefined) {
+  const label = pretty(value)
+  if (value == null || label.length <= 9) return label
+  return value.toExponential(3).replace("e+", "e")
+}
+
 const ParameterRow = memo(function ParameterRow({
   name,
   index,
@@ -114,7 +120,7 @@ const ParameterRow = memo(function ParameterRow({
     >
       <TraceName name={name} />
       <span className="sp-ellipsis" data-mean={row?.mean ?? undefined} title={exact(row?.mean)}>
-        {loading ? "…" : pretty(row?.mean)}
+        {loading ? "…" : meanLabel(row?.mean)}
       </span>
       <span
         className="sp-param-value sp-ellipsis"
@@ -181,7 +187,11 @@ export function TraceGrid({
   const anchor = useRef(selected[0])
   const [lead, setLead] = useState(selected[0])
   const selectedSet = useMemo(() => new Set(selected), [selected])
-  const current = names.includes(lead) ? names.indexOf(lead) : names.findIndex((n) => selectedSet.has(n))
+  const indexOfLead = selectedSet.has(lead) ? names.indexOf(lead) : -1
+  const current = indexOfLead >= 0 ? indexOfLead : names.findIndex((n) => selectedSet.has(n))
+  useLayoutEffect(() => {
+    if (selected.length === 1 && !drag.current) anchor.current = selected[0]
+  }, [selected])
 
   function stop(commit: boolean) {
     const d = drag.current

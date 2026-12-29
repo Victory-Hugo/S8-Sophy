@@ -460,3 +460,62 @@
 .sp-app .ice-trace[data-tab="trace"] .sp-analysis[data-detail="open"] {
   min-height: calc(444px + var(--sp-detail-height));
 }
+.sp-app .tracer-compare[data-separate="true"] > .sp-scroller {
+  flex: 0 1 auto;
+  max-height: 50%;
+  min-height: 71px;
+}
+.sp-app .tracer-forest-chart {
+  flex: 1;
+  min-height: 0;
+  margin-top: 6px;
+  border-block: 1px solid var(--sp-line);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.sp-app .tracer-forest-line {
+  display: grid;
+  flex: 1;
+  min-height: 28px;
+  font-size: 12px;
+  grid-template-columns: minmax(82px, 24%) minmax(142px, 1fr) minmax(75px, 14%);
+  gap: 20px;
+  padding-inline: 5px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.sp-app .tracer-forest-line > span:last-child {
+  text-align: right;
+}
+.sp-app .tracer-forest-values {
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+.sp-app .tracer-forest-values i {
+  position: absolute;
+  height: 100%;
+  border-left: 1px dashed var(--sp-line);
+}
+.sp-app .tracer-forest-values svg {
+  overflow: visible;
+  z-index: 1;
+}
+.sp-app .tracer-forest-line > .sp-row span {
+  white-space: nowrap;
+}
+.sp-app .tracer-forest-scale {
+  flex: none;
+  height: 30px;
+  color: var(--sp-muted);
+}
+.sp-app .tracer-matrix th[scope="col"] .tracer-name {
+  justify-content: center;
+}
+.sp-app .tracer-matrix th[scope="col"] .tracer-name,
+.sp-app .tracer-matrix .sp-row {
+  max-width: 100%;
+}
