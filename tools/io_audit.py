@@ -14,6 +14,7 @@ import hashlib
 from io import StringIO
 from itertools import zip_longest
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -105,19 +106,30 @@ def check_reference(row, log, tree=None):
 
 
 def snapshot(path, dest):
+    def consume(source, size, output=None):
+        digest = hashlib.sha256()
+        while size:
+            chunk = source.read(min(size, 1 << 20))
+            require(chunk, "input shrank during capture")
+            size -= len(chunk)
+            digest.update(chunk)
+            if output:
+                output.write(chunk)
+        return digest.hexdigest()
+
     with path.open("rb") as source:
         before = os.fstat(source.fileno())
-        data = source.read(before.st_size)
+        with dest.open("xb") as f:
+            digest = consume(source, before.st_size, f)
         after = os.fstat(source.fileno())
-        require((before.st_ino, before.st_dev) == (path.stat().st_ino, path.stat().st_dev),
-                "input replacement")
-        require(len(data) == before.st_size and after.st_size >= before.st_size, "input shrank")
+        require(after.st_size >= before.st_size, "input shrank")
         if after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns:
             source.seek(0)
-            require(sha(source.read(before.st_size)) == sha(data), "input changed before cutoff")
-    with dest.open("xb") as f:
-        f.write(data)
-    return {"bytes": len(data), "sha256": sha(data), "mtime_ns": before.st_mtime_ns,
+            require(consume(source, before.st_size) == digest, "input changed before cutoff")
+        visible = path.stat()
+        require((before.st_ino, before.st_dev) == (visible.st_ino, visible.st_dev),
+                "input replacement")
+    return {"bytes": before.st_size, "sha256": digest, "mtime_ns": before.st_mtime_ns,
             "captured": now(), "later_bytes": after.st_size-before.st_size}
 
 
@@ -146,8 +158,14 @@ def statements(raw):
     require(not raw[at:].strip() and depth == 0 and quote is None, "uncommitted tree data")
 
 
+def tree_statements(path):
+    # Only map the private, immutable snapshot. Never map the growing source.
+    with path.open('rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        yield from statements(data)
+
+
 def trees(path):
-    stream = statements(path.read_bytes())
+    stream = tree_statements(path)
     prefix = next(stream) + b"\n"
     ended = False
     for stmt in stream:
@@ -210,8 +228,8 @@ class Check:
         require(run.returncode == 0 and not run.stdout, "combine failed")
         reread = command([*args, "--preview", dest])
         require(reread.returncode == 0, "native output rejected")
-        return {"rows": json.loads(reread.stdout)["total"], "sha256": sha(dest.read_bytes()),
-                "mapping_sha256": sha(links.read_bytes()), "exit": run.returncode,
+        return {"rows": json.loads(reread.stdout)["total"], "sha256": digest_file(dest),
+                "mapping_sha256": digest_file(links), "exit": run.returncode,
                 "stderr_sha256": sha(run.stderr), "reread_exit": reread.returncode,
                 "preview_sha256": sha(reread.stdout)}
 
@@ -236,7 +254,7 @@ class Check:
             # The reader already verified that the last tree is complete.
             with t.open("ab") as f:
                 f.write(b"\nEnd;\n")
-        result["tree"]["static_copy_sha256"] = sha(t.read_bytes())
+        result["tree"]["static_copy_sha256"] = digest_file(t)
         self.stage = "log export and reread"
         log_out, log_map = root/"merged.log", root/"log.tsv"
         result["log_result"] = self.combine(p, log_out, log_map)

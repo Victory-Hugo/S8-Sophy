@@ -65,7 +65,7 @@ def check(args, dest, summary):
             audit.require(tag, 'unknown output group')
             with p.open('rb') as stream:
                 header = next(s for s in stream if s.strip() and not s.startswith((b'#',b'[')))
-            translation = next(audit.statements(t.read_bytes()))
+            translation = next(audit.tree_statements(t))
             # Never mix separate collections just because they have the same
             # number of columns. Neither locations nor labels leave this process.
             groups[tag, log.parents[1], header, translation].append((key,t))
