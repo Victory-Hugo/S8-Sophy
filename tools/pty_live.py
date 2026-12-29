@@ -71,6 +71,17 @@ def run(root):
         until('› inputs')
         key(b'\t','Results')
         key(b'p','View paused')
+        key(b'+','trace · 2×')
+        key(b'+','trace · 4×')
+        key(b'-','trace · 2×')
+        key(b'-','trace · 1×')
+        key(b'?','WORKSPACE')
+        until('Find in results')
+        key(b'!','Replay · POSIX shell')
+        until('sophy monitor')
+        key(b'!','Results ·')
+        key(b't','Output · byte')
+        key(b't','Results ·')
         key(b'p','Watching')
         key(b'B','burnin ›')
         key(b'\x15samples:7\r','burn samples:7')
@@ -110,7 +121,7 @@ def run(root):
         result=dict(terminal=[cols,rows],n=len(times),initial_rows_per_chain=count,chains=len(logs),appended=written[0]-count,
            median_ms=statistics.median(times),p95_ms=sorted(times)[math.ceil(len(times)*.95)-1],worst_ms=max(times),
            frames=int(live[1]),last_compute_ms=float(live[2]),ssh_overhead=None,samples_ms=times,
-           resize=True,restored=True,cutoff_replay=True,paused_file_export=True)
+           resize=True,zoom=[2,4,2,1],help=True,command=True,raw_toggle=True,restored=True,cutoff_replay=True,paused_file_export=True)
         print(json.dumps(result),flush=True)
         assert result['p95_ms']<=100
     finally:

@@ -70,6 +70,73 @@ def run_job(app,req,record):
         record['seconds']=time.monotonic()-started
 
 
+def interface_case(app,record,target):
+    """Verify non-analytical controls separately from equivalence of numerical products."""
+    from desktop_x11 import xdo,find
+    key=record['id']
+    labels=app.eval("""[...document.querySelectorAll('nav.sp-rail button.sp-rail-item')].map(b=>b.getAttribute('aria-label'))""")
+    assert app.eval('document.querySelectorAll("nav").length===1')
+    assert labels==['Dashboard','Traces','Monitor','Combine','Trees','Estimates',
+                    'Distributions','Diagnostics','Demography','Settings'],labels
+    record['rail']=labels
+    def go(ui,name):
+        ui.click('nav [aria-label="'+name+'"]')
+        ui.wait('document.querySelector("nav [aria-current=page]")?.getAttribute("aria-label")==='+json.dumps(name))
+    if key.endswith(('-EXIT','-QUIT')):
+        # Closing the test's own WebView through the window manager leaves the
+        # numerical test session intact for all subsequent matrix rows.
+        with Native(app.exe,target) as window:
+            if key.endswith('-QUIT'):
+                go(window,'Trees')
+            window.do('',method='DELETE')
+            window.sid=None
+            assert window.http('/status')['ready']
+        record['interaction']='separate native window closed through WebDriver'
+    elif key.endswith('-PREFERENCES'):
+        go(app,'Settings')
+        app.wait("document.querySelector('select[aria-label=Appearance]')")
+        go(app,'Dashboard')
+        record['interaction']='settings and appearance'
+    elif key.endswith('-NEW'):
+        app.click('[aria-label="New project"]')
+        app.wait("document.querySelector('[aria-label=\"Project name\"]')")
+        app.type('[aria-label="Project name"]','Empty test')
+        app.button('Create project')
+        app.wait("!document.querySelector('[role=dialog]')")
+        app.wait("document.querySelector('[aria-label=\"Project menu\"]')?.title==='Empty test'")
+        assert not app.rpc(dict(op='recent_list'))
+        record['interaction']='new unsaved empty project'
+    elif key.endswith('-cancel'):
+        go(app,'Combine')
+        app.click('button[aria-label="Add files"]')
+        dialog=find('Add posterior files')
+        xdo('windowfocus','--sync',dialog)
+        xdo('key','Escape')
+        time.sleep(.3)
+        assert not app.eval("document.querySelector('[role=dialog]')")
+        go(app,'Dashboard')
+        record['interaction']='cancel native input chooser and return without import'
+    else:
+        assert key.endswith(('-CUT','-PASTE','-DELETE','-SELECT-ALL','-FIND')),key
+        app.click('[aria-label="Search projects"]')
+        button='[aria-label="Filter recent projects"]'
+        app.wait("document.querySelector('[aria-label=\"Filter recent projects\"]')")
+        app.type(button,'Research')
+        app.click(button)
+        xdo('windowfocus','--sync',find('Sophy'))
+        xdo('key','--clearmodifiers','ctrl+a')
+        app.wait("document.activeElement.selectionStart===0&&document.activeElement.selectionEnd===8")
+        if key.endswith(('-CUT','-PASTE','-DELETE')):
+            xdo('key','--clearmodifiers','Delete' if key.endswith('-DELETE') else 'ctrl+x')
+            app.wait("document.activeElement.value===''")
+        if key.endswith('-PASTE'):
+            xdo('key','--clearmodifiers','ctrl+v')
+            app.wait("document.activeElement.value==='Research'")
+        app.click('[aria-label="Search projects"]')
+        record['interaction']='native text field editing in an isolated X display'
+    app.wait("document.querySelector('#browse')")
+
+
 def case(app,catalog,line,target,record):
     origin=Path(line['evidence'])
     assert sha(origin)==line['sha256'] and line['status']=='PASS'
@@ -87,7 +154,7 @@ def case(app,catalog,line,target,record):
         name=original['source_arguments'][0] if original['source_arguments'] else 'tui'
         record['action']=name
         if name=='tui':
-            assert app.eval("document.querySelectorAll('nav button.nav-item').length")>=10
+            interface_case(app,record,target)
         else:
             assert all(p['help'] and p['name'] for p in catalog['actions'][name])
         assert not outputs(dest)

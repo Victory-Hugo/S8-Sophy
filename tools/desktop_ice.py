@@ -43,6 +43,41 @@ def theme(app,mode):
     time.sleep(.38)
 
 
+def geometry(app,detail):
+    """Wait for the panel animation and the SVG ResizeObserver to agree."""
+    expr="""(()=>{
+      const $=s=>document.querySelector(s), rect=e=>e.getBoundingClientRect(),
+        page=$('#trace'), lanes=$('.ice-trace-scroll'), visible=[...document.querySelectorAll('.ice-trace-row')],
+        bottom=rect(page).bottom, inView=n=>n && rect(n).height>0 && rect(n).width>0 &&
+          rect(n).top>=rect(page).top-1 && rect(n).bottom<=bottom+1 && rect(n).right<=innerWidth+1,
+        painted=n=>[...n.querySelectorAll('path[d]')].some(p=>p.getAttribute('d').length>250 &&
+          rect(p).width>20 && rect(p).height>3),
+        shown=$('#analysis').dataset.detail==='open';
+      if(shown!==DETAIL || page.scrollHeight>page.clientHeight+1 || page.scrollTop ||
+         !lanes || lanes.scrollHeight>lanes.clientHeight+1 || lanes.scrollTop ||
+         visible.length!==4 || !visible.every(row=>inView(row) && painted(row)) ||
+         Math.abs(rect(visible[3]).bottom-rect(lanes).bottom)>1 ||
+         !['#analysis','#rhatValue','#traces .ice-axis','#density svg'].every(s=>inView($(s))) ||
+         !painted($('#density svg')) ||
+         (shown && (!inView($('#rows')) || rect($('#rows')).top<rect($('#traces .ice-axis')).bottom))
+      )return null;
+      return {height:page.clientHeight,scrollHeight:page.scrollHeight,lanes:visible.map(n=>rect(n).height),
+        rhatBottom:rect($('#rhatValue')).bottom,axisBottom:rect($('#traces .ice-axis')).bottom,
+        tableBottom:shown?rect($('#rows')).bottom:null,viewportBottom:bottom};
+    })()""".replace('DETAIL',json.dumps(detail))
+    try:
+        app.wait(expr)
+    except TimeoutError:
+        print('unsettled layout',app.js("""return [...document.querySelectorAll(
+          '#trace,#analysis,#density svg,#rhatValue,.ice-trace-scroll,.ice-trace-row,.ice-axis,#rows')]
+          .map(n=>[n.id||n.getAttribute('class'),n.clientHeight,n.scrollHeight,n.getBoundingClientRect().bottom,
+            n.querySelectorAll('path[d]').length])"""))
+        raise
+    result=app.eval(expr)
+    assert result
+    return result
+
+
 def frame(app,name,report):
     time.sleep(.35)
     size=app.eval("[innerWidth,innerHeight,devicePixelRatio,document.documentElement.scrollWidth,document.documentElement.scrollHeight]")
@@ -50,8 +85,9 @@ def frame(app,name,report):
     assert size[:3]==[1440,900,1] and size[3:]==[1440,900],size
     assert app.eval("document.querySelectorAll('nav').length===1 && document.querySelectorAll('nav button').length===10")
     assert app.eval("document.fonts.check('700 19px \"Sophy Inter\"')")
+    bounds=geometry(app,name.endswith('-Detail')) if name.endswith(('-Trace','-Detail')) else None
     app.shot(name)
-    report['screens'][name]=dict(size=size,sha256=sha(app.folder/(name+'.png')))
+    report['screens'][name]=dict(size=size,sha256=sha(app.folder/(name+'.png')),bounds=bounds)
 
 
 def inspect(app,count):
@@ -126,6 +162,16 @@ def exercise(app,args,d,rec):
         frame(app,mode.title()+'-Detail',rec)
         app.click('#detail')
         time.sleep(.52)
+    rec['resizes']=[]
+    for w,h in [(1366,768),(1280,800),(1024,768),(1440,900)]:
+        app.do('/window/rect',dict(width=w,height=h))
+        app.wait(f'innerWidth==={w} && innerHeight==={h}')
+        for opened in (False,True):
+            if opened:app.click('#detail')
+            time.sleep(.45)
+            rec['resizes'].append(dict(width=w,height=h,detail=opened,bounds=geometry(app,opened)))
+        app.click('#detail')
+        time.sleep(.5)
     app.click('#detail')
     app.wait("document.querySelector('#analysis').dataset.detail==='open'")
     for chain,percent,column in [('all',10,'rootHeight'),('c2',20,'clockRate'),('all',0,'rootHeight')]:

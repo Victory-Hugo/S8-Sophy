@@ -394,7 +394,8 @@ export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure: 
   const left = (compact ? 62 : 84) + tickChars * 7 + 12
   const span = Math.max(1, width - left - 17)
   const x = useMemo(() => stateAxis(stateMin, stateMax, span), [stateMin, stateMax, span])
-  const rowHeight = Math.max(84, height / chains.length)
+  // Four lanes fit even with the details open at the compact desktop height.
+  const rowHeight = Math.max(chains.length <= 4 ? 66 : 84, height / chains.length)
   const first = Math.max(0, Math.min(chains.length - 1, Math.floor(scroll / rowHeight) - 1))
   const last = Math.min(chains.length, Math.ceil((scroll + height) / rowHeight) + 1)
   const budget = Math.max(4, Math.min(2048, Math.round(span * dpr)))

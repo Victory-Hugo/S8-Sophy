@@ -4,6 +4,13 @@
   height: auto;
   border-bottom: 0;
 }
+@media (min-width: 816px) {
+  /* WebKit otherwise uses the entire parameter list as the flex minimum.
+     Keep overflow inside the list, leaving the chain plots and summary in view. */
+  .sp-app .ice-trace .sp-analysis[data-detail="closed"] {
+    min-height: 422px;
+  }
+}
 .sp-app .ice-trace h1 {
   display: flex;
   align-items: baseline;
