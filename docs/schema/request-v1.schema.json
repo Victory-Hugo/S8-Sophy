@@ -38,6 +38,8 @@
     "traceOptions": {
       "type": "object",
       "properties": {
+        "workspace": {"$ref": "#/$defs/switch"},
+        "workspace-index": {"$ref": "#/$defs/switch"},
         "column-batch": {"$ref": "#/$defs/unsignedText"},
         "recursive": {"$ref": "#/$defs/switch"},
         "independent": {"$ref": "#/$defs/switch"},
@@ -287,10 +289,12 @@
         "common-prefix": {"$ref": "#/$defs/switch"},
         "elapsed-seconds": {"type": "string"},
         "curve-every": {"$ref": "#/$defs/unsignedText"},
+        "curve-points": {"type": "string", "pattern": "^\\+?0*([1-9]|[1-9][0-9]|[1-4][0-9]{2}|50[0-9]|51[0-2])$"},
         "cutoffs": {"type": "string"},
         "snapshot-config": {"$ref": "#/$defs/path"},
         "preview-points": {"$ref": "#/$defs/unsignedText"}
       },
+      "not": {"required": ["curve-every", "curve-points"]},
       "additionalProperties": false
     }
   },
@@ -345,6 +349,130 @@
     {
       "if": {"properties": {"action": {"const": "monitor"}}, "required": ["action"]},
       "then": {"properties": {"inputs": {"items": {"not": {"const": "-"}}}}}
+    },
+    {
+      "if": {
+        "properties": {
+          "options": {
+            "properties": {
+              "workspace": {
+                "const": "true"
+              }
+            },
+            "required": [
+              "workspace"
+            ]
+          }
+        },
+        "required": [
+          "options"
+        ]
+      },
+      "then": {
+        "properties": {
+          "action": {
+            "const": "trace"
+          },
+          "format": {
+            "const": "json"
+          },
+          "columns": {
+            "minItems": 1,
+            "maxItems": 1
+          },
+          "options": {
+            "properties": {
+              "panel": {
+                "const": "trace"
+              },
+              "workspace-index": {
+                "const": "false"
+              },
+              "preview-width": {
+                "type": "string",
+                "pattern": "^\\+?0*([4-9]|[1-9][0-9]{1,2}|1[0-9]{3}|20[0-3][0-9]|204[0-8])$"
+              }
+            },
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "combined",
+                  "independent",
+                  "short",
+                  "oneline",
+                  "tag",
+                  "marginal",
+                  "fields",
+                  "diagnostic-step",
+                  "column-batch"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "columns"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "options": {
+            "properties": {
+              "workspace-index": {
+                "const": "true"
+              }
+            },
+            "required": [
+              "workspace-index"
+            ]
+          }
+        },
+        "required": [
+          "options"
+        ]
+      },
+      "then": {
+        "properties": {
+          "action": {
+            "const": "trace"
+          },
+          "format": {
+            "const": "json"
+          },
+          "options": {
+            "properties": {
+              "panel": {
+                "const": "trace"
+              },
+              "workspace": {
+                "const": "false"
+              }
+            },
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "combined",
+                  "independent",
+                  "short",
+                  "oneline",
+                  "tag",
+                  "marginal",
+                  "fields",
+                  "diagnostic-step",
+                  "svg",
+                  "pdf",
+                  "panel-data",
+                  "raw-trace",
+                  "selected-trace",
+                  "rename"
+                ]
+              }
+            }
+          }
+        }
+      }
     },
     {
       "if": {"properties": {"action": {"enum": ["analyse", "trace", "demography"]}}, "required": ["action"]},

@@ -1,4 +1,6 @@
 action	name	value	help
+analyse	workspace		Trace JSON for one parameter with exact states, burn-in, density and pooled summary
+analyse	workspace-index		Trace JSON with the sum of per-chain classic ESS for each selected parameter
 analyse	column-batch	N	Read at most N parameters per pass for exact low-memory reports
 analyse	recursive		Discover .log, .txt and gzip logs recursively in lexical order
 analyse	independent		Separate reports for inputs with different parameter sets
@@ -126,6 +128,8 @@ combine	particle-dir	DIR	Resolve a single input name in particle0..particleN-1
 combine	particles	N	Number of particle subdirectories for --particle-dir
 combine	discover		Find chain.log or --trees chain.trees under input directories
 combine	categorical	NAMES	Comma-separated log columns to treat as labels, even for numeric codes
+demography	workspace		Trace JSON for one parameter with exact states, burn-in, density and pooled summary
+demography	workspace-index		Trace JSON with the sum of per-chain classic ESS for each selected parameter
 demography	column-batch	N	Read at most N parameters per pass for exact low-memory reports
 demography	recursive		Discover .log, .txt and gzip logs recursively in lexical order
 demography	independent		Separate reports for inputs with different parameter sets
@@ -208,9 +212,12 @@ monitor	intersection		Use only exact log and tree state matches
 monitor	common-prefix		Use equal retained prefixes for cross-chain diagnostics
 monitor	elapsed-seconds	SECONDS	Measured uninterrupted retained span per chain, comma-separated, static only
 monitor	curve-every	N	Compute diagnostic history every N retained observations by original state
+monitor	curve-points	N	Up to N diagnostic cutoffs including the latest retained state (1..512)
 monitor	cutoffs	JSON	Replay verified committed prefixes only
 monitor	snapshot-config	PATH	Write replay request for final snapshot, without outputs
 monitor	preview-points	N	Maximum point budget for chronological first/min/max/last display, default 200
+trace	workspace		Trace JSON for one parameter with exact states, burn-in, density and pooled summary
+trace	workspace-index		Trace JSON with the sum of per-chain classic ESS for each selected parameter
 trace	column-batch	N	Read at most N parameters per pass for exact low-memory reports
 trace	recursive		Discover .log, .txt and gzip logs recursively in lexical order
 trace	independent		Separate reports for inputs with different parameter sets

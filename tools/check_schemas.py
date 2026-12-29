@@ -399,6 +399,92 @@ class Audit:
                 "state-based tree intersection and monitor mismatch")
         self.counts["variant_values"] = 11
 
+    def workspace(self):
+        """Check snapshots and ESS projections independent of presentation clients."""
+        opts = ["--threads", "1", "--burnin-samples", "0", "--common-prefix"]
+        inputs = [INPUTS / "stats10.log", INPUTS / "stats20.log"]
+        saved = self.out / "workspace" / "saved.json"
+        rows = self.run_json("workspace", "trace", *opts, "--workspace", "--panel", "trace",
+                             "--column", "x", "--preview-width", "4", "--save-config", saved,
+                             *inputs)
+        self.validate("request", load(saved), "workspace request")
+        replay = self.run_json("workspace-replay", "trace", "--config", saved)
+        require(replay == rows, "workspace replay drift")
+        self.report["workspace_config_sha256"] = digest(saved)
+        self.results["workspace"] = rows
+        require(len(rows) == 2 and all("preview" not in row and "layers" not in row for row in rows),
+                "workspace must not duplicate display series")
+        a, b = [row["workspace"] for row in rows]
+        summary = a["summary"]
+        require("summary" not in b and "diagnostics" not in rows[1] and
+                a["state_min"] == b["state_min"] == "0" and
+                a["state_max"] == b["state_max"] == b["last_retained_state"] == "19000" and
+                a["last_retained_state"] == "9000" and a["segments"][0][0] == ["0", 1] and
+                a["segments"][0][-1] == ["9000", 100] and 0 < len(a["density"]) <= 512 and
+                summary["count"] == 30 and summary["rhat"] == rows[0]["diagnostics"]["rhat"] and
+                rows[0]["diagnostics"]["state_ranges"] == [["0", "9000"], ["0", "9000"]],
+                "workspace state coordinates, short tail and diagnostic cutoff")
+        table = self.run_json("workspace-index", "trace", *opts, "--workspace-index",
+                              "--column", "x", *inputs)
+        self.results["workspace-index"] = table
+        require(len(table) == 1 and table[0]["column"] == "x" and
+                all(table[0][k] == summary[k] for k in ("ess", "count", "ess_reason", "ess_method")),
+                "classic ESS index and selected parameter must agree")
+        empty, = self.run_json("workspace-zero", "trace", "--threads", "1", "--workspace",
+                               "--column", "x", "--burnin-percent", "100", inputs[0])
+        self.results["workspace-zero"] = [empty]
+        require(empty["removed"] == 10 and empty["retained"] == empty["count"] == 0 and
+                empty["workspace"]["summary"]["mean"] is None and
+                empty["workspace"]["summary"]["hpd95"] is None and
+                empty["workspace"]["burnin_segments"][0][-1] == ["9000", 100] and
+                empty["workspace"]["segments"] == [] and
+                empty["workspace"]["density_reason"] == "no retained draws",
+                "no retained observations must have an explicit reason")
+        source = EXAMPLES / "missing.tsv"
+        index = self.run_json("workspace-typed", "trace", "--threads", "1", "--workspace-index",
+                              "--column-batch", "2", source)
+        require([r["column"] for r in index] == ["theta", "flat", "empty", "group"],
+                "projected workspace parameter ordering")
+        for name, expected in zip(("theta", "flat", "empty", "group", "absent"),
+                                  ("missing or non-finite retained draw", "constant draws",
+                                   "no finite observations", "categorical parameter",
+                                   "parameter absent from chain"), strict=True):
+            result, = self.run_json("workspace-" + name, "trace", "--threads", "1", "--workspace",
+                                    "--column", name, source)
+            require(result["workspace"]["ess_reason"] == expected and result["ess"] is None,
+                    f"missing workspace statistic for {name}")
+            if name == "theta":
+                require(result["workspace"]["gaps"] == 1 and
+                        len(result["workspace"]["segments"]) == 2, "missing values disconnect lines")
+            elif name == "group":
+                require(result["workspace"]["labels"] == ["alpha", "beta"],
+                        "shared categorical codes")
+            elif name == "absent":
+                require(result["parameter_absent"] is True, "missing workspace parameter")
+        request = load(EXAMPLES / "monitor.json")
+        request["options"].pop("curve-every")
+        request["options"]["curve-points"] = "3"
+        self.validate("request", request, "bounded monitor")
+        path = self.out / "monitor-bounded.json"
+        write(path, request)
+        frame = self.run_json("monitor-bounded", "monitor", "--config", path)
+        require([point["state"] for point in frame["parameters"][0]["history"]] == [6000, 13000, 19000]
+                and [c["retained"] for c in frame["chains"]] == [10, 20],
+                "bounded history must include last state of the longest chain")
+        for key, change, reason in [
+                ("zero", {"curve-points": "0"}, "1..512"),
+                ("over", {"curve-points": "513"}, "1..512"),
+                ("mixed", {"curve-every": "1"}, "choose either")]:
+            invalid = {**request, "options": {**request["options"], **change}}
+            self.validate("request", invalid, key, False)
+            path = self.out / ("invalid-curve-" + key + ".json")
+            write(path, invalid)
+            out, err = self.call("invalid-curve-" + key, ["monitor", "--config", path], expected=3)
+            require(not out and reason in err.decode(), "invalid bounded monitor accepted")
+        self.counts["workspace_variants"] = 10
+        self.counts["workspace_replays"] = 1
+        self.counts["bounded_monitor"] = 4
+
     def invalid_requests(self):
         original = load(EXAMPLES / "analyse.json")
         # Each malformed portable request must fail both validation and CLI loading.
@@ -423,6 +509,14 @@ class Audit:
             "wrong-action": ({"options": {"renumber": "true"}}, "unsupported option"),
             "missing-policy": ({"options": {"missing": "zero"}}, "missing policy"),
             "runtime": ({"options": {"runtime-seconds": "1"}}, "runtime-source"),
+            "workspace-action": ({"options": {"workspace": "true"}}, "workspace requires trace JSON"),
+            "workspace-columns": ({"action": "trace", "columns": [],
+                                    "options": {"workspace": "true"}}, "exactly one"),
+            "workspace-width": ({"action": "trace", "columns": ["x"],
+                                  "options": {"workspace": "true", "preview-width": "2049"}},
+                                 "preview-width must be in 4..2048"),
+            "workspace-index": ({"action": "trace", "options": {
+                "workspace": "true", "workspace-index": "true"}}, "choose workspace or workspace-index"),
             "plot": ({"options": {"full-points": "true", "sample-only": "true"}},
                      "choose full-points or sample-only"),
         }
@@ -457,6 +551,16 @@ class Audit:
             ("missing", [0, "missing_reasons", "nan"], -1),
             ("missing", [1, "warnings"], []),
             ("missing", [2, "warnings"], ["unspecified"]),
+            ("workspace", [0, "workspace", "state_min"], 0),
+            ("workspace", [0, "workspace", "segments", 0, 0, 0], 0),
+            ("workspace", [0, "workspace", "density_reason"], "not available"),
+            ("workspace", [0, "workspace", "summary", "rhat_reason"], "unexpected"),
+            ("workspace", [0, "diagnostics", "state_ranges", 1, 0], 0),
+            ("workspace", [1, "workspace", "summary"], None),
+            ("workspace-index", [0, "ess_reason"], "unexpected"),
+            ("workspace-zero", [0, "first_state"], 0),
+            ("workspace-zero", [0, "workspace", "first_retained_state"], "0"),
+            ("workspace-zero", [0, "workspace", "summary", "hpd95"], [1, 3]),
         ]
         for key, path, value in cases:
             obj = deepcopy(self.results[key])
@@ -465,6 +569,8 @@ class Audit:
                 parent = parent[part]
             parent[path[-1]] = value
             action = "analyse" if key == "missing" else key
+            if key.startswith("workspace"):
+                action = "trace"
             self.validate(action, obj, str(path), False)
             self.validate("result", obj, str(path), False)
         service = {"stage": "read rows", "done": 1, "total": None}
@@ -486,6 +592,7 @@ class Audit:
         self.known_values()
         self.migration()
         self.variants()
+        self.workspace()
         self.invalid_requests()
         self.invalid_results()
         require(self.report["executable_sha256"] == digest(self.exe),
