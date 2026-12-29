@@ -282,12 +282,16 @@ class Checks:
             self.report["isolation"] = observed
             self.finish(protocol=catalog["protocol"], version=catalog["version"], eof=True)
 
-    def tui(self, argv, reference=None):
+    def tui(self, argv, reference=None, *, monitor=False):
         # pyte is loaded by the outer driver only. Neither Python nor this
         # module is mounted in the tested namespace.
-        self.case("tui" if reference is None else "readme-tui", argv,
-                  "Real PTY help and replay keys, clean terminal restoration" if reference is None
-                  else "Real PTY preview, replay, export identical to trace config CLI")
+        if monitor:
+            self.case("readme-tui-monitor", argv,
+                      "Two chains, all numeric columns, 90 retained in each, terminal restoration")
+        else:
+            self.case("tui" if reference is None else "readme-tui", argv,
+                      "Real PTY help and replay keys, clean terminal restoration" if reference is None
+                      else "Real PTY preview, replay, export identical to trace config CLI")
         if str(ROOT / ".local/python") not in sys.path:
             sys.path.insert(0, str(ROOT / ".local/python"))
         import pyte
@@ -315,7 +319,7 @@ class Checks:
                     key = f"frame-{len(events):02}.txt"
                     self.raw(key, frame.encode())
                     events.append(dict(keys=keys.decode(), match=text, frame=key))
-                    return
+                    return frame
                 read()
                 if p.poll() is not None:
                     break
@@ -325,7 +329,20 @@ class Checks:
             p = sp.Popen(self.base + ["--", *argv], env=HOST, stdin=slave, stdout=slave, stderr=slave)
             try:
                 until("Sophy")
-                if reference is None:
+                if monitor:
+                    frame = until("Watching")
+                    assert "Results · 2 chains" in frame and "2 parameters" in frame
+                    assert all(f in frame for f in ("numMuts", "likelihood_really_logG"))
+                    for chain in (1, 2):
+                        assert re.search(rf"\b{chain}\s+ready\s+100\s+90\s+99000\s+99000\b", frame)
+                    until("Choose parameters", b"v")
+                    columns = until("likelihood_really_logG")
+                    assert "All columns" in columns and "numMuts" in columns and columns.count("[*]") == 2
+                    until("Results · 2 chains", b"\x1b")
+                    until("Replay ·", b"!")
+                    replay = until("a.log b.log")
+                    assert "sophy monitor" in replay and "--cutoffs=" in replay
+                elif reference is None:
                     until("WORKSPACE", b"?")
                     until("PARAMETERS")
                     until("Replay ·", b"!")
@@ -383,6 +400,7 @@ class Checks:
             self.finish(shell=shell, actions=len(ACTIONS))
         self.live()
         self.tui(["./bin/sophy", "tui"])
+        self.tui(["./bin/sophy", "tui", "--action", "monitor", "a.log", "b.log"], monitor=True)
 
     def configs(self):
         for action in ACTIONS:
@@ -522,7 +540,7 @@ class Checks:
         inline = [shlex.split(cmd) for cmd in re.findall(r"`((?:\./bin/)?sophy [^`\n]+)`", doc)]
         for argv in [*inline, *self.report["readme"]["examples"]]:
             assert tuple(argv) in done, "README command did not run"
-        required = {"version","readme-tui","readme-beastx","readme-beast2","readme-analysis",
+        required = {"version","readme-tui","readme-tui-monitor","readme-beastx","readme-beast2","readme-analysis",
                     "readme-trace","readme-monitor","readme-combine","readme-trees","readme-fixed","readme-external"}
         assert required <= set(done.values())
         self.report["readme"]["inline"] = inline

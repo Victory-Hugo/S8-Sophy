@@ -659,7 +659,8 @@ def delivery(head,settings,env):
     unpack=passed(E/'unpacked/summary.json')
     require(unpack['archive_sha256']==archives['sophy-linux-x86_64.tar.gz']['sha256'] and
             unpack['phase']=='complete' and unpack['runtime']=='PASS' and not unpack['private_path_members']
-            and unpack['passed']==len(unpack['cases'])>=39 and all(c['status']=='PASS' for c in unpack['cases']),
+            and unpack['passed']==len(unpack['cases'])>=40 and all(c['status']=='PASS' for c in unpack['cases'])
+            and any(c['id']=='readme-tui-monitor' and c['actual']['restored'] for c in unpack['cases']),
             'unpacked Linux runtime')
     view=passed(E/'desktop-unpacked/summary.json')
     ref('tools/desktop_unpacked.py',view['driver_sha256'])
