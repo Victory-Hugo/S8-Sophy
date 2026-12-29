@@ -3,3 +3,6 @@ dist
 node_modules
 src-tauri
 package-lock.json
+
+# User-provided styles, splitter and assets, verified against the original kit.
+src/ui
