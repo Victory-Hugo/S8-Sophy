@@ -1,0 +1,66 @@
+id	reference	entry	source	requirement
+UP-X-TREE-DEFAULT	beastx-annotate	CLI input [output]	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1043	原始树序列与目标选择默认配置
+UP-X-TREE-HELP	beastx-annotate	CLI --help/-h	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1085	列出当前版本可选参数及别名
+UP-X-TREE-HIPSTR	beastx-annotate	CLI --type/-t hipstr	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L633	按观察到的父子分裂最大化对数可信度
+UP-X-TREE-MRHIPSTR	beastx-annotate	CLI --type/-t mrhipstr	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L219	在动态规划中加入多数分支约束
+UP-X-TREE-MCC	beastx-annotate	CLI --type/-t mcc	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L557	从保留样本中优选，平分时保留第一棵
+UP-X-TREE-TARGET	beastx-annotate	CLI --target/-tt	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1190	指定独立目标，不改变后验计数
+UP-X-TREE-MEAN	beastx-annotate	CLI --heights/-nh mean	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1092	按分支存在的样本求均高
+UP-X-TREE-MEDIAN	beastx-annotate	CLI --heights/-nh median	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1092	按分支存在的样本取中位高度
+UP-X-TREE-CA	beastx-annotate	CLI --heights ca 或 --mrcaHeights/-ca	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1102	对所有样本计算目标叶组最近共同祖先
+UP-X-TREE-BURN-STATES	beastx-annotate	CLI --burnin/-b	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L336	按原始状态阈值保留，含边界
+UP-X-TREE-BURN-TREES	beastx-annotate	CLI --burninTrees/-bt	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L350	按链去掉前 N 棵，原版允许同时设状态门槛
+UP-X-TREE-LIMIT-FREQUENCY	beastx-annotate	CLI --limitFrequency/-lf	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1149	按后验频率过滤性状注释
+UP-X-TREE-LIMIT-COUNT	beastx-annotate	CLI --limitCount/-lc	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1158	按分支计数过滤性状注释
+UP-X-TREE-HPD-INTERVALS	beastx-annotate	CLI --hpdIntervals/-hi	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1123	声明键与读取键不一致，另核验 GUI 多水平入口
+UP-X-TREE-HPD-LIMIT	beastx-annotate	CLI --hpdLimit/-hl	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/AnnotateHeightsAction.java#L113	满足最小计数且非常量时输出区间
+UP-X-TREE-KDE	beastx-annotate	CLI --kde/-k	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/AnnotateHeightsAction.java#L127	高度正态核估计，输出含端点的曲线
+UP-X-TREE-KDE-COUNT	beastx-annotate	CLI --kdeCount/-kc	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/AnnotateHeightsAction.java#L199	发行版用作样本数门槛，曲线始终为 101 点
+UP-X-TREE-KDE-LIMIT	beastx-annotate	CLI --kdeLimit/-kl	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/AnnotateHeightsAction.java#L120	只限制未公开的 KDE 区间，不能用于判定曲线开关
+UP-X-TREE-HPD2D	beastx-annotate	CLI --hpd2D	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1162	读取二维质量水平，分别核查多片轮廓和默认常量
+UP-X-TREE-THREADS	beastx-annotate	CLI --threads/-nt	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1204	线程数不能改变保留顺序和统计量
+UP-X-TREE-HEADER	beastx-annotate	CLI --nexusHeader/-nx	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1208	带翻译表的完整头选项
+UP-X-TREE-REFERENCE	beastx-annotate	CLI --reference/-rt	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1195	参考树仅用于共同分支计数
+UP-X-TREE-METRICS	beastx-annotate	CLI --metrics/-tm	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L744	以注释后目标为基准输出八个距离及状态
+UP-X-TREE-CREDIBILITY	beastx-annotate	CLI stderr	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L662	报告目标内部节点可信度及阈值计数
+UP-X-TREE-TRAITS	beastx-annotate	CLI 注释阶段	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/AnnotateAction.java#L1	整数、浮点、布尔、离散、向量及缺失
+UP-X-TREE-DISABLED	beastx-annotate	CLI 注释掉的标志	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1046	CCD0、分支 ESS、KDE 区间及 forceDiscrete 未公开
+UP-X-TREE-GUI-BURN	beastx-annotate	GUI 两组烧入输入	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L72	单选启用对应输入并禁用另一组
+UP-X-TREE-GUI-LIMIT	beastx-annotate	GUI Posterior probability limit	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L104	验证概率下限及字段省略
+UP-X-TREE-GUI-TOPOLOGY	beastx-annotate	GUI Target tree type	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L109	切换 HIPSTR、MrHIPSTR、MCC 和用户树
+UP-X-TREE-GUI-MAJORITY	beastx-annotate	GUI Majority-rule consensus tree	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L224	仅图形公开，保留恰半分支例外
+UP-X-TREE-GUI-HEIGHTS	beastx-annotate	GUI Node heights	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L110	均值、中位数及共同祖先三个选择
+UP-X-TREE-GUI-HPD	beastx-annotate	GUI Height HPD intervals	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L55	三组预设值均可选
+UP-X-TREE-GUI-KDE	beastx-annotate	GUI Include heights density curve	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotator.java#L1006	图形构造参数与命令行参数顺序分开核查
+UP-X-TREE-GUI-TARGET	beastx-annotate	GUI Target Tree File	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L169	只在用户目标模式启用文件选择按钮
+UP-X-TREE-GUI-FILES	beastx-annotate	GUI Input Tree File、Output File	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L143	读写选择器和输入文件拖放
+UP-X-TREE-GUI-ACTION	beastx-annotate	GUI Run、Quit	beastx@8691cf47e94334cb0548aed45da269955d78422c/src/dr/app/tools/treeannotator/TreeAnnotatorDialog.java#L227	运行、缺输入、退出无输出
+UP-FX-TREE-DEFAULT	beast2-annotate	CLI input [output]	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L60	服务默认值及保留样本数
+UP-FX-TREE-HELP	beast2-annotate	CLI -help	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1388	按发行版记录帮助及服务加载
+UP-FX-TREE-MCC	beast2-annotate	CLI -topology MCC	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/services/MCCTopologyService.java#L12	从后验中最大化对数支持和
+UP-FX-TREE-MSCC	beast2-annotate	CLI -topology MSCC	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/services/MaxSumCladeCrediblityTopologyService.java#L11	从后验中最大化支持和
+UP-FX-TREE-TARGET	beast2-annotate	CLI -topology target -target	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/services/UserTargetTreeTopologyService.java#L16	用户目标不计入后验
+UP-FX-TREE-CA	beast2-annotate	CLI -height CA	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/services/CommonAncestorNodeHeigtService.java#L18	全体保留样本的最近共同祖先
+UP-FX-TREE-MEAN	beast2-annotate	CLI -height mean	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/services/MeanNodeHeightService.java#L7	条件均值
+UP-FX-TREE-MEDIAN	beast2-annotate	CLI -height median	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/services/MedianNodeHeightService.java#L7	条件中位数
+UP-FX-TREE-KEEP	beast2-annotate	CLI -height keep	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/services/KeepHeightsNodeHeightsService.java#L3	保留目标节点高度
+UP-FX-TREE-BURN	beast2-annotate	CLI -burnin	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L128	按链向下取整，百分之百报错
+UP-FX-TREE-LIMIT	beast2-annotate	CLI -limit	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1447	按分支后验概率过滤属性
+UP-FX-TREE-DISCRETE	beast2-annotate	CLI -forceDiscrete	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1406	整数分类及 Double 类型区分
+UP-FX-TREE-TRAITS	beast2-annotate	CLI 注释阶段	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L942	整数、浮点、布尔、离散、向量和缺失
+UP-FX-TREE-LOW	beast2-annotate	CLI -lowMem	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L212	按记录读取，多行翻译表和单行边界分开
+UP-FX-TREE-HPD2D	beast2-annotate	CLI -hpd2D	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1451	二维质量水平在开区间内
+UP-FX-TREE-NOHPD2D	beast2-annotate	CLI -nohpd2D	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1398	关闭联合轮廓，保留边际
+UP-FX-TREE-SA	beast2-annotate	CLI 采样祖先识别	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L613	零长叶的身份与普通结构区分，CA 模式约束
+UP-FX-TREE-NOSA	beast2-annotate	CLI -noSA	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1402	将零长叶作为普通枝
+UP-FX-TREE-SERVICES	beast2-annotate	CLI -topology 与 -height	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1500	按服务名或完整描述匹配，拒绝未知服务
+UP-FX-TREE-VERSION	beast2-annotate	CLI -version_file	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L1388	加载服务声明，Sophy 仅允许内置实现
+UP-FX-TREE-FILE	beast2-annotate	CLI -file	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.java#L86	输入必需，输出可省略
+UP-FX-TREE-GUI-BURN	beast2-annotate	GUI Burn in percentage	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TAGui.java#L98	百分比输入和上限校验
+UP-FX-TREE-GUI-LIMIT	beast2-annotate	GUI Posterior probability limit	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TreeAnnotator.fxml#L47	概率过滤
+UP-FX-TREE-GUI-TOPOLOGY	beast2-annotate	GUI Target tree type	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L55	按服务描述选择 MCC、MSCC 或用户目标
+UP-FX-TREE-GUI-HEIGHTS	beast2-annotate	GUI Node heights	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L70	全部四种服务描述可选
+UP-FX-TREE-GUI-LOW	beast2-annotate	GUI Low memory	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L189	切换低内存读取
+UP-FX-TREE-GUI-TARGET	beast2-annotate	GUI Target Tree File	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L132	用户目标模式启用按钮，核查路径传递
+UP-FX-TREE-GUI-FILES	beast2-annotate	GUI Input Tree File、Output File	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/Controller.java#L107	可编辑路径和原生打开保存选择器
+UP-FX-TREE-GUI-ACTION	beast2-annotate	GUI Run、Quit	beast2-app@37c7cf073f2d64617cddca42f6897c65db6c2c19/src/beastfx/app/treeannotator/TAGui.java#L77	运行、拒绝无效百分比和退出
