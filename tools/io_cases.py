@@ -121,4 +121,22 @@ for m in ("X","FX"):
 case("X","unsafe-exponent","-scale 2","--scale 2",("exponent.log",),expect="incompatible")
 case("X","scale-zero","-scale 0","--scale 0",expect="incompatible")
 case("FX","every-zero","-includeEvery 0","--include-every 0",expect="incompatible")
+# Include decimal ties, power-of-two boundaries, the signed-long switch,
+# decimal carry and the smallest positive subnormal after scaling.
+PRECISION = (
+    "0.0", "-0.0", "1.2345678901235", "1.2345678901245",
+    "9.881312916824930884E-324", "7.000000000000000001E-7",
+    "2.700582186213237989E8", "6.021397220704590744E15",
+    "6.405001653939598219E16", "3.817910368181116403E17",
+    "1.2345678901234567E20", "5.902958103587056517E20",
+    "1.0E23", "3.4628620480328935E25",
+    "8.1899424413723382E25", "-1.0E100",
+)
+for source,tag,original,sophy in [
+    ("X", "precision", "-decimal", "--decimal"),
+    ("FX", "precision", "-b 0 -decimal", "--burnin-percent 0 --decimal"),
+    ("X", "precision-scale", "-scale 3", "--scale 3"),
+    ("X", "precision-both", "-scale 3 -decimal", "--scale 3 --decimal"),
+]:
+    case(source,tag,original,sophy,("precision.log",))
 assert len({c.code for c in CASES})==len(CASES)
