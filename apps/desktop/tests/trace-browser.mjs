@@ -8,7 +8,7 @@ import { spawn, execFileSync } from "node:child_process"
 import { createInterface } from "node:readline"
 import { createHash } from "node:crypto"
 import { join, relative, resolve, sep } from "node:path"
-import { access, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises"
 
 const project = fileURLToPath(new URL("../../../", import.meta.url))
 const dir = fileURLToPath(new URL("../", import.meta.url))
@@ -706,6 +706,27 @@ try {
     await shot("chains-" + count)
   }
   step("fixed axis and virtual scrolling through 2, 8 and 32 actual chain files")
+  await click("Export")
+  const pinned = latest
+  const pinnedId = latestId
+  const pinnedWidth = pinned[0].workspace.width
+  const dest = path("while-resizing.json")
+  await page.getByLabel("Primary output", { exact: true }).fill(dest)
+  await page.setViewportSize({ width: 1100, height: 768 })
+  await page.waitForTimeout(1100)
+  assert.equal(latestId, pinnedId)
+  assert.equal(await attr("#traces", "data-preview-width"), String(pinnedWidth))
+  await click("Write files")
+  await page.getByText("Export complete", { exact: true }).first().waitFor()
+  assert.deepEqual(JSON.parse(await readFile(resolve(project, dest), "utf8")), pinned)
+  await click("Done")
+  await wait((w) => {
+    const active = document.querySelector("#traces")?.dataset.previewWidth
+    return active && Number(active) !== w
+  }, pinnedWidth)
+  await ready("x", 32)
+  assert.notEqual(latestId, pinnedId)
+  step("export holds the displayed trace across resize and resumes at the new resolution")
   assert.deepEqual(check.faults, [])
   check.status = "PASS"
 } catch (e) {

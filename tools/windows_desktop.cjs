@@ -121,12 +121,34 @@ async function run() {
     const file=path.join(profile,'snapshot-'+burn+'.json')
     await btn('Export')
     await page.getByLabel('Primary output',{exact:true}).fill(file)
+    let metrics
+    if(burn===0){
+      const dimensions=await page.evaluate(()=>({width:innerWidth,preview:+document.querySelector('#traces').dataset.previewWidth}))
+      const resized=dimensions.width>1250?1100:1540
+      metrics=await page.context().newCDPSession(page)
+      await metrics.send('Emulation.setDeviceMetricsOverride',{width:resized,height:800,deviceScaleFactor:0,mobile:false})
+      await page.waitForFunction(w=>innerWidth===w,resized)
+      await delay(1100)
+      assert.equal(Number(await page.locator('#traces').getAttribute('data-preview-width')),dimensions.preview)
+      meta.pinned={width:dimensions.width,preview:dimensions.preview,resized}
+    }
     await btn('Write files')
     await page.getByRole('dialog').getByText('Export complete',{exact:true}).waitFor()
     const saved=read(file)
     await btn('Done')
     await loaded(20-20*burn/100)
     const width=JSON.parse(saved)[0].workspace.width
+    if(metrics){
+      assert.equal(width,meta.pinned.preview)
+      await page.waitForFunction(w=>{
+        const v=Number(document.querySelector('#traces')?.dataset.previewWidth)
+        return v>0 && v!==w
+      },width)
+      await loaded(20)
+      meta.pinned.resumed=Number(await page.locator('#traces').getAttribute('data-preview-width'))
+      await metrics.send('Emulation.clearDeviceMetricsOverride')
+      await metrics.detach()
+    }
     const raw=execFileSync(cli,['trace','--workspace','--column','x','--panel','trace',
       '--preview-width',String(width),'--burnin-percent',String(burn),...inputs],{windowsHide:true})
     if(!saved.equals(raw)){

@@ -381,7 +381,7 @@ const TraceRow = memo(function TraceRow({
   )
 })
 
-export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure: (w: number) => void }) {
+export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure?: (w: number) => void }) {
   const { element, width, height, dpr } = useBox()
   const [scroll, setScroll] = useState(0)
   const { chains, stateMin, stateMax } = snapshot
@@ -400,7 +400,7 @@ export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure: 
   const last = Math.min(chains.length, Math.ceil((scroll + height) / rowHeight) + 1)
   const budget = Math.max(4, Math.min(2048, Math.round(span * dpr)))
   useEffect(() => {
-    if (width <= 0 || height <= 0) return
+    if (!measure || width <= 0 || height <= 0) return
     const timer = setTimeout(() => measure(budget), 210)
     return () => clearTimeout(timer)
   }, [width > 0, height > 0, budget, measure])

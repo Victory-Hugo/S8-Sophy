@@ -35,7 +35,7 @@ def main():
     report=json.loads((base/'report.json').read_bytes())
     save(opt.out/'report.json',report)
     result.check_returncode()
-    assert report['status']=='PASS' and len(report['tests'])>=(18 if trace else 23)
+    assert report['status']=='PASS' and len(report['tests'])>=(19 if trace else 23)
     screens=report['screens' if trace else 'screenshots']
     assert len(screens)>=(26 if trace else 35)
     for s in screens:

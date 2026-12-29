@@ -49,7 +49,10 @@ function Expand({ plot, show }: { plot: Plot; show: (plot: Plot) => void }) {
 }
 
 function measure(width: number) {
-  if (get().plotWidth !== width) update({ plotWidth: width })
+  // A timer dispatched just before React removes the measurement callback
+  // must not start a replacement Rust job either.
+  const state = get()
+  if (state.modal !== "export" && state.plotWidth !== width) update({ plotWidth: width })
 }
 
 function Header({
@@ -195,6 +198,7 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
   const busy = useApp((s) => s.pending || s.reading)
   const error = useApp((s) => s.error)
   const plotWidth = useApp((s) => s.plotWidth)
+  const exporting = useApp((s) => s.modal === "export")
   const parameter = w.selected[0] ?? ""
   const [expanded, setExpanded] = useState<Plot>()
   const [compact, setCompact] = useState(false)
@@ -250,7 +254,9 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
         ? "No parameter selected"
         : "No results"
   const blank = <p className="ice-empty sp-muted">{hint}</p>
-  const traces = view ? <TracePlot snapshot={view} measure={measure} /> : empty
+  // The export dialog pins the displayed job ID. Continue drawing the
+  // current points at any window size, then request the new resolution on close.
+  const traces = view ? <TracePlot snapshot={view} measure={exporting ? undefined : measure} /> : empty
   const density = view ? <DensityPlot snapshot={view} highlight={highlight} /> : blank
   return (
     <section className="sp-page ice-trace" id="trace" aria-labelledby="traceHeading" data-dark={dark}>
@@ -298,7 +304,7 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
                   {view && <Expand plot="traces" show={setExpanded} />}
                 </div>
               </div>
-              <div className="sp-plot ice-trace-plot" id="traces">
+              <div className="sp-plot ice-trace-plot" id="traces" data-preview-width={view?.width}>
                 {expanded !== "traces" && traces}
               </div>
             </article>

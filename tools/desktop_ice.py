@@ -199,6 +199,32 @@ def exercise(app,args,d,rec):
                                 export_sha256=sha(dest),identical_bytes=True,retained=[r['retained'] for r in rows],
                                 width=width,summary=rows[0]['workspace']['summary']))
         print('match',column,chain,percent,elapsed,count,flush=True)
+    # Keep the pinned result alive beyond both chart and request debounce
+    # intervals. A real resize formerly evicted it before Write files.
+    wait_ready(app)
+    app.button('Export')
+    app.wait('document.querySelector("[role=dialog] input")')
+    width_expr="Number(document.querySelector('#traces')?.dataset.previewWidth)"
+    pinned=app.eval(width_expr)
+    assert pinned>0
+    dest=d/'resized.json'
+    app.type('input[aria-label="Primary output"]',dest.resolve())
+    app.do('/window/rect',dict(width=1100,height=768))
+    app.wait('innerWidth===1100 && innerHeight===768')
+    time.sleep(1.15)
+    assert app.eval(width_expr)==pinned
+    app.button('Write files')
+    app.wait('document.querySelector("[role=dialog]")?.textContent.includes("Export complete")')
+    expected=sp.run([args.cli,'trace','--workspace','--column','rootHeight','--burnin-percent','0',
+                     '--panel','trace','--preview-width',str(pinned),*files],capture_output=True,check=True,timeout=30)
+    assert expected.stdout==dest.read_bytes()
+    app.button('Done')
+    app.wait(f'{width_expr}>0 && {width_expr}!=={pinned}',25)
+    wait_ready(app)
+    rec['export_resize']=dict(identical_bytes=True,pinned_width=pinned,resumed_width=app.eval(width_expr),
+                              sha256=sha(dest),fields=check_values(app,json.loads(expected.stdout)))
+    app.do('/window/rect',dict(width=1440,height=900))
+    app.wait('innerWidth===1440 && innerHeight===900')
     if not args.trace_only:
         app.click('nav [aria-label="Monitor"]')
         app.wait("document.querySelector('#live .sp-history svg') && document.querySelector('#live [data-generation]')",20)
