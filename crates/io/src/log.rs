@@ -101,7 +101,7 @@ pub(crate) enum Delimiter {
 }
 impl Delimiter {
     pub(crate) fn detect(header: &str) -> Self {
-        for ch in [b'\t', b',', b';'] {
+        for ch in *b"\t,;" {
             if header.as_bytes().contains(&ch) {
                 return Self::Byte(ch);
             }
@@ -346,7 +346,7 @@ impl LogDecoder {
         mut bytes: &[u8],
         mut f: impl FnMut(&[String], LogRecord<'_>) -> Result<()>,
     ) -> Result<()> {
-        while let Some(i) = bytes.iter().position(|x| *x == b'\n') {
+        while let Some(i) = memchr::memchr(b'\n', bytes) {
             let (line, tail) = bytes.split_at(i + 1);
             ensure!(
                 self.limit
