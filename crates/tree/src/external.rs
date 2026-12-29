@@ -11,7 +11,7 @@ use crate::{
     selection::{Plan, Source},
 };
 use anyhow::{Context as _, Result, ensure};
-use sophy_io::newick::Tree;
+use sophy_io::newick::PackedTree;
 use sophy_model::{Context, Reservation, TempBudget};
 use std::{
     cmp::Reverse,
@@ -208,12 +208,13 @@ impl Encoder {
             force_collision: collide,
         }
     }
-    fn tree(&mut self, t: &Tree, index: u32, runs: &mut Runs<28>) -> Result<usize> {
+    fn tree(&mut self, t: &PackedTree<'_>, index: u32, runs: &mut Runs<28>) -> Result<usize> {
         self.tips.clear();
         self.stack.clear();
         let mut internal = 0_u32;
-        for node in &t.nodes {
-            if node.children.is_empty() {
+        for i in 0..t.nodes.len() {
+            let children = t.children(i);
+            if children.is_empty() {
                 let id = if index == 0 {
                     let id = u32::try_from(self.names.len())?;
                     ensure!(
@@ -221,7 +222,7 @@ impl Encoder {
                         "leaf count exceeds the external index format"
                     );
                     ensure!(
-                        self.names.insert(node.label.clone(), id).is_none(),
+                        self.names.insert(t.label(i).to_owned(), id).is_none(),
                         "duplicate tip"
                     );
                     self.seen.push(NONE);
@@ -229,7 +230,7 @@ impl Encoder {
                 } else {
                     *self
                         .names
-                        .get(node.label.as_str())
+                        .get(t.label(i))
                         .context("posterior tip set changed")?
                 };
                 ensure!(self.seen[id as usize] != index, "duplicate tip");
@@ -243,10 +244,7 @@ impl Encoder {
                 self.tips.push(id);
                 continue;
             }
-            ensure!(
-                node.children.len() >= 2,
-                "unary nodes repeat a descendant set"
-            );
+            ensure!(children.len() >= 2, "unary nodes repeat a descendant set");
             let mut s = Span {
                 hash: 0,
                 min: NONE,
@@ -254,7 +252,7 @@ impl Encoder {
                 size: 0,
             };
             let mut ancestor = NONE;
-            for &child in &node.children {
+            for &child in children {
                 let item = self.stack[child];
                 s.hash ^= item.hash;
                 s.min = s.min.min(item.min);
@@ -404,7 +402,7 @@ fn select(
         "memory limit too small for external merge readers"
     );
     let mut records = 0;
-    plan.visit("External clade index", |source, t| {
+    plan.packed("External clade index", false, |source, t| {
         ensure!(
             t.nodes.len() as u64 * 256 + n as u64 * 128 <= r.memory_limit / 2,
             "memory limit insufficient for one external tree and source table"

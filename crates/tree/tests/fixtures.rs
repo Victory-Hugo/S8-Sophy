@@ -152,3 +152,92 @@ fn eight_distances_distinguish_x_and_scientific_rules() {
         }
     }
 }
+
+#[test]
+fn fixed_trace_scores_constant_chains_against_a_separate_reference() {
+    let d = tempfile::TempDir::new().unwrap();
+    let a = d.path().join("chain-a.trees");
+    let b = d.path().join("chain-b.trees");
+    let reference = d.path().join("reference.tree");
+    let table = d.path().join("clades.tsv");
+    let first = "(((A,B),C),(D,E));";
+    let reordered = "((E,D),(C,(B,A)));";
+    let other = "(((A,C),B),(D,E));";
+    std::fs::write(&a, first.repeat(100)).unwrap();
+    std::fs::write(&b, reordered.repeat(75)).unwrap();
+    std::fs::write(&reference, other).unwrap();
+    let mut r = base(Action::Treetrace, true);
+    r.inputs = vec![a, b.clone()];
+    r.options.insert("fixed-topology".into(), "true".into());
+    r.options
+        .insert("reference".into(), reference.to_string_lossy().into_owned());
+    r.options
+        .insert("clade-report".into(), table.to_string_lossy().into_owned());
+    r.options.insert("compact-clades".into(), "true".into());
+    let j = json(&r);
+    assert_eq!(j["distinct_rf_topologies"], 1);
+    assert_eq!(j["settings"]["fixed"], true);
+    assert_eq!(j["pairs"], 175 * 174 / 2);
+    assert_eq!(j["between"][0]["rf"], serde_json::json!({"0":7500}));
+    assert_eq!(j["chains"][0]["within_rf"], serde_json::json!({"0":4950}));
+    assert_eq!(j["chains"][1]["within_rf"], serde_json::json!({"0":2775}));
+    assert_eq!(j["chains"][0]["distance_trace"][5]["symmetric_rf"], 2);
+    assert_eq!(
+        j["chains"][1]["lag_squares"],
+        serde_json::json!(vec![0; 75])
+    );
+    assert!(j["chains"][0]["ess"].is_null());
+    for c in j["clades"].as_array().unwrap() {
+        assert_eq!(c["count"], serde_json::json!([100, 75]));
+    }
+    let rows = std::fs::read_to_string(&table).unwrap();
+    let rows: Vec<_> = rows
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str::<Value>(line.split('\t').nth(1).unwrap()).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 6);
+    assert!(
+        rows.iter()
+            .any(|v| v["children"] == serde_json::json!(["A", "B"]))
+    );
+    assert!(
+        rows.iter()
+            .any(|v| v["children"] == serde_json::json!(["C", 5]))
+    );
+    r.options.remove("clade-report");
+    std::fs::write(&b, other.repeat(75)).unwrap();
+    let err = sophy_tree::run(&r, &Context::default(), &mut Vec::new()).unwrap_err();
+    let details = format!("{err:#}");
+    assert!(
+        details.contains("chain 2, tree 1") && details.contains("--fixed-topology mismatch"),
+        "{details}"
+    );
+    r.options.remove("fixed-topology");
+    let j = json(&r);
+    assert_eq!(j["distinct_rf_topologies"], 2);
+    assert_eq!(j["settings"]["fixed"], false);
+    assert_eq!(j["between"][0]["rf"], serde_json::json!({"2":7500}));
+    assert_eq!(j["clades"][0]["max_difference"], 1.);
+    r.options.insert("low-memory".into(), "true".into());
+    assert_eq!(json(&r)["between"], j["between"]);
+}
+
+#[test]
+fn fixed_trace_checks_root_ancestor_even_when_rf_excludes_it() {
+    let d = tempfile::TempDir::new().unwrap();
+    let file = d.path().join("swapped.trees");
+    std::fs::write(&file, "(A:0,B:1);(A:1,B:0);").unwrap();
+    let mut r = base(Action::Treetrace, false);
+    r.inputs = vec![file];
+    r.compat = Compat::Beast2;
+    let j = json(&r);
+    assert_eq!(j["distinct_rf_topologies"], 1);
+    assert_eq!(j["settings"]["fixed"], false);
+    assert_eq!(j["chains"][0]["within_rf"], serde_json::json!({"0":1}));
+    r.options.insert("fixed-topology".into(), "true".into());
+    let err = sophy_tree::run(&r, &Context::default(), &mut Vec::new()).unwrap_err();
+    assert!(format!("{err:#}").contains("--fixed-topology mismatch"));
+    r.options.insert("no-sa".into(), "true".into());
+    assert_eq!(json(&r)["settings"]["fixed"], true);
+}

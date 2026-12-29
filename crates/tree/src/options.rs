@@ -261,6 +261,7 @@ impl Settings {
                     | "tree-summary"
                     | "compact-clades"
                     | "low-memory"
+                    | "fixed-topology"
                     | "no-sa"
                     | "clade-report"
                     | "services"

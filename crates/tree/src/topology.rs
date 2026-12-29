@@ -153,6 +153,45 @@ fn majority(cat: &Catalog, root: Id, n: usize) -> Result<Tree> {
     )
 }
 
+fn fixed(
+    cat: &mut Catalog,
+    opt: &Settings,
+    n: usize,
+    source: Option<Source>,
+    tree: Tree,
+) -> Result<Target> {
+    let method = opt.topology;
+    let layout = cat.map(&tree, false).context("fixed topology")?;
+    ensure!(
+        !cat.has_sa || opt.heights != Heights::Ca,
+        "sampled ancestors are incompatible with FX common ancestor heights; choose mean, median, keep or --no-sa"
+    );
+    if matches!(method, Topology::Hipstr | Topology::Mrhipstr) {
+        ensure!(
+            tree.nodes.iter().all(|t| t.children.len() <= 2),
+            "HIPSTR requires bifurcating trees; use MCC or majority for multifurcations"
+        );
+    }
+    let branches = (tree.nodes.len() - cat.names.len()) as f64;
+    let score = match method {
+        Topology::Mscc => Some(branches),
+        Topology::Mcc | Topology::Hipstr | Topology::Mrhipstr => Some(0.),
+        _ => None,
+    };
+    // Counts are checked again against the observed draws on reduction.
+    for &id in &layout.ids {
+        let item = &mut cat.entries[id as usize];
+        item.count = n;
+        item.total_height = 0.;
+    }
+    Ok(Target {
+        tree,
+        layout,
+        source,
+        score,
+    })
+}
+
 pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings) -> Result<Target> {
     let method = opt.topology;
     let n = plan.count;
@@ -193,35 +232,7 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
                 (Some(source), tree)
             }
         };
-        let layout = cat.map(&tree, false).context("fixed topology")?;
-        ensure!(
-            !cat.has_sa || opt.heights != Heights::Ca,
-            "sampled ancestors are incompatible with FX common ancestor heights; choose mean, median, keep or --no-sa"
-        );
-        if matches!(method, Topology::Hipstr | Topology::Mrhipstr) {
-            ensure!(
-                tree.nodes.iter().all(|t| t.children.len() <= 2),
-                "HIPSTR requires bifurcating trees; use MCC or majority for multifurcations"
-            );
-        }
-        let branches = (tree.nodes.len() - cat.names.len()) as f64;
-        let score = match method {
-            Topology::Mscc => Some(branches),
-            Topology::Mcc | Topology::Hipstr | Topology::Mrhipstr => Some(0.),
-            _ => None,
-        };
-        // Counts are checked again against the observed draws on reduction.
-        for &id in &layout.ids {
-            let item = &mut cat.entries[id as usize];
-            item.count = n;
-            item.total_height = 0.;
-        }
-        return Ok(Target {
-            tree,
-            layout,
-            source,
-            score,
-        });
+        return fixed(cat, opt, n, source, tree);
     }
     let mut root = NONE;
     let mut stream = Vec::new();
@@ -237,6 +248,7 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
         && req.opt("metrics").is_none();
     let mut spill = false;
     let mut first_size = None;
+    let mut first = None;
     let mut identical = true;
     let measure = req.format != sophy_model::Format::Native || req.opt("clade-report").is_some();
     let counted = plan.packed("Count exact clades", false, |src, t| {
@@ -246,6 +258,17 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
         // counts and no new exact IDs prove equality of every rooted clade.
         let size = *first_size.get_or_insert(layout.ids.len());
         identical &= size == layout.ids.len() && cat.entries.len() == size;
+        if identical && first.is_none() && matches!(method, Topology::Mcc | Topology::Mscc) {
+            // Keep only IDs and original lengths, including direct ancestor
+            // zeroes. Release them at the first topological disagreement.
+            first = Some((
+                src,
+                layout.ids.clone(),
+                t.nodes.iter().map(|node| node.length).collect::<Vec<_>>(),
+            ));
+        } else if !identical {
+            first = None;
+        }
         if can_spill && !identical && cat.bytes() > req.memory_limit / 3 {
             spill = true;
             anyhow::bail!("switching to external clade selection");
@@ -274,10 +297,14 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
         return choose(plan, cat, opt);
     }
     counted?;
-    if identical && matches!(method, Topology::Mcc | Topology::Mscc) {
+    if let Some((source, ids, lengths)) = first {
         drop(stream);
+        let mut tree = replay_ids(cat, &ids, source.state)?;
+        for (node, length) in tree.nodes.iter_mut().zip(lengths) {
+            node.length = length;
+        }
         opt.fixed = true;
-        return choose(plan, cat, opt);
+        return fixed(cat, opt, n, Some(source), tree);
     }
     ensure!(
         !cat.has_sa || opt.heights != Heights::Ca,
