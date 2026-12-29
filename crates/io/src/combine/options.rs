@@ -9,6 +9,11 @@ use std::{
 
 pub const SPECS: &[Spec] = &[
     Spec::new(
+        "fx-gui-renumber",
+        "",
+        "BEAST.app GUI checkbox behavior: keep the inferred interval (unlike --renumber)",
+    ),
+    Spec::new(
         "trees",
         "",
         "Require rooted Newick or NEXUS (otherwise detect from contents)",
@@ -299,6 +304,11 @@ impl<'a> Options<'a> {
             interval = Some(1)
         }
         let keep = r.flag("keep-states");
+        ensure!(
+            !r.flag("fx-gui-renumber")
+                || (fx && interval.is_none() && !keep && !r.flag("lossless")),
+            "--fx-gui-renumber requires beast2 without other numbering options"
+        );
         ensure!(
             !keep || interval.is_none(),
             "--keep-states conflicts with renumbering"

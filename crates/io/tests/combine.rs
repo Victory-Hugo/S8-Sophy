@@ -315,3 +315,18 @@ fn meter_counts_processed_instead_of_retained() -> Result<()> {
     assert_eq!(events.len(), 2);
     Ok(())
 }
+
+#[test]
+fn gui_checkbox_and_cli_renumber_are_distinct() -> Result<()> {
+    let mut r = req(&[&fixture("burn15.log")]);
+    r.compat = Compat::Beast2;
+    let ui = with(
+        r.clone(),
+        &[("fx-gui-renumber", "true"), ("resample", "2000")],
+    );
+    let cli = with(r.clone(), &[("renumber", "true"), ("resample", "2000")]);
+    assert_eq!(table(&execute(&ui)?)[2][0], "2000");
+    assert_eq!(table(&execute(&cli)?)[2][0], "1");
+    assert!(execute(&with(cli, &[("fx-gui-renumber", "true")])).is_err());
+    Ok(())
+}
