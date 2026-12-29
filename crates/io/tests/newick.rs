@@ -147,3 +147,29 @@ fn ordered_parallel() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn explicit_state_required_for_joins() -> Result<()> {
+    use sophy_io::newick::visit_identified;
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("tree");
+    for s in ["(A,B);", "tree t=(A,B);"] {
+        std::fs::write(&p, s)?;
+        assert_eq!(parse(s)?[0].state, 0);
+        assert!(visit_identified(&p, &Context::default(), |_, _| Ok(())).is_err());
+        assert!(
+            Decoder::default()
+                .push_identified(s.as_bytes(), |_| Ok(()))
+                .is_err()
+        );
+    }
+    std::fs::write(&p, "tree STATE_0=(A,B); tree 1=(B,A);")?;
+    assert_eq!(
+        visit_identified(&p, &Context::default(), |i, t| {
+            assert_eq!(i as i128, t.state);
+            Ok(())
+        })?,
+        2
+    );
+    Ok(())
+}

@@ -49,6 +49,10 @@ impl std::ops::DerefMut for Taxa {
     }
 }
 impl Taxa {
+    pub(crate) fn direct_codes(&self) -> bool {
+        self.dense.len() == self.names.len() + 1
+            && self.dense[1..].iter().copied().eq(0..self.names.len())
+    }
     fn add(&mut self, name: &str) -> Result<usize> {
         ensure!(!name.is_empty(), "empty leaf label");
         let next = self.names.len();
@@ -152,6 +156,7 @@ pub(crate) struct Record<'a> {
     pub index: usize,
     pub offset: u64,
     pub state: i128,
+    pub explicit_state: bool,
     pub raw: &'a str,
     pub head: usize,
     pub after_id: usize,
@@ -182,6 +187,7 @@ impl Document {
         let mut body = before;
         let mut after_id = head;
         let mut state = index as i128;
+        let mut explicit_state = false;
         if c.peek() != Some(b'(') {
             let key = c.word()?;
             if key.eq_ignore_ascii_case("begin") {
@@ -253,8 +259,10 @@ impl Document {
                 .is_some_and(|p| p.eq_ignore_ascii_case("state_"))
             {
                 state = crate::parse_state(&id[6..])?;
+                explicit_state = true;
             } else if let Ok(v) = crate::parse_state(&id) {
-                state = v
+                state = v;
+                explicit_state = true;
             }
             after_id = c.pos;
             c.skip()?;
@@ -270,6 +278,7 @@ impl Document {
             index,
             offset,
             state,
+            explicit_state,
             raw: s,
             head,
             after_id,
@@ -484,6 +493,21 @@ impl Decoder {
             f(decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?)
         })
     }
+    /// The monitor must not turn an anonymous tree index into an MCMC
+    /// state when joining logs and trees.
+    pub fn push_identified(
+        &mut self,
+        bytes: &[u8],
+        mut f: impl FnMut(Tree) -> Result<()>,
+    ) -> Result<()> {
+        self.records(bytes, |rec, taxa| {
+            ensure!(
+                rec.explicit_state,
+                "paired input requires an explicit tree state"
+            );
+            f(decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?)
+        })
+    }
     pub fn finish(&self) -> Result<()> {
         self.stmts.finish()?;
         ensure!(
@@ -523,6 +547,24 @@ pub fn visit(
     mut f: impl FnMut(usize, Tree) -> Result<()>,
 ) -> Result<usize> {
     records(path, ctx, u64::MAX, |rec, taxa| {
+        f(
+            rec.index,
+            decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?,
+        )
+    })
+}
+/// Visit only trees with source identities. Reject generated ordinals so
+/// they cannot be used as join keys for independent logs.
+pub fn visit_identified(
+    path: &Path,
+    ctx: &Context,
+    mut f: impl FnMut(usize, Tree) -> Result<()>,
+) -> Result<usize> {
+    records(path, ctx, u64::MAX, |rec, taxa| {
+        ensure!(
+            rec.explicit_state,
+            "paired input requires an explicit tree state"
+        );
         f(
             rec.index,
             decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?,
