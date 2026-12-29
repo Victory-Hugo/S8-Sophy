@@ -16,10 +16,14 @@ from pty_matrix import Terminal, sha, write
 
 
 FIX = Path('tests/fixtures/inputs')
-GROUPS = ('ordered', 'shuffled', 'burn', 'typed', 'gaps', 'different', 'absent', 'offset')
+GROUPS = ('ordered', 'shuffled', 'burn', 'typed', 'gaps', 'different', 'absent', 'offset', 'publish')
 
 
 def inputs(group, root):
+    if group == 'publish':
+        copy = root / 'mutable.log'
+        copy.write_bytes((FIX / 'stats10.log').read_bytes())
+        return [copy]
     if group in ('ordered', 'shuffled'):
         return [FIX / ('stats4.log' if group == 'ordered' else 'stats4-shuffled.log')]
     if group == 'burn':
@@ -110,6 +114,78 @@ def vector_export(app, args, case, count):
     ready(app, count)
     return dict(files=evidence, exact_panel_rows=len(points)-1, matching_hosts=['gui','core','cli','tui'],
                 full_snapshot_unchanged=True, pdf_render=image)
+
+def publications(app, args, root, source, width):
+    """A pinned workspace may issue regular trace reports only while its inputs still match."""
+    original = source.read_bytes()
+    assert source == root / 'mutable.log' and source.is_file() and not source.is_symlink()
+    results = []
+    count = 10
+
+    def write_format(fmt, phase, mutate=False):
+        nonlocal count
+        folder = root / (fmt + '-' + phase)
+        folder.mkdir()
+        archive = folder / source.name
+        archive.write_bytes(source.read_bytes())
+        target = folder / ('gui.' + fmt)
+        ready(app, 1)
+        app.wait("document.querySelector('#rows tr [data-field=retained]')?.dataset.value===" +
+                 json.dumps(str(count)))
+        app.button('Export')
+        app.wait("document.querySelector('[role=dialog]')?.textContent.includes('require unchanged inputs')")
+        select(app, 'select[aria-label="Primary format"]', fmt)
+        app.type('input[aria-label="Primary output"]', target.resolve())
+        if mutate:
+            with source.open('a') as stream:
+                print(count * 1000, count + .5, sep='\t', file=stream)
+            count += 1
+        app.button('Write files')
+        item = dict(format=fmt, phase=phase, before_sha256=sha(archive), after_sha256=sha(source))
+        if mutate:
+            rejection = 'inputs changed since preview, refresh before exporting'
+            app.wait("document.querySelector('[role=dialog]')?.textContent.includes(" + json.dumps(rejection) + ")")
+            assert app.eval("[...document.querySelectorAll('[role=dialog] button')].some("
+                            "b=>b.textContent==='Write files' && b.disabled)")
+            app.button('Cancel')
+            ready(app, 1)
+            assert not target.exists() and not target.is_symlink()
+            assert item['before_sha256'] != item['after_sha256']
+            item.update(rejection=rejection, no_file_written=True, write_disabled=True)
+        else:
+            app.wait("document.querySelector('[role=dialog]')?.textContent.includes('Export complete')")
+            app.button('Done')
+            ready(app, 1)
+            command = ['trace', '--threads', '1', '--compat', 'beastx', '--burnin-samples', '0',
+                       '--column', 'x', '--panel', 'trace', '--preview-width', str(width), '--format', fmt,
+                       str(archive)]
+            run = sp.run([args.cli, *command], timeout=40, capture_output=True)
+            assert run.returncode == 0 and run.stdout
+            reference = folder / ('cli.' + fmt)
+            reference.write_bytes(run.stdout)
+            assert target.read_bytes() == run.stdout and item['before_sha256'] == item['after_sha256']
+            lines = run.stdout.decode().splitlines()
+            if fmt == 'tsv':
+                row = dict(zip(lines[0].split('\t'), lines[1].split('\t'), strict=True))
+                assert len(lines) == 2 and row['column'] == 'x' and row['count'] == str(count)
+            else:
+                assert lines[0].endswith('= ' + str((count - 1) * 1000)) and lines[2].startswith('x\t')
+            item.update(gui_sha256=sha(target), cli_sha256=sha(reference), ordinary_cli_argv=command,
+                        identical_bytes=True, count=count)
+        results.append(item)
+        print('verified', 'publish', fmt, phase, flush=True)
+
+    try:
+        for fmt in ('tsv', 'native'):
+            write_format(fmt, 'fixed')
+        for fmt in ('tsv', 'native'):
+            write_format(fmt, 'changed', True)
+            write_format(fmt, 'refreshed')
+    finally:
+        # Only this generated copy changes. Every input revision is archived under its own phase.
+        source.write_bytes(original)
+    return results
+
 
 def verify(group, label, rows):
     row = rows[0]
@@ -208,7 +284,10 @@ def scenarios(group, app, args, root, files, record):
         print('verified', group, label, flush=True)
         return outcome
 
-    if group in ('ordered', 'shuffled'):
+    if group == 'publish':
+        base = check('snapshot', files, profile='beastx', unit='samples')
+        record['publications'] = publications(app, args, root, files[0], base['width'])
+    elif group in ('ordered', 'shuffled'):
         for profile in ('beastx', 'beast2'):
             check(profile, files, profile=profile, unit='samples', vectors=(group=='ordered' and profile=='beastx'))
     elif group == 'burn':
@@ -275,11 +354,15 @@ def main():
                 assert all(sha(Path(item['path'])) == item['sha256'] for item in record['inputs'])
                 record['status'] = 'PASS'
             except Exception as error:
+                frames = traceback.extract_tb(error.__traceback__)
                 record['error'] = {'type':type(error).__name__,
-                                   'frames': [[frame.name, frame.lineno] for frame in traceback.extract_tb(error.__traceback__)]}
+                                   'condition': next((frame.line for frame in reversed(frames) if Path(frame.filename).name
+                                                     in ('desktop_trace_cases.py', 'desktop_real.py')), ''),
+                                   'frames': [[frame.name, frame.lineno] for frame in frames]}
                 print('FAIL', group, record['error'], flush=True)
             finally:
                 write(root / 'result.json', record)
+        report['verified_publications'] = sum(len(g.get('publications', [])) for g in report['groups'])
         report['verified_cases'] = sum(len(g['cases']) for g in report['groups'])
         if all(g['status'] == 'PASS' for g in report['groups']):
             report['status'] = 'PASS'
