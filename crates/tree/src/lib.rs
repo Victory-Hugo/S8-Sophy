@@ -1,3 +1,4 @@
+pub mod frechet;
 use anyhow::{Context as _, Result, ensure};
 use sophy_model::*;
 use std::{
