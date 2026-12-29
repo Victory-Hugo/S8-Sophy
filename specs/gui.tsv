@@ -20,3 +20,11 @@ GUI-18	ssh	SSH request transport, handshake, recovery, remote execution and remo
 GUI-19	parity	Compare CLI, TUI, desktop and core results on the same cases with upstream evidence
 GUI-20	resources	Measure native startup, interaction latency, memory and transfer limits with large inputs
 GUI-21	portability	Build and test configurations on Linux, Windows and macOS with actual execution labelled independently
+GUI-22	assets	Trace the supplied UI kit, load fonts, icons and texture locally and exclude example data and reference renders from production
+GUI-23	layout	Compare eight native 1440 by 900 views in light and dark against the kit, one rail and in-place detail retaining row and focus
+GUI-24	separators	Check all three dividers by keyboard, drag, bounds, cancellation, double click, persistence and reset
+GUI-25	accessibility	Test system and fixed appearance, reduced motion, opaque mode, keyboard import, parameter and chain selection
+GUI-26	responsive	Check 640 to 1920 CSS px, 100 to 200 percent scaling, 1 to 32 chains, long labels and no horizontal page overflow
+GUI-27	recovery	Test picker cancellation, recent projects, no-match search, moved project recovery, reopening and forgetting without deleting files
+GUI-28	semantics	Validate paired chain colors and gaps, exact large states, unavailable values, different intervals and spike-preserving display against Rust
+GUI-29	multitask	Run concurrent watch tasks, pin a generation, pause and recover one, replace files, navigate 20 times and switch project without writing inputs

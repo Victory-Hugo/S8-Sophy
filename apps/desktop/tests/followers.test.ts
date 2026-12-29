@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import type { Task } from "../src/lib/engine"
 import {
   beginWatch,
+  cancelWatchExport,
   endWatch,
   pauseWatch,
   publishWatch,
@@ -122,4 +123,59 @@ it("pins the displayed generation throughout a save, then restarts only the expo
   expect(current()[2]?.epoch).not.toBe(pinned.epoch)
   expect(current()[2]?.notice).toContain("8")
   await expect(publishWatch(pinned, "stale.json")).rejects.toThrow(/current snapshot/)
+})
+
+async function openExport() {
+  send
+    .mockResolvedValueOnce({ id: 501 })
+    .mockResolvedValueOnce({ id: 501, status: "watching", pages: 1, generation: 5 })
+    .mockResolvedValueOnce({ data: { generation: 5 } })
+  beginWatch(first)
+  await vi.advanceTimersByTimeAsync(30)
+  showWatchExport(2)
+  return current()[2]!
+}
+
+it("cancels the assigned export without cancelling another watcher, then resumes monitoring", async () => {
+  const w = await openExport()
+  const assigned = deferred()
+  send
+    .mockReturnValueOnce(assigned.promise)
+    .mockResolvedValueOnce({ id: 502, status: "running" })
+    .mockResolvedValueOnce({ cancelled: true })
+    .mockResolvedValueOnce({ id: 503 })
+  const saving = publishWatch(w, "snapshot.json")
+  cancelWatchExport(w)
+  assigned.resolve({ id: 502 })
+  await saving
+  await Promise.resolve()
+  expect(messages().filter((m) => m.op === "cancel")).toEqual([{ op: "cancel", channel: 2, id: 502 }])
+  expect(current()[2]?.notice).toContain("cancellation")
+  expect(current()[2]?.cancelRequested).toBe(false)
+  expect(useFollowers.getState().save).toBeUndefined()
+  expect(current()[2]?.id).toBe(503)
+})
+
+it("shows live export progress and reports a completed write if it won the cancellation race", async () => {
+  const w = await openExport()
+  send
+    .mockResolvedValueOnce({ id: 502 })
+    .mockResolvedValueOnce({
+      id: 502,
+      status: "running",
+      progress: { stage: "reading", done: 15, total: 56 },
+    })
+    .mockResolvedValueOnce({ id: 502, status: "written" })
+    .mockResolvedValueOnce({ cancelled: true })
+    .mockResolvedValueOnce({ id: 503 })
+  const saving = publishWatch(w, "snapshot.json")
+  await vi.advanceTimersByTimeAsync(100)
+  expect(current()[2]?.exportJob?.progress?.done).toBe(15)
+  cancelWatchExport(w)
+  await vi.advanceTimersByTimeAsync(60)
+  await saving
+  expect(current()[2]?.notice).toBe("Saved generation 5")
+  expect(current()[2]?.exportJob).toBeUndefined()
+  cancelWatchExport(w)
+  expect(current()[2]?.cancelRequested).toBe(false)
 })

@@ -14,6 +14,8 @@ export interface Watch {
   paused: boolean
   reading: boolean
   exporting: boolean
+  cancelRequested: boolean
+  exportJob?: Job
   job?: Job
   id?: number
   frame?: Row
@@ -118,6 +120,8 @@ export function beginWatch(
     paused: false,
     reading: false,
     exporting: false,
+    cancelRequested: false,
+    exportJob: undefined,
     job: undefined,
     id: undefined,
     frame: undefined,
@@ -156,6 +160,11 @@ export function showWatchExport(channel?: Channel) {
   const prior = old && current().items[old]
   if (prior) schedule(prior, 0)
 }
+export function cancelWatchExport(w: Watch) {
+  // Snapshot assignment changes the job ID. Let its owner cancel once it
+  // knows the new ID, even if the user clicks while assignment is pending.
+  if (active(w)?.exporting) patch(w, { cancelRequested: true })
+}
 export async function publishWatch(w: Watch, output: string) {
   const item = active(w)
   if (
@@ -169,7 +178,7 @@ export async function publishWatch(w: Watch, output: string) {
     throw Error("Select the current snapshot again.")
   const { id, channel } = item
   const generation = item.frame.generation
-  patch(w, { exporting: true, notice: "" })
+  patch(w, { exporting: true, cancelRequested: false, exportJob: undefined, notice: "" })
   await enqueue(channel, async () => {
     if (!active(w)) return
     const request = await rpc<{ id: number }>("snapshot", { channel, id, generation, output })
@@ -191,6 +200,15 @@ export async function publishWatch(w: Watch, output: string) {
         return
       }
       if (job.status !== "running") throw Error(job.error || "Could not write the snapshot")
+      if (active(w)?.cancelRequested) {
+        await rpc("cancel", { channel, id: request.id })
+        if (!active(w)) return
+        patch(w, { id: undefined, exporting: false })
+        showWatchExport()
+        beginWatch(w, channel, "Export cancellation requested")
+        return
+      }
+      patch(w, { exportJob: job })
       await new Promise((resolve) => setTimeout(resolve, 160))
     }
   }).catch((e) => {

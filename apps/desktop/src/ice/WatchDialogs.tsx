@@ -14,7 +14,14 @@ import {
   DialogFooter,
 } from "../components/ui/dialog"
 import { get, stop, update, useApp, failure } from "../lib/store"
-import { beginWatch, endWatch, publishWatch, showWatchExport, type Watch } from "../lib/followers"
+import {
+  beginWatch,
+  cancelWatchExport,
+  endWatch,
+  publishWatch,
+  showWatchExport,
+  type Watch,
+} from "../lib/followers"
 import { fileName, guessKind, makeTask } from "../lib/workspace"
 
 export function AddWatch({ close }: { close: () => void }) {
@@ -154,6 +161,7 @@ export function AddWatch({ close }: { close: () => void }) {
 export function SaveWatch({ item }: { item: Watch }) {
   const [path, edit] = useState("")
   const [error, explain] = useState("")
+  const progress = item.exportJob?.progress
   const close = () => {
     if (!item.exporting) showWatchExport()
   }
@@ -175,15 +183,36 @@ export function SaveWatch({ item }: { item: Watch }) {
             restarts after export.
           </DialogDescription>
         </DialogHeader>
-        <PathField label="Primary output" value={path} set={edit} suggested="monitor.json" output />
+        {item.exporting ? (
+          <div role="status" className="grid gap-2">
+            <span className="truncate" title={path}>
+              {path}
+            </span>
+            <span>
+              {progress?.stage || "Exporting snapshot"} {progress?.done}
+              {progress?.total ? " / " + progress.total : ""}
+            </span>
+            <progress
+              aria-label="Snapshot export progress"
+              value={progress?.total ? progress.done : undefined}
+              max={progress?.total || 1}
+            />
+          </div>
+        ) : (
+          <PathField label="Primary output" value={path} set={edit} suggested="monitor.json" output />
+        )}
         {error && (
           <div className="alert" role="alert">
             {error}
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" disabled={item.exporting} onClick={close}>
-            Close
+          <Button
+            variant="outline"
+            disabled={item.exporting && item.cancelRequested}
+            onClick={item.exporting ? () => cancelWatchExport(item) : close}
+          >
+            {item.exporting ? (item.cancelRequested ? "Cancelling…" : "Cancel export") : "Close"}
           </Button>
           <Button disabled={!path || item.exporting || !!item.error} onClick={write}>
             {item.exporting ? "Exporting…" : "Export snapshot"}

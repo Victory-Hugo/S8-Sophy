@@ -126,7 +126,7 @@
   text-align: left;
 }
 #live .sp-tasks .sp-table td {
-  height: 54px;
+  height: clamp(44px, 5.2vh, 54px);
   vertical-align: middle;
 }
 #live .sp-tasks .sp-link {
@@ -228,7 +228,9 @@
   #live .sp-history .sp-large {
     font-size: 26px;
   }
-  #live .sp-tasks td {
+  #live .sp-tasks .sp-table td {
+    padding-top: 3px;
+    padding-bottom: 3px;
     height: 44px;
   }
 }

@@ -13,7 +13,7 @@ Sophy 用于分析已经生成的 MCMC 日志和后验树。可以从桌面窗�
 
 在解压后的目录或项目根运行。Linux 终端版可单独复制到用户的可执行目录。Linux 桌面还需要图形会话、GTK 3、WebKitGTK 4.1 和字体。Windows GNU 版请把 `WebView2Loader.dll` 与桌面程序放在同一目录，并安装 WebView2 Runtime。运行本地分析不需要 Java、R、Python、Node.js 或原版分析工具。
 
-**先看一条链**。在 **Dashboard** 选择 **Browse files**，选取 `tests/fixtures/inputs/stats10.log`，或把自己的 Delphy 日志拖入窗口。在 **Traces** 点参数名，右侧修改 **Burn-in**，下方核对 Count、ESS 和 95% HPD。用 **Add files** 加第二条链。链长不同时会显示无法计算的原因。只有明确选择 **Use equal chain prefixes** 才截取等长前缀。小夹具用于核对操作和算法，不能据其判断真实链的收敛情况。
+**先看一条链**。在 **Home** 选择 **Choose files**，选取 `tests/fixtures/inputs/stats10.log`，或把自己的 Delphy 日志拖入窗口。在 **Review files** 核对表头后点 **Import files**。在 **Traces** 选参数，调整标题行的 **Burn-in**，查看右侧 ESS 和 95% HPD，点 **Detail** 核对逐链数值。用 **Add files** 或 `Ctrl+I` 加第二条链。链长不同时会显示无法计算的原因。只有明确选择 **Use equal chain prefixes** 才截取等长前缀。小夹具用于核对操作和算法，不能据其判断真实链的收敛情况。
 
 - [桌面端十个页面、目录、快捷键、图表和项目管理](desktop.md)
 - [SSH 远程计算、身份检查、断开与恢复](ssh.md)
