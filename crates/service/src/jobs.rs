@@ -1,4 +1,5 @@
-//! A latest-request worker for terminal and future desktop clients.
+//! A latest-request worker for terminal, desktop and remote clients.
+mod sections;
 use super::{
     monitor::{Frame, Monitor},
     run,
@@ -21,6 +22,7 @@ use tempfile::SpooledTempFile;
 /// between two structured pages, even when it crosses the nominal limit.
 pub const PAGE_BYTES: u64 = 128 * 1024;
 pub struct Pages {
+    sections: sections::Sections,
     windows: Vec<std::ops::Range<u64>>,
     file: SpooledTempFile,
     bytes: u64,
@@ -31,6 +33,7 @@ impl Pages {
     fn new(r: &Request) -> Self {
         let memory = (r.memory_limit / 16).min(4 << 20);
         Self {
+            sections: Default::default(),
             windows: Vec::new(),
             file: tempfile::spooled_tempfile_in(memory as usize, &r.temp_dir),
             bytes: 0,
@@ -130,16 +133,22 @@ impl Pages {
         Ok(())
     }
     pub fn page_count(&self) -> usize {
-        if self.windows.is_empty() {
+        if self.sections.pages > 0 {
+            self.sections.pages
+        } else if self.windows.is_empty() {
             self.bytes.div_ceil(PAGE_BYTES) as usize
         } else {
             self.windows.len()
         }
     }
     /// Return a complete JSON row slice when available, with its original
-    /// byte offset. Raw ranges and full exports remain byte-for-byte exact.
+    /// byte offset. Tree-vector windows return an item offset. Raw ranges
+    /// and full exports remain byte-for-byte exact.
     pub fn page(&mut self, page: usize) -> Result<(u64, Vec<u8>)> {
         ensure!(page < self.page_count(), "result page out of range");
+        if self.sections.pages > 0 {
+            return self.object_page(page);
+        }
         if let Some(range) = self.windows.get(page).cloned() {
             let mut data = self.read_range(range.start, (range.end - range.start) as usize)?;
             data.insert(0, b'[');
@@ -289,7 +298,11 @@ impl Worker {
                                 && r.format == sophy_model::Format::Json
                                 && r.action != Action::Combine
                             {
-                                pages.index_rows(&c)?;
+                                if r.action == Action::Treetrace {
+                                    pages.index_vectors(&c)?;
+                                } else {
+                                    pages.index_rows(&c)?;
+                                }
                             }
                             publish(
                                 Ok(if r.output.is_some() {

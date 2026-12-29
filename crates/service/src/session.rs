@@ -300,8 +300,10 @@ impl Session {
         self.check(id)?;
         let count = self.pages();
         ensure!(index < count, "page out of range");
+        let mut slices = vec![];
         let (offset, data, text) = match self.product.as_mut() {
             Some(Product::Result(p)) => {
+                slices = p.slices(index);
                 let (offset, raw) = p.page(index)?;
                 match serde_json::from_slice::<Value>(&raw) {
                     Ok(v) => (offset, v, Value::Null),
@@ -324,7 +326,7 @@ impl Session {
             }
             _ => bail!("job has no result page"),
         };
-        Ok(json!({"data":data,"text":text,"offset":offset,"pages":count}))
+        Ok(json!({"data":data,"text":text,"offset":offset,"pages":count,"slices":slices}))
     }
     pub fn cancel(&mut self) {
         self.worker.cancel();
