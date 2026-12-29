@@ -128,23 +128,23 @@ def case_list(files, refs):
     add("FX-BURN", "-burnin 41", "--burnin-percent 41", "count")
     add("FX-BURN-INVALID", "-burnin 100", "--burnin-percent 100", kind="reject")
     add("FX-LIMIT", "-limit 0.7", "--limit-frequency 0.7")
-    add("FX-DISCRETE", "-forceDiscrete -height mean", "--force-discrete --heights mean", "traits")
+    add("FX-DISCRETE", "-forceDiscrete true -height mean", "--force-discrete --heights mean", "traits")
     add("FX-TRAITS", "-height mean", "--heights mean", "traits")
     add("FX-MISSING", "-height mean", "--heights mean", "missing")
-    add("FX-LOW", "-lowMem", "--low-memory")
-    add("FX-LOW-SHORT", "-lowMem", "--low-memory", "fixture",
+    add("FX-LOW", "-lowMem true", "--low-memory")
+    add("FX-LOW-SHORT", "-lowMem true", "--low-memory", "fixture",
         note="The FX low-memory reader may reject a one-line Translate statement.")
     add("FX-2D", "-hpd2D 0.80", "--hpd2d 0.80", "two-d")
     add("FX-2D-INVALID", "-hpd2D 1", "--hpd2d 1", "two-d", kind="reject")
-    add("FX-NO2D", "-nohpd2D", "--no-hpd2d", "two-d")
+    add("FX-NO2D", "-nohpd2D true", "--no-hpd2d", "two-d")
     add("FX-SA", "-height mean", "--heights mean", "sa")
     add("FX-SA-CA", "-height CA", "--heights ca", "sa", kind="reject")
-    add("FX-NOSA", "-noSA", "--no-sa", "sa")
+    add("FX-NOSA", "-noSA true", "--no-sa", "sa")
     add("FX-DESCRIPTION", ["-topology","Maximum sum of clade credibilities","-height","Median heights"],
         ["--topology","Maximum sum of clade credibilities","--heights","Median heights"])
     add("FX-UNKNOWN", "-topology CCD1", "--topology CCD1", kind="reject")
     version = refs/"beast2-app/version.xml"
-    add("FX-VERSION", ["-version_file",version], ["--version-file",version], extra=[version])
+    add("FX-VERSION", ["-version_file",version,"-file"], ["--version-file",version], extra=[version])
     add("FX-STDOUT", "-file", [], kind="stdout")
 
     add("X-GUI-DEFAULT","drop=true","--topology hipstr --heights mean",gui=True)

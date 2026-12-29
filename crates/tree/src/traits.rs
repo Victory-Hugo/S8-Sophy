@@ -118,8 +118,16 @@ fn fields<'a>(raw: &'a str, mut f: impl FnMut(&'a str, &'a str) -> Result<()>) -
 }
 
 enum Series {
-    Numbers(Vec<f64>),
-    Bool { positive: usize, n: usize },
+    Numbers {
+        data: Vec<f64>,
+        observed: usize,
+        min: f64,
+        max: f64,
+    },
+    Bool {
+        positive: usize,
+        n: usize,
+    },
     Discrete(BTreeMap<String, usize>),
     Vector(Vec<Vec<f64>>),
     Skip,
@@ -166,17 +174,33 @@ impl Series {
         let categorical =
             opts.compat == Compat::Beastx || (opts.discrete && opts.compat == Compat::Sophy);
         if !(categorical && x.parse::<i32>().is_ok()) && x.parse::<f64>().is_ok() {
-            return Self::Numbers(Vec::with_capacity(cap));
+            return Self::Numbers {
+                data: Vec::with_capacity(cap),
+                observed: 0,
+                min: f64::INFINITY,
+                max: f64::NEG_INFINITY,
+            };
         }
         Self::Discrete(BTreeMap::new())
     }
-    fn push(&mut self, x: &str) -> Result<()> {
+    fn push(&mut self, x: &str, seen: usize, compat: Compat) -> Result<()> {
         match self {
             Self::Skip => {}
-            Self::Numbers(v) => {
+            Self::Numbers {
+                data,
+                observed,
+                min,
+                max,
+            } => {
                 let value = x.parse::<f64>().context("numeric trait changed type")?;
                 ensure!(value.is_finite(), "non-finite trait value");
-                v.push(value);
+                if compat != Compat::Sophy && data.len() + 1 < seen {
+                    data.resize(seen - 1, 0.);
+                }
+                *min = min.min(value);
+                *max = max.max(value);
+                *observed += 1;
+                data.push(value);
             }
             Self::Bool { positive, n } => {
                 if x.eq_ignore_ascii_case("true") {
@@ -204,7 +228,7 @@ impl Series {
     }
     fn len(&self) -> usize {
         match self {
-            Self::Numbers(v) => v.len(),
+            Self::Numbers { observed, .. } => *observed,
             Self::Bool { n, .. } => *n,
             Self::Discrete(counts) => counts.values().sum(),
             Self::Vector(v) => v.first().map_or(0, Vec::len),
@@ -214,11 +238,21 @@ impl Series {
     fn finish(self, key: &str, out: &mut Fields, opt: &Settings, n: usize) -> Result<()> {
         match self {
             Self::Skip => {}
-            Self::Numbers(mut v) => {
+            Self::Numbers {
+                mut data, min, max, ..
+            } => {
                 if opt.compat != Compat::Sophy {
-                    v.resize(n, 0.);
+                    data.resize(n, 0.);
                 }
-                numerical(&mut v, key, out, opt, false, true)?;
+                // Both releases decide whether a continuous trait varies
+                // on observed values only. Missing draws still occupy zero
+                // slots when the conditional mean and intervals are formed.
+                if min < max {
+                    numerical(&mut data, key, out, opt, false, true)?;
+                } else {
+                    let d = Distribution::sort(&mut data)?;
+                    out.insert(key.into(), json!(d.mean));
+                }
             }
             Self::Bool { positive, n } => {
                 out.insert(key.into(), json!(positive as f64 / n as f64));
@@ -227,9 +261,9 @@ impl Series {
             Self::Vector(mut v) => {
                 let pair = v.len() == 2
                     && key != "dmv"
-                    && !opt.bivariate.is_empty()
+                    && (!opt.bivariate.is_empty() || opt.x_default_2d_omitted)
                     && v.iter().all(|s| s.iter().any(|&x| x != s[0]));
-                if pair {
+                if pair && !opt.bivariate.is_empty() {
                     let grid = Grid::new(&v[0], &v[1])?;
                     for &level in &opt.bivariate {
                         let suffix = format!("_{}%HPD", (100. * level) as u32);
@@ -347,7 +381,7 @@ impl Traits {
                     };
                     self.0.insert(k.to_string(), series);
                 }
-                self.0.get_mut(k).unwrap().push(x)
+                self.0.get_mut(k).unwrap().push(x, seen, opts.compat)
             })?;
         }
         Ok(())
