@@ -5,10 +5,21 @@ use sha2::{Digest, Sha256};
 use sophy_model::Context;
 use std::{
     fs::{File, Metadata},
-    io::{Read, Seek, SeekFrom},
+    io::{ErrorKind, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+const PROBE: usize = 256;
+
+fn read_observed(file: &mut File, bytes: &mut [u8]) -> Result<()> {
+    match file.read_exact(bytes) {
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+            bail!("restart: file truncated while reading")
+        }
+        other => Ok(other?),
+    }
+}
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Boundary {
@@ -39,6 +50,7 @@ pub struct Feed {
     pub read: u64,
     mtime: Option<SystemTime>,
     digest: Sha256,
+    prefix: Vec<u8>,
     suffix: Vec<u8>,
     pub committed: Boundary,
     stop: Option<Boundary>,
@@ -51,6 +63,7 @@ impl Feed {
             read: 0,
             mtime: None,
             digest: Sha256::new(),
+            prefix: vec![],
             suffix: vec![],
             committed: Boundary {
                 bytes: 0,
@@ -71,13 +84,10 @@ impl Feed {
         mut consume: impl FnMut(&[u8]) -> Result<u64>,
     ) -> Result<bool> {
         let meta = match self.path.metadata() {
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    && self.id.is_none()
-                    && self.stop.is_none() =>
-            {
-                return Ok(false);
+            Err(e) if e.kind() == ErrorKind::NotFound && self.id.is_some() => {
+                bail!("restart: observed file disappeared")
             }
+            Err(e) if e.kind() == ErrorKind::NotFound && self.stop.is_none() => return Ok(false),
             x => x?,
         };
         ensure!(meta.is_file(), "monitor requires regular files");
@@ -85,26 +95,57 @@ impl Feed {
         if self.id.is_some_and(|old| old != id) {
             bail!("restart: file replaced")
         }
+        // Open even an idle file to detect revoked access. No idle content is
+        // read. Use the handle's size and time in case the writer just appended.
+        let mut file = File::open(&self.path)?;
+        let meta = file.metadata()?;
+        ensure!(
+            identity(&meta) == id,
+            "restart: identity changed while opening"
+        );
         let len = self.stop.as_ref().map_or(meta.len(), |x| x.bytes);
         ensure!(
             len <= meta.len() && len >= self.read,
             "restart: file truncated"
         );
         let changed = meta.modified().ok();
-        if self.id.is_some() && self.read == len && (self.mtime == changed || self.stop.is_some()) {
+        if self.id.is_some() && self.read == len {
+            if self.mtime != changed && self.stop.is_none() {
+                // A write without growth is suspicious. Verify all bytes,
+                // including any uncommitted tail, once per change of time.
+                let mut digest = Sha256::new();
+                let mut left = len;
+                let mut buf = vec![0; 65536];
+                while left > 0 {
+                    c.check()?;
+                    let n = left.min(buf.len() as u64) as usize;
+                    read_observed(&mut file, &mut buf[..n])?;
+                    digest.update(&buf[..n]);
+                    left -= n as u64;
+                }
+                ensure!(
+                    digest.finalize() == self.digest.clone().finalize(),
+                    "restart: existing bytes changed"
+                );
+                self.mtime = changed;
+            }
             return Ok(false);
         }
-        let mut file = File::open(&self.path)?;
-        ensure!(
-            identity(&file.metadata()?) == id,
-            "restart: identity changed while opening"
-        );
         if self.read > 0 {
-            let mut previous = vec![0; self.suffix.len()];
+            // Bounded probes catch truncate-and-regrow and a changed pending
+            // record without parsing historical data on ordinary appends.
+            let mut previous = [0u8; PROBE];
+            if self.read > self.suffix.len() as u64 {
+                read_observed(&mut file, &mut previous[..self.prefix.len()])?;
+                ensure!(
+                    previous[..self.prefix.len()] == self.prefix,
+                    "restart: observed prefix changed"
+                );
+            }
             file.seek(SeekFrom::Start(self.read - self.suffix.len() as u64))?;
-            file.read_exact(&mut previous)?;
+            read_observed(&mut file, &mut previous[..self.suffix.len()])?;
             ensure!(
-                previous == self.suffix,
+                previous[..self.suffix.len()] == self.suffix,
                 "restart: already observed suffix changed"
             );
         }
@@ -115,7 +156,7 @@ impl Feed {
         while self.read < len {
             c.check()?;
             let n = (len - self.read).min(buf.len() as u64) as usize;
-            file.read_exact(&mut buf[..n])?;
+            read_observed(&mut file, &mut buf[..n])?;
             let bytes = &buf[..n];
             let offset = consume(bytes)?;
             let end = self.read + n as u64;
@@ -138,12 +179,14 @@ impl Feed {
             }
             self.digest.update(bytes);
             self.read = end;
-            if n >= 64 {
+            self.prefix
+                .extend_from_slice(&bytes[..n.min(PROBE - self.prefix.len())]);
+            if n >= PROBE {
                 self.suffix.clear();
-                self.suffix.extend_from_slice(&bytes[n - 64..]);
+                self.suffix.extend_from_slice(&bytes[n - PROBE..]);
             } else {
                 self.suffix.extend_from_slice(bytes);
-                self.suffix.drain(..self.suffix.len().saturating_sub(64));
+                self.suffix.drain(..self.suffix.len().saturating_sub(PROBE));
             }
         }
         if let Some(stop) = &self.stop {

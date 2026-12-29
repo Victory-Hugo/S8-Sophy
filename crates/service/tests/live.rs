@@ -276,3 +276,140 @@ fn bounded_history_uses_original_states_and_the_complete_last_prefix() -> anyhow
     }
     Ok(())
 }
+
+#[test]
+fn invalid_append_does_not_publish_rows_beyond_committed_log_or_tree_bytes() -> Result<()> {
+    for failure in ["numeric", "rollback", "tree"] {
+        let d = tempfile::tempdir()?;
+        let log = d.path().join("chain.log");
+        let tree = d.path().join("chain.trees");
+        fs::write(&log, "state\tx\ty\n0\t1\t2\n1\t2\t3\n")?;
+        fs::write(
+            &tree,
+            "tree STATE_0 = (a:1,b:1);\ntree STATE_1 = (a:1,b:1);\n",
+        )?;
+        let task = Request {
+            action: Action::Monitor,
+            inputs: vec![log.clone()],
+            columns: vec!["x".into(), "y".into()],
+            options: [
+                ("follow".into(), "true".into()),
+                ("trees".into(), serde_json::to_string(&[&tree])?),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let mut monitor = Monitor::new(&task)?;
+        let ctx = Context::default();
+        let before = monitor.poll(&ctx)?.unwrap();
+        match failure {
+            "numeric" => put(&log, b"2\t3\t4\n3\t1\tbad\n")?,
+            "rollback" => put(&log, b"2\t3\t4\n0\t1\t2\n")?,
+            _ => put(
+                &tree,
+                b"tree STATE_2 = (b:1,a:1);\ntree STATE_1 = (a:1,b:1);\n",
+            )?,
+        }
+        let after = monitor.poll(&ctx)?.unwrap();
+        assert_eq!(
+            after.chains[0]["status"],
+            if failure == "numeric" {
+                "failed"
+            } else {
+                "restarted"
+            }
+        );
+        assert_eq!(after.chains[0]["retained"], 0);
+        for key in ["complete", "latest", "tree_count", "tree_latest", "pairing"] {
+            assert_eq!(after.chains[0][key], before.chains[0][key]);
+        }
+        assert_eq!(
+            serde_json::to_value(after.cutoffs.clone())?,
+            serde_json::to_value(before.cutoffs)?
+        );
+        assert!(after.replay(&task).is_err());
+        assert!(monitor.poll(&ctx)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn rewritten_prefix_and_disappearance_stop_old_feed_but_new_session_starts_clean() -> Result<()> {
+    use std::time::{Duration, SystemTime};
+    for failure in ["same-length", "regrow", "missing"] {
+        let d = tempfile::tempdir()?;
+        let path = d.path().join("growing.log");
+        let mut original = String::from("state\tx\n");
+        for i in 0..300 {
+            original.push_str(&format!("{i}\t1\n"));
+        }
+        fs::write(&path, &original)?;
+        let task = Request {
+            action: Action::Monitor,
+            inputs: vec![path.clone()],
+            options: [("follow".into(), "true".into())].into(),
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        let mut old = Monitor::new(&task)?;
+        let first = old.poll(&ctx)?.unwrap();
+        let replay = first.replay(&task)?;
+        match failure {
+            "same-length" => {
+                let changed = original.replacen("150\t1\n", "150\t7\n", 1);
+                fs::write(&path, changed)?;
+                OpenOptions::new()
+                    .write(true)
+                    .open(&path)?
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(172800))?;
+            }
+            "regrow" => {
+                let changed = original.replacen("0\t1\n", "0\t9\n", 1) + "300\t3\n";
+                fs::write(&path, changed)?;
+            }
+            _ => fs::remove_file(&path)?,
+        }
+        let second = old.poll(&ctx)?.unwrap();
+        assert_eq!(second.chains[0]["status"], "restarted");
+        assert_eq!(second.chains[0]["retained"], 0);
+        assert!(Monitor::new(&replay)?.poll(&ctx).is_err());
+        fs::write(&path, "state\tx\n500\t9\n501\t2\n")?;
+        assert!(old.poll(&ctx)?.is_none());
+        let fresh = Monitor::new(&task)?.poll(&ctx)?.unwrap();
+        assert_eq!(fresh.chains[0]["first"], 500);
+        assert_eq!(fresh.chains[0]["complete"], 2);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn revoked_read_access_on_idle_file_is_checked_before_claiming_no_change() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("idle.log");
+    fs::write(&path, "state\tx\n0\t4\n1\t9\n")?;
+    let task = Request {
+        action: Action::Monitor,
+        inputs: vec![path.clone()],
+        options: [("follow".into(), "true".into())].into(),
+        ..Default::default()
+    };
+    let ctx = Context::default();
+    let mut monitor = Monitor::new(&task)?;
+    monitor.poll(&ctx)?.unwrap();
+    let saved = fs::metadata(&path)?.permissions();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+    let denied = fs::File::open(&path).is_err();
+    let update = monitor.poll(&ctx);
+    fs::set_permissions(&path, saved)?;
+    // Elevated CI users can still have read access to their temporary files.
+    if denied {
+        let frame = update?.unwrap();
+        assert_eq!(frame.chains[0]["status"], "failed");
+        assert_eq!(frame.chains[0]["retained"], 0);
+    } else {
+        assert!(update?.is_none());
+    }
+    Ok(())
+}

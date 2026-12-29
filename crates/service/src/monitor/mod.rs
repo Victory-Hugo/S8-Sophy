@@ -94,7 +94,8 @@ impl Trace {
             states,
             values,
         } = self;
-        decoder.push(bytes, |header, row| {
+        let before = states.len();
+        let result = decoder.push(bytes, |header, row| {
             ensure!(
                 row.segment == 1,
                 "restart: step change or non-increasing state at line {}",
@@ -143,7 +144,22 @@ impl Trace {
             }
             states.push(row.state);
             Ok(())
-        })?;
+        });
+        // The feed commits byte boundaries only after this whole chunk is
+        // accepted. An error after valid rows must not advance the frame.
+        if let Err(error) = result {
+            states.truncate(before);
+            if before == 0 {
+                indices.clear();
+                names.clear();
+                values.clear();
+            } else {
+                for column in values {
+                    column.truncate(before);
+                }
+            }
+            return Err(error);
+        }
         Ok(decoder.offset())
     }
 }
@@ -155,6 +171,7 @@ struct Trees {
 }
 impl Trees {
     fn append(&mut self, bytes: &[u8], budget: u64, paired: bool) -> Result<u64> {
+        let before = self.states.len();
         let accept = |tree: sophy_io::newick::Tree| {
             ensure!(
                 self.states.last().is_none_or(|&x| x < tree.state),
@@ -167,10 +184,14 @@ impl Trees {
             self.states.push(tree.state);
             Ok(())
         };
-        if paired {
-            self.decoder.push_identified(bytes, accept)?
+        let result = if paired {
+            self.decoder.push_identified(bytes, accept)
         } else {
-            self.decoder.push(bytes, accept)?
+            self.decoder.push(bytes, accept)
+        };
+        if let Err(error) = result {
+            self.states.truncate(before);
+            return Err(error);
         }
         Ok(self.decoder.offset())
     }
