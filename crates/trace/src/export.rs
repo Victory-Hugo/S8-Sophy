@@ -2,7 +2,7 @@
 use crate::data::Frame;
 use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
-use sophy_model::{Burnin, Compat, Context, Format, Request, atomic};
+use sophy_model::{Burnin, Compat, Context, Format, Request};
 use std::io::Write;
 
 pub(crate) fn quote(v: &str) -> String {
@@ -320,7 +320,7 @@ pub(crate) fn write(
 pub(crate) fn traces(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<()> {
     for (key, all) in [("raw-trace", true), ("selected-trace", false)] {
         if let Some(path) = r.opt(key) {
-            atomic(path.as_ref(), |w| {
+            ctx.atomic(path.as_ref(), |w| {
                 for f in frames {
                     if f.chain == 1 {
                         write!(w, "chain\tindex\tstate")?;

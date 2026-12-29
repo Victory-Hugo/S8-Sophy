@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context as _, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sophy_model::{Context, Request, atomic};
+use sophy_model::{Context, Request};
 use std::{io::Write, path::Path};
 
 pub(super) const NAMES: &[&str] = &[
@@ -325,7 +325,7 @@ pub(crate) fn run(r: &Request, ctx: &Context, frames: &[Frame], rows: &mut [Valu
     let layers = build::layers(r, ctx, frames, rows)?;
     ensure!(!layers.is_empty(), "panel has no finite observations");
     if let Some(path) = r.opt("panel-data") {
-        atomic(Path::new(path), |w| tsv(panel, &layers, ctx, w))?;
+        ctx.atomic(Path::new(path), |w| tsv(panel, &layers, ctx, w))?;
     }
     draw(r, ctx, panel, &layers)?;
     let first = rows.first_mut().context("empty panel")?;

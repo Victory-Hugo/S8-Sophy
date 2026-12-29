@@ -1,13 +1,16 @@
 //! Stable service boundary. No terminal, process arguments or runtime dependency.
 mod budget;
+mod output;
+pub use output::{OutputBatch, atomic, validate_destinations};
 mod size;
+mod timing;
 use anyhow::{Result, bail, ensure};
 pub use budget::{Reservation, TempBudget};
 use serde::{Deserialize, Serialize};
 pub use size::parse_bytes;
 use std::{
     collections::BTreeMap,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -15,6 +18,7 @@ use std::{
         mpsc::SyncSender,
     },
 };
+pub use timing::Timeline;
 macro_rules! choices {
  ($name:ident,$first:ident $(,$item:ident)*)=>{
  #[derive(Debug,Copy,Clone,PartialEq,Eq,Serialize,Deserialize,Default)]
@@ -188,10 +192,17 @@ pub struct Progress {
 }
 #[derive(Clone, Default)]
 pub struct Context {
+    pub outputs: Option<OutputBatch>,
+    pub timeline: Option<Timeline>,
     pub cancelled: Arc<AtomicBool>,
     pub progress: Option<SyncSender<Progress>>,
 }
 impl Context {
+    pub fn mark(&self, event: &'static str) {
+        if let Some(t) = &self.timeline {
+            t.mark(event)
+        }
+    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed)
     }
@@ -221,24 +232,6 @@ pub fn reader(path: &Path) -> Result<Box<dyn BufRead + Send>> {
         Box::new(r)
     })
 }
-pub fn atomic(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
-    let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-    {
-        let mut w = std::io::BufWriter::with_capacity(262144, &mut f);
-        if path.extension().is_some_and(|s| s == "gz") {
-            let mut z = flate2::write::GzEncoder::new(&mut w, flate2::Compression::fast());
-            write(&mut z)?;
-            z.finish()?;
-        } else {
-            write(&mut w)?;
-        }
-        w.flush()?;
-    }
-    f.as_file().sync_all()?;
-    f.persist_noclobber(path)?;
-    Ok(())
-}
-
 impl Request {
     /// Version zero originally used a top-level integer percentage. Refuse ambiguous migrations.
     pub fn read_config(input: impl std::io::Read) -> Result<Self> {

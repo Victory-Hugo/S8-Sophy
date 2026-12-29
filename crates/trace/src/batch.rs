@@ -190,6 +190,7 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<bool>
         }
     }
     let all = results.into_iter().flatten().collect::<Vec<_>>();
+    ctx.mark("statistics_ready");
     export::traces(r, ctx, &schema)?;
     export::write(r, &schema, &all, w)?;
     Ok(true)

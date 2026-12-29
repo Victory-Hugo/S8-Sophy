@@ -10,6 +10,23 @@ use std::{
     time::SystemTime,
 };
 
+pub const AUX_OUTPUTS: &[&str] = &[
+    "audit",
+    "mapping",
+    "raw-trace",
+    "selected-trace",
+    "pdf",
+    "svg",
+    "panel-data",
+    "tree-output",
+    "clade-report",
+    "tree-summary",
+    "metrics",
+    "matrix",
+    "clade-sources",
+    "snapshot-config",
+];
+
 pub fn specs(a: Action) -> &'static [Spec] {
     match a {
         Action::Combine => sophy_io::SPECS,
@@ -20,6 +37,12 @@ pub fn specs(a: Action) -> &'static [Spec] {
 }
 pub fn validate(r: &Request) -> Result<()> {
     r.validate()?;
+    validate_destinations(
+        r.output
+            .as_deref()
+            .into_iter()
+            .chain(AUX_OUTPUTS.iter().filter_map(|&k| r.opt(k).map(Path::new))),
+    )?;
     for (k, v) in &r.options {
         let s = specs(r.action)
             .iter()
@@ -88,6 +111,7 @@ pub fn run_with_input(
 ) -> Result<()> {
     validate(request)?;
     c.check()?;
+    c.mark("load_start");
     let mut staged;
     let mut scratch = None;
     let r = if let Some(i) = request.inputs.iter().position(|p| p.as_os_str() == "-") {
@@ -107,6 +131,7 @@ pub fn run_with_input(
             );
             staged.temp_limit -= n as u64;
             f.write_all(&buf[..n])?;
+            c.update("staging", request.temp_limit - staged.temp_limit, None)?;
         }
         f.flush()?;
         staged.inputs[i] = f.path().into();
@@ -116,6 +141,12 @@ pub fn run_with_input(
         request
     };
     let files = track(r)?;
+    let outputs = OutputBatch::default();
+    let session = Context {
+        outputs: Some(outputs.clone()),
+        ..c.clone()
+    };
+    let c = &session;
     let task = |out: &mut dyn Write| -> Result<()> {
         c.update("reading", 0, Some(r.inputs.len() as u64))?;
         match r.action {
@@ -140,17 +171,58 @@ pub fn run_with_input(
         )
     };
     let result = if let Some(p) = &r.output {
-        atomic(p, task)
+        c.atomic(p, task)
     } else {
         task(out)
     };
     drop(scratch);
-    result
+    result?;
+    c.check()?;
+    outputs.publish()?;
+    c.mark("output_closed");
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct Closed;
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn auxiliary_files_wait_for_main_stream_and_unique_targets() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("input.log");
+        let raw = dir.path().join("raw.tsv");
+        std::fs::write(&input, "state\tx\n0\t1.0\n1\t2.0\n2\t3.0\n")?;
+        let mut r = Request {
+            inputs: vec![input.clone()],
+            options: [("raw-trace".into(), raw.to_string_lossy().to_string())].into(),
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        assert!(run(&r, &ctx, &mut Closed).is_err());
+        assert!(!raw.exists());
+        r.output = Some(raw.clone());
+        assert!(validate(&r).is_err());
+        let alias = dir.path().join("linked.log");
+        std::fs::hard_link(&input, &alias)?;
+        r.output = Some(alias);
+        assert!(validate(&r).is_err());
+        r.output = Some(dir.path().join("result.json"));
+        run(&r, &ctx, &mut Vec::new())?;
+        assert!(raw.exists());
+        assert!(r.output.as_ref().unwrap().exists());
+        assert_eq!(dir.path().read_dir()?.count(), 4);
+        Ok(())
+    }
+
     #[test]
     fn cancellation_temp_limit_and_noclobber() -> Result<()> {
         let d = tempfile::tempdir()?;

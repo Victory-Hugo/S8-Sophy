@@ -106,6 +106,12 @@ fn command() -> Command {
                     .value_parser(Action::names()),
             );
         } else {
+            sub = sub.arg(
+                Arg::new("timings")
+                    .long("timings")
+                    .action(ArgAction::SetTrue)
+                    .help("Write monotonic phase timestamps in nanoseconds to stderr as JSON"),
+            );
             for s in sophy_service::specs(name.parse().unwrap()) {
                 let a = Arg::new(s.name).long(s.name).help(s.help);
                 sub = sub.arg(if s.value.is_empty() {
@@ -121,7 +127,9 @@ fn command() -> Command {
 }
 fn start() -> Result<()> {
     display::init();
-    let matches = command().get_matches_from(aliases::normalize(std::env::args_os().collect()));
+    let matches = command().get_matches_from(
+        aliases::normalize(std::env::args_os().collect()).context("invalid request")?,
+    );
     let (name, m) = matches.subcommand().unwrap();
     if name == "completion" {
         clap_complete::generate(
@@ -209,7 +217,10 @@ fn start() -> Result<()> {
     if let Some(p) = arg("save-config") {
         atomic(p.as_ref(), |w| Ok(serde_json::to_writer_pretty(w, &r)?))?
     }
-    let mut c = Context::default();
+    let mut c = Context {
+        timeline: m.get_flag("timings").then(Timeline::default),
+        ..Default::default()
+    };
     let stop = c.cancelled.clone();
     ctrlc::set_handler(move || stop.store(true, std::sync::atomic::Ordering::Relaxed))?;
     let reporter = progress::Reporter::begin(
@@ -246,6 +257,12 @@ fn start() -> Result<()> {
             "failed"
         };
         rep.finish(&mut c, status)
+    }
+    if let Some(timeline) = &c.timeline {
+        eprintln!(
+            "{}",
+            serde_json::json!({"timings_ns":timeline.events(),"success":task.is_ok()})
+        );
     }
     if let Err(err) = task {
         if r.output.is_none() {

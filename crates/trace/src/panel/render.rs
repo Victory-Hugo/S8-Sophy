@@ -1,6 +1,6 @@
 //! Headless vector graphics. All dimensions are in points. Text remains
 //! selectable in PDF and is checked against the available fonts before export.
-use super::{Context, Layer, Request, atomic};
+use super::{Context, Layer, Request};
 use anyhow::{Context as _, Result, ensure};
 use std::{collections::BTreeSet, fmt::Write as _, path::Path};
 use svg2pdf::usvg;
@@ -885,10 +885,10 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
     };
     ctx.check()?;
     if let Some(path) = r.opt("svg") {
-        atomic(Path::new(path), |w| Ok(w.write_all(svg.as_bytes())?))?;
+        ctx.atomic(Path::new(path), |w| Ok(w.write_all(svg.as_bytes())?))?;
     }
     if let (Some(path), Some(data)) = (r.opt("pdf"), pdf) {
-        atomic(Path::new(path), |w| Ok(w.write_all(&data)?))?;
+        ctx.atomic(Path::new(path), |w| Ok(w.write_all(&data)?))?;
     }
     Ok(())
 }

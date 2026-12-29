@@ -430,6 +430,7 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
         return Ok(());
     }
     let frames = data::load(r, ctx)?;
+    ctx.mark("input_parsed");
     if r.action == Action::Demography {
         return demography::run(r, ctx, &frames, w);
     }
@@ -448,6 +449,7 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
         );
     }
     let mut rows = report::summaries(r, ctx, &frames)?;
+    ctx.mark("statistics_ready");
     panel::run(r, ctx, &frames, &mut rows)?;
     ctx.check()?;
     export::traces(r, ctx, &frames)?;

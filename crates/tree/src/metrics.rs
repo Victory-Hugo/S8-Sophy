@@ -7,7 +7,7 @@ use crate::selection::Plan;
 use crate::topology::Target;
 use anyhow::{Result, ensure};
 use sophy_io::newick::{Decoder, Tree};
-use sophy_model::{Compat, Context, atomic, reader};
+use sophy_model::{Compat, Context, reader};
 use std::{collections::HashMap, io::Read, path::Path};
 
 const HEADER: &str = "tree\tbranch score\tclade height\tKendall-Colijn path difference\tKendall-Colijn path difference\tKendall-Colijn path difference\tRobinson-Foulds\trooted branch score\tSteel-Penny path difference";
@@ -223,7 +223,7 @@ pub(crate) fn export(
     };
     let reference = MetricTree::new(&target.tree, &target.layout, cat, &order, legacy)?;
     let ctx = plan.ctx;
-    atomic(path.as_ref(), |w| {
+    ctx.atomic(path.as_ref(), |w| {
         writeln!(w, "{}", if legacy { HEADER } else { SCIENTIFIC })?;
         plan.visit("Tree distances to target", |src, t| {
             let layout = cat.map(&t, false)?;

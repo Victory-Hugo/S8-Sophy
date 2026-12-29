@@ -1,7 +1,7 @@
 //! Adapt upstream spelling within an explicitly selected compatibility profile.
 //! Never turn a path after "--" into an option or invoke an external program.
 use std::ffi::OsString;
-pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
+pub fn normalize(raw: Vec<OsString>) -> anyhow::Result<Vec<OsString>> {
     let mut at = 1;
     while let Some(option) = raw.get(at).and_then(|v| v.to_str()) {
         match option {
@@ -11,7 +11,7 @@ pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
         }
     }
     let Some(action) = raw.get(at).and_then(|x| x.to_str()) else {
-        return raw;
+        return Ok(raw);
     };
     let mut mode = "";
     for (i, x) in raw.iter().enumerate().take_while(|(_, x)| *x != "--") {
@@ -23,7 +23,7 @@ pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
         }
     }
     if !matches!(mode, "beastx" | "beast2" | "tracer") {
-        return raw;
+        return Ok(raw);
     }
     let fx = mode == "beast2";
     let mut out = Vec::new();
@@ -38,6 +38,21 @@ pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
         tail |= s == "--";
         if tail || !s.starts_with('-') || s == "-" {
             out.push(token.clone());
+            continue;
+        }
+        if action == "analyse" && mode == "beastx" && s == "-s" {
+            let short = raw
+                .iter()
+                .take_while(|x| *x != "--")
+                .any(|x| x == "-short" || x == "--short");
+            anyhow::ensure!(short, "ambiguous BEAST X -s, choose --short or --std-err");
+            out.push("--std-err".into());
+            continue;
+        }
+        if action == "analyse" && fx && s == "-threads" && raw.get(i + 1).is_some_and(|v| v == "0")
+        {
+            out.push("--threads=1".into());
+            skip = true;
             continue;
         }
         let k = s.trim_start_matches('-');
@@ -116,12 +131,39 @@ pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
         }
         out.push(format!("--{name}").into());
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disambiguate_version_specific_spellings() {
+        let alias = |args: &str| normalize(args.split_ascii_whitespace().map(Into::into).collect());
+        assert!(alias("sophy analyse --compat beastx -s").is_err());
+        assert_eq!(
+            alias("sophy analyse --compat beastx -short -s")
+                .unwrap()
+                .last()
+                .unwrap(),
+            "--std-err"
+        );
+        assert_eq!(
+            alias("sophy analyse --compat beast2 -threads 0")
+                .unwrap()
+                .last()
+                .unwrap(),
+            "--threads=1"
+        );
+        assert_eq!(
+            alias("sophy analyse --compat beast2 --threads 0")
+                .unwrap()
+                .last()
+                .unwrap(),
+            "0"
+        );
+    }
 
     #[test]
     fn global_options_and_verbatim_paths() {
@@ -135,7 +177,7 @@ mod tests {
                 .chain(["combine", "--compat", "beastx", "-n", "--", "-n"])
                 .map(OsString::from)
                 .collect();
-            let rewritten = normalize(raw);
+            let rewritten = normalize(raw).unwrap();
             assert_eq!(rewritten[rewritten.len() - 3], "--renumber");
             assert_eq!(rewritten.last().unwrap(), "-n");
         }

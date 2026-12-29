@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, ensure};
 pub use options::SPECS;
 use options::{Kind, Options};
 use select::{OutputClock, Report, Selection};
-use sophy_model::{Burnin, Compat, Context, Format, Request, atomic};
+use sophy_model::{Burnin, Compat, Context, Format, Request};
 use std::{io::Write, path::Path, time::SystemTime};
 
 #[derive(PartialEq, Eq)]
@@ -238,7 +238,7 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     ctx.check()?;
     let opt = Options::new(r)?;
     if let Some(path) = r.opt("mapping").or_else(|| r.opt("audit")) {
-        atomic(path.as_ref(), |map| merge(&opt, ctx, w, Some(map)))
+        ctx.atomic(path.as_ref(), |map| merge(&opt, ctx, w, Some(map)))
     } else {
         merge(&opt, ctx, w, None)
     }

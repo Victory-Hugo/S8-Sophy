@@ -581,7 +581,7 @@ pub fn run(r: &Request, c: &Context, out: &mut dyn Write) -> Result<()> {
             if mon.frames == Some(f.generation) {
                 if let Some(p) = r.opt("snapshot-config") {
                     let saved = f.replay(r)?;
-                    sophy_model::atomic(Path::new(p), |w| {
+                    c.atomic(Path::new(p), |w| {
                         Ok(serde_json::to_writer_pretty(w, &saved)?)
                     })?
                 }

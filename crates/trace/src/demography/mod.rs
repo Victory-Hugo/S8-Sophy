@@ -447,7 +447,7 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
     }
     export::traces(r, ctx, frames)?;
     if let Some(path) = r.opt("panel-data") {
-        sophy_model::atomic(Path::new(path), |o| tsv(&histories, o))?;
+        ctx.atomic(Path::new(path), |o| tsv(&histories, o))?;
     }
     match r.format {
         Format::Json => {

@@ -8,7 +8,7 @@ use crate::selection::{Chain, Plan, Source, single};
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
 use serde::Serialize;
-use sophy_model::{Context, Format, atomic};
+use sophy_model::{Context, Format};
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -196,10 +196,10 @@ pub(crate) fn run(plan: &mut Plan<'_>, opt: &mut Settings, w: &mut dyn Write) ->
             .then(|| cat.entries.iter().map(|x| x.children.as_ref()).collect()),
     };
     if let Some(path) = req.opt("matrix") {
-        atomic(path.as_ref(), |out| write_matrix(&groups, ctx, out))?;
+        ctx.atomic(path.as_ref(), |out| write_matrix(&groups, ctx, out))?;
     }
     if let Some(path) = req.opt("clade-sources") {
-        atomic(path.as_ref(), |out| {
+        ctx.atomic(path.as_ref(), |out| {
             writeln!(out, "clade_id\tchain\tindex\tstate")?;
             for s in groups.iter().flatten() {
                 ctx.check()?;
@@ -215,10 +215,10 @@ pub(crate) fn run(plan: &mut Plan<'_>, opt: &mut Settings, w: &mut dyn Write) ->
         })?;
     }
     if let Some(path) = req.opt("clade-report") {
-        atomic(path.as_ref(), |out| write_clades(&report.clades, out))?;
+        ctx.atomic(path.as_ref(), |out| write_clades(&report.clades, out))?;
     }
     if let Some(path) = req.opt("tree-summary") {
-        atomic(path.as_ref(), |out| {
+        ctx.atomic(path.as_ref(), |out| {
             Ok(serde_json::to_writer(out, &report)?)
         })?;
     }

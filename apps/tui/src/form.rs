@@ -60,21 +60,7 @@ pub const COMMON: &[Spec] = &[
     ),
     Spec::new("temp-dir", "PATH", "Directory for temporary files."),
 ];
-pub const AUX: &[&str] = &[
-    "audit",
-    "mapping",
-    "raw-trace",
-    "selected-trace",
-    "pdf",
-    "svg",
-    "panel-data",
-    "tree-output",
-    "clade-report",
-    "tree-summary",
-    "metrics",
-    "matrix",
-    "snapshot-config",
-];
+pub use sophy_service::AUX_OUTPUTS as AUX;
 pub fn fields(r: &Request) -> Vec<Spec> {
     COMMON
         .iter()

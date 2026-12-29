@@ -8,7 +8,7 @@ use crate::traits::{Fields, Summary};
 use anyhow::{Result, bail, ensure};
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::Value;
-use sophy_model::{Compat, Format, atomic};
+use sophy_model::{Compat, Format};
 use std::io::Write;
 
 fn taxon(w: &mut dyn Write, name: &str) -> Result<()> {
@@ -346,10 +346,10 @@ impl Export<'_> {
         let n = self.plan.count;
         let tree = |s: &mut dyn Write| nexus(self.cat, self.target, a, self.opt, s);
         if let Some(path) = r.opt("tree-output") {
-            atomic(path.as_ref(), tree)?;
+            self.plan.ctx.atomic(path.as_ref(), tree)?;
         }
         if let Some(path) = r.opt("clade-report") {
-            atomic(path.as_ref(), |s| self.tsv(s))?;
+            self.plan.ctx.atomic(path.as_ref(), |s| self.tsv(s))?;
         }
         if let Some(path) = r.opt("tree-summary") {
             let weakest = self
@@ -390,7 +390,9 @@ impl Export<'_> {
                 taxa: &self.cat.names,
                 warnings,
             };
-            atomic(path.as_ref(), |s| Ok(serde_json::to_writer(s, &overview)?))?;
+            self.plan
+                .ctx
+                .atomic(path.as_ref(), |s| Ok(serde_json::to_writer(s, &overview)?))?;
         }
         match r.format {
             Format::Json => {
