@@ -3,6 +3,7 @@
 mod lexer;
 mod parallel;
 use anyhow::{Context as _, Result, bail, ensure};
+pub(crate) use lexer::StatementLimit;
 use lexer::{Cursor, Statements};
 pub use parallel::{visit_parallel, visit_topologies};
 use sophy_model::{Context, reader};
@@ -515,14 +516,25 @@ impl Decoder {
             f(decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?)
         })
     }
-    pub fn finish(&self) -> Result<()> {
+    /// Validate a read-only snapshot ending at a complete statement. Returns
+    /// true only when the one missing terminator is the closing trees block.
+    /// Incomplete quotes, comments and tree bodies always produce an error.
+    pub fn finish_snapshot(&self) -> Result<bool> {
         self.stmts.finish()?;
+        ensure!(self.doc.count != 0, "no trees");
         ensure!(
-            self.doc.block.is_empty(),
+            self.doc.block.is_empty() || self.doc.block == "trees",
             "unclosed NEXUS block at byte {}",
             self.offset()
         );
-        ensure!(self.doc.count != 0, "no trees");
+        Ok(!self.doc.block.is_empty())
+    }
+    pub fn finish(&self) -> Result<()> {
+        ensure!(
+            !self.finish_snapshot()?,
+            "unclosed NEXUS block at byte {}",
+            self.offset()
+        );
         Ok(())
     }
 }
