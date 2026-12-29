@@ -220,7 +220,7 @@ interface RowProps {
   y: ReturnType<typeof chainScale>
   labels: string[]
   compact: boolean
-  shade: boolean
+  allowShade: boolean
 }
 
 function mapLines(
@@ -290,7 +290,7 @@ const TraceRow = memo(function TraceRow({
   y,
   labels,
   compact,
-  shade,
+  allowShade,
 }: RowProps) {
   const { slot, workspace: view } = chain
   const color = chainColor(slot)
@@ -300,6 +300,10 @@ const TraceRow = memo(function TraceRow({
     () => mapLines(overlay ?? [chain], x, y, left, span, height, labels, showBurn),
     [overlay, chain, x, y, left, span, height, labels, showBurn],
   )
+  // A filled path under a dense, rapidly oscillating trace is expensive
+  // to rasterize in WebKit and obscures overlapping excursions. Keep the
+  // exact same stroke and probe geometry at every density.
+  const shade = allowShade && mapping.points.length <= span
   const { active, events } = useProbe(mapping.points)
   const marks = useMemo(
     () => (
@@ -519,7 +523,7 @@ export const TracePlot = memo(function TracePlot({
   const count = overlay ? 1 : chains.length
   // A second filled SVG path repeats every vertex and makes narrow lanes
   // harder to distinguish. Keep the full-resolution stroke at all sizes.
-  const shade = !overlay && count <= 4
+  const allowShade = !overlay && count <= 4
   // The compact 768px workspace has 261 CSS pixels for four lanes after
   // opening Detail. Divide its measured height exactly, including fractions.
   const rowHeight = Math.max(count <= 4 ? 58 : 78, height / count)
@@ -562,7 +566,7 @@ export const TracePlot = memo(function TracePlot({
               .map((chain, i) => (
                 <TraceRow
                   key={chain.slot}
-                  {...{ chain, width, left, span, x, y, compact, showBurn, shade }}
+                  {...{ chain, width, left, span, x, y, compact, showBurn, allowShade }}
                   overlay={overlay ? chains : undefined}
                   labels={snapshot.labels}
                   row={first + i}
