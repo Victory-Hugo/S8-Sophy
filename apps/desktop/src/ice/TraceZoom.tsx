@@ -91,9 +91,10 @@ export function TraceTools({ snapshot }: { snapshot?: Snapshot }) {
           disabled={!snapshot}
           aria-expanded={edit}
           onClick={() => setEdit(!edit)}
-          title="Type integer states or drag across a trace to zoom"
+          title={range ? range.join(" – ") : "Type integer states or drag across a trace to zoom"}
         >
-          {range ? range[0] + " – " + range[1] : "State range"} <ChevronDown className="sp-icon" />
+          <span className="sp-ellipsis">{range ? range[0] + " – " + range[1] : "State range"}</span>{" "}
+          <ChevronDown className="sp-icon" />
         </button>
         {range ? (
           <button

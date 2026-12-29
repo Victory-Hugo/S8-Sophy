@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
+import { usePanelScroll, useTracerUI, setTracerUI } from "./TraceLayout"
 import { ChevronLeft, Info, TriangleAlert } from "lucide-react"
 import { chainColor } from "./traceAxis"
 import {
@@ -87,7 +88,7 @@ export function TraceSummary({
   empty: ReactNode
   extended?: boolean
 }) {
-  const [details, setDetails] = useState(false)
+  const details = useTracerUI((s) => s.methods)
   const s = snapshot?.summary,
     diagnostics = snapshot?.diagnostics
   const warn = !!s?.warnings?.length
@@ -106,14 +107,20 @@ export function TraceSummary({
   return (
     <article className="sp-card sp-summary">
       <div className="sp-row sp-between">
-        <h2>{details && s ? "Methods and diagnostics" : "Posterior summary"}</h2>
+        <h2>
+          {details && s
+            ? "Methods and diagnostics"
+            : !extended && snapshot && snapshot.chains.length > 1
+              ? "Combined summary"
+              : "Posterior summary"}
+        </h2>
         {s && (
           <button
             className="sp-neutral-btn"
             title={button + (warn ? " · Review warnings" : "")}
             aria-label={button}
             aria-pressed={details}
-            onClick={() => setDetails(!details)}
+            onClick={() => setTracerUI({ methods: !details })}
           >
             {details ? (
               <ChevronLeft className="sp-icon" />
@@ -251,12 +258,15 @@ export function TraceDetails({
   open,
   snapshot,
   empty,
+  samplingOnly = false,
 }: {
+  samplingOnly?: boolean
   open: boolean
   snapshot?: Snapshot
   empty: ReactNode
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const expanded = useTracerUI((s) => s.sampling) || samplingOnly
+  const { ref, onScroll } = usePanelScroll(expanded ? "chain-sampling" : "chain-stats", open && !!snapshot)
   const unit = bracketUnit(snapshot?.unit)
   const fields = expanded
     ? [
@@ -282,13 +292,15 @@ export function TraceDetails({
         <div className="sp-row sp-between">
           <div className="sp-row">
             <h2>{expanded ? "Sampling details" : "Chain statistics"}</h2>
-            <button
-              className="ice-text-button"
-              aria-pressed={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              {expanded ? "Estimates" : "Sampling"}
-            </button>
+            {!samplingOnly && (
+              <button
+                className="ice-text-button"
+                aria-pressed={expanded}
+                onClick={() => setTracerUI({ sampling: !expanded })}
+              >
+                {expanded ? "Estimates" : "Sampling"}
+              </button>
+            )}
           </div>
           {snapshot && (
             <span id="retained" className="sp-hint">
@@ -299,6 +311,8 @@ export function TraceDetails({
         {snapshot ? (
           <div
             key={String(expanded)}
+            ref={ref}
+            onScroll={onScroll}
             className="sp-scroller"
             role="region"
             aria-label="Retained draws by chain"

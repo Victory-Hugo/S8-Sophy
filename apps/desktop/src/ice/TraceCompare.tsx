@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react"
+import { useMemo } from "react"
 import type { Source } from "@/lib/workspace"
 import { chainColor, extent, valueAxis } from "./traceAxis"
 import { TraceName } from "./TraceGrid"
-import { usePanelScroll } from "./TraceLayout"
+import { usePanelScroll, useTracerUI, setTracerUI } from "./TraceLayout"
 import type { Estimates, TraceIndex } from "./traceIndex"
-import { exact, interval, pretty } from "./traceModel"
+import { exact, interval, pretty, type Snapshot } from "./traceModel"
 import { visibleWindow } from "./traceSelection"
 
 type Entry = { name: string; slot?: number; combined: boolean; values?: Estimates; samples?: number }
@@ -15,6 +15,7 @@ function comparison(
   logs: Source[],
   together: boolean,
   details: boolean,
+  snapshot?: Snapshot,
 ) {
   const slots = logs.flatMap((s, i) => (s.enabled ? [s.slot ?? i + 1] : []))
   const pooled = together || slots.length <= 1
@@ -28,7 +29,9 @@ function comparison(
       const row = index.get(name)
       const chain = (i % count) - Number(pooled)
       if (chain < 0) return { name, combined: chains, values: row, samples: row?.count }
-      const value = row?.chains?.[chain]
+      // The single-column snapshot is already exact and can arrive before
+      // the full ESS index for the remaining parameters.
+      const value = snapshot?.chains[chain] ?? row?.chains?.[chain]
       return { name, slot: slots[chain], combined: false, values: value, samples: value?.retained }
     },
   }
@@ -89,20 +92,25 @@ export function TraceCompare({
   logs,
   together,
   detail,
+  snapshot,
 }: {
   names: string[]
   index: Map<string, TraceIndex>
   logs: Source[]
   together: boolean
   detail: boolean
+  snapshot?: Snapshot
 }) {
-  const [ess, setEss] = useState(false)
+  const ess = useTracerUI((s) => s.compareEss)
   const table = useMemo(
-    () => comparison(names, index, logs, together, detail),
-    [names, index, logs, together, detail],
+    () => comparison(names, index, logs, together, detail, snapshot),
+    [names, index, logs, together, detail, snapshot],
   )
-  const separate = names.length > 1 && table.length <= 10
+  const single = names.length === 1
+  const separate = !single && table.length <= 10
+  const inline = !single && !separate
   const axis = useMemo(() => {
+    if (single) return
     const range = extent()
     if (ess) range.include(0)
     for (let i = 0; i < table.length; i++) {
@@ -116,23 +124,29 @@ export function TraceCompare({
     }
     const domain = range.domain()
     return domain ? valueAxis(domain, separate ? 5 : 2) : undefined
-  }, [table, ess, separate])
-  const { ref, onScroll, top, height } = usePanelScroll("comparison", true, table.length > 100)
+  }, [table, ess, separate, single])
+  const { ref, onScroll, top, height } = usePanelScroll(
+    single ? "independent" : "comparison",
+    true,
+    table.length > 100,
+  )
   const [first, last] = visibleWindow(table.length, top, height, stride)
   const visible = Array.from({ length: last - first }, (_, i) => table.get(first + i))
   return (
     <article className="sp-card tracer-compare" data-separate={separate}>
       <div className="sp-row sp-between sp-chart-head">
-        <h2>Compare estimates</h2>
-        <select
-          className="sp-field"
-          aria-label="Comparison plot"
-          value={ess ? "ess" : "hpd"}
-          onChange={(e) => setEss(e.target.value === "ess")}
-        >
-          <option value="hpd">Mean &amp; 95% HPD</option>
-          <option value="ess">Effective sample size</option>
-        </select>
+        <h2>{single ? "Chain estimates" : "Compare estimates"}</h2>
+        {!single && (
+          <select
+            className="sp-field"
+            aria-label="Comparison plot"
+            value={ess ? "ess" : "hpd"}
+            onChange={(e) => setTracerUI({ compareEss: e.target.value === "ess" })}
+          >
+            <option value="hpd">Mean &amp; 95% HPD</option>
+            <option value="ess">Effective sample size</option>
+          </select>
+        )}
       </div>
       <div
         className="sp-scroller"
@@ -145,8 +159,8 @@ export function TraceCompare({
         <table className="sp-table" id="estimateComparison" aria-rowcount={table.length + 1}>
           <thead>
             <tr>
-              <th scope="col">Statistic</th>
-              {!separate && (
+              <th scope="col">{single ? "Chain" : "Statistic"}</th>
+              {inline && (
                 <th scope="col" className="tracer-forest">
                   {axis ? <Axis axis={axis} /> : "Unavailable"}
                 </th>
@@ -161,7 +175,7 @@ export function TraceCompare({
           <tbody>
             {first > 0 && (
               <tr aria-hidden="true">
-                <td style={{ height: first * stride }} colSpan={detail ? 9 : 8} />
+                <td style={{ height: first * stride }} colSpan={7 + Number(inline) + Number(detail)} />
               </tr>
             )}
             {visible.map(({ name, slot, combined, values: v, samples }, i) => (
@@ -173,12 +187,19 @@ export function TraceCompare({
                 style={{ height: stride }}
               >
                 <td>
-                  <div className="sp-row">
-                    <TraceName name={name} />
-                    {slot != null ? <span>· C{slot}</span> : combined ? <span>· Combined</span> : null}
-                  </div>
+                  {single && slot != null ? (
+                    <span>
+                      <span className="sp-dot" style={{ backgroundColor: chainColor(slot) }} />
+                      Chain {slot}
+                    </span>
+                  ) : (
+                    <div className="sp-row">
+                      <TraceName name={name} />
+                      {slot != null ? <span>· C{slot}</span> : combined ? <span>· Combined</span> : null}
+                    </div>
+                  )}
                 </td>
-                {!separate && (
+                {inline && (
                   <td className="tracer-forest">
                     {axis && (
                       <Interval
@@ -203,7 +224,10 @@ export function TraceCompare({
             ))}
             {last < table.length && (
               <tr aria-hidden="true">
-                <td style={{ height: (table.length - last) * stride }} colSpan={detail ? 9 : 8} />
+                <td
+                  style={{ height: (table.length - last) * stride }}
+                  colSpan={7 + Number(inline) + Number(detail)}
+                />
               </tr>
             )}
           </tbody>

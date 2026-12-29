@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, FolderOpen, List, ListFilter, Maximize, Ungroup } from "lucide-react"
 import { chooseFiles } from "@/lib/hooks"
 import { change, get, retry, update, useApp } from "@/lib/store"
@@ -6,9 +6,9 @@ import { fileName } from "@/lib/workspace"
 import { TraceDetails, TraceSummary } from "./TraceDetails"
 import { TraceDialog } from "./TraceDialog"
 import { TraceParameters, useTraceTable } from "./TraceParameters"
-import { DensityPlot, TracePlot } from "./TracePlots"
+import { ChainLegend, DensityPlot, TracePlot } from "./TracePlots"
 import { burnSummary, parameterName, snapshot } from "./traceModel"
-import { TraceSplitter, useTraceSizes, useTracerUI } from "./TraceLayout"
+import { TraceSplitter, useTraceSizes, useTracerUI, setTracerUI, usePanelScroll } from "./TraceLayout"
 import "./trace.css"
 import "./traceTable.css"
 import { TraceTools } from "./TraceZoom"
@@ -16,7 +16,6 @@ import { TraceCompare } from "./TraceCompare"
 import { TraceTabs, TracePager } from "./TraceTabs"
 import { TracePanels } from "./TracePanels"
 import { pageColumns, panelLayers } from "./traceLayers"
-import { chainColor } from "./traceAxis"
 import "./traceViews.css"
 
 type Plot = "traces" | "density"
@@ -75,14 +74,14 @@ function Header({
         ? "Combined"
         : "All chains"
       : selected === "custom"
-        ? enabled.length + " chains"
+        ? (w.tracerCombined !== false ? "Combined · " : "") + enabled.length + " chains"
         : "Chain " + enabled[0].slot
   const presets = [0, 5, 10, 20, 25, 50]
   const activeBurn = presets.find((p) => burn === "Burn-in " + p + "%")
 
   function selectChain(v: string) {
     if (v === "choose") return update({ inspector: true })
-    if (v === "pool") return change({ tracerCombined: true })
+    if (v === "pool" || v === "custom-separate") return change({ tracerCombined: v === "pool" })
     change({
       logs: all.map((s) => ({ ...s, enabled: v === "all" || v === "separate" || v === "c" + s.slot })),
       tracerCombined: v === "all",
@@ -132,6 +131,7 @@ function Header({
           <select
             id="chain"
             aria-label="Chain selection"
+            disabled={!all.length}
             value={
               selected === "all" && enabled.length > 1 && w.tracerCombined === false ? "separate" : selected
             }
@@ -139,7 +139,13 @@ function Header({
           >
             <option value="all">{all.length > 1 ? "Combined" : "All chains"}</option>
             {all.length > 1 && <option value="separate">All chains separately</option>}
-            {selected === "custom" && <option value="pool">Combine selected chains</option>}
+            {selected === "custom" &&
+              enabled.length > 1 &&
+              (w.tracerCombined === false ? (
+                <option value="pool">Combine selected chains</option>
+              ) : (
+                <option value="custom-separate">Selected chains separately</option>
+              ))}
             {selected === "custom" && (
               <option value="custom" disabled>
                 {chain}
@@ -184,6 +190,7 @@ function Header({
             className="sp-btn"
             id="detail"
             ref={control}
+            disabled={!enabled.length || !w.selected.length}
             aria-expanded={detail}
             aria-controls="more"
             onClick={() => {
@@ -201,10 +208,14 @@ function Header({
   )
 }
 
-export function TraceWorkspace({ dark }: { dark: boolean }) {
+function setHighlight(highlight?: number) {
+  if (useTracerUI.getState().highlight !== highlight) setTracerUI({ highlight })
+}
+
+export const TraceWorkspace = memo(function TraceWorkspace({ dark }: { dark: boolean }) {
   const generation = useTracerUI((s) => s.generation)
   return <TraceContent key={generation} dark={dark} />
-}
+})
 
 function TraceContent({ dark }: { dark: boolean }) {
   const w = useApp((s) => s.w)
@@ -215,7 +226,7 @@ function TraceContent({ dark }: { dark: boolean }) {
   const error = useApp((s) => s.error)
   const plotWidth = useApp((s) => s.plotWidth)
   const exporting = useApp((s) => s.modal === "export")
-  const root = useRef<HTMLElement>(null)
+  const { ref: root, onScroll: onRootScroll } = usePanelScroll<HTMLElement>("tracer-main", true)
   const tab = w.tracerTab ?? "estimates"
   const page = useMemo(() => pageColumns(w.selected, tab, w.tracerOffset), [w.selected, tab, w.tracerOffset])
   const multiple = w.selected.length > 1
@@ -226,7 +237,6 @@ function TraceContent({ dark }: { dark: boolean }) {
   const showDetail = (estimates || trace) && !multiple && !!w.detail
   const [expanded, setExpanded] = useState<Plot>()
   const [compact, setCompact] = useState(false)
-  const [highlight, setHighlight] = useState<number>()
   const active = useMemo(() => w.logs.flatMap((s, i) => (s.enabled ? [s.slot ?? i + 1] : [])), [w.logs])
   const independent = estimates && !multiple && w.tracerCombined === false && active.length > 1
   const views = useMemo(
@@ -238,7 +248,7 @@ function TraceContent({ dark }: { dark: boolean }) {
     () => (trace || estimates ? undefined : panelLayers(data, active)),
     [trace, estimates, data, active],
   )
-  useEffect(() => setHighlight(undefined), [view])
+  useEffect(() => () => setHighlight(undefined), [view])
   function linkChain(target: EventTarget) {
     const row =
       target instanceof Element
@@ -263,9 +273,15 @@ function TraceContent({ dark }: { dark: boolean }) {
     host.dataset.ready = "false"
     if (!ready) return
     const drawn = () => {
-      if (trace) return host.querySelectorAll(".ice-trace-row svg").length >= views.length
+      if (trace && multiple) {
+        const mounted = host.querySelectorAll(".tracer-multi article[data-mounted=true]")
+        return (
+          !!mounted.length && Array.from(mounted).every((node) => node.querySelector(".ice-trace-row svg"))
+        )
+      }
+      if (trace) return !!host.querySelector(".ice-trace-row svg")
       if (compare) return !!host.querySelector("#estimateComparison tbody [data-column]")
-      if (estimates) return !!host.querySelector("#density svg,#density .ice-empty")
+      if (estimates) return !!host.querySelector(".ice-density-plot svg,.ice-density-plot .ice-empty")
       return !!host.querySelector(".tracer-panel canvas,.tracer-panel svg[role=img],.tracer-matrix")
     }
     if (drawn()) {
@@ -280,7 +296,7 @@ function TraceContent({ dark }: { dark: boolean }) {
     })
     observer.observe(host, { subtree: true, childList: true })
     return () => observer.disconnect()
-  }, [ready, trace, compare, estimates, views, panels, expanded])
+  }, [ready, trace, compare, estimates, multiple, views, panels, expanded])
   const empty = (
     <div className="ice-empty sp-muted">
       {!active.length ? (
@@ -318,25 +334,17 @@ function TraceContent({ dark }: { dark: boolean }) {
       logs={w.logs}
       together={w.tracerCombined !== false}
       detail={!!w.detail}
+      snapshot={independent ? view : undefined}
     />
   )
-  const density = view ? <DensityPlot snapshot={view} highlight={highlight} /> : blank
+  const density = view ? <DensityPlot snapshot={view} showSummary={!independent} /> : blank
   const densityCard = (
     <article className="sp-card sp-chart sp-density" id="chart-density">
       <div className="sp-row sp-between sp-chart-head">
         <h2>Posterior density</h2>
         {view && <Expand plot="density" show={setExpanded} />}
       </div>
-      {!!view && estimates && view.chains.length > 1 && (
-        <div className="tracer-legend">
-          {view.chains.map((c) => (
-            <span key={c.slot} data-slot-id={c.slot} title={c.file} tabIndex={0}>
-              <span className="sp-dot" style={{ backgroundColor: chainColor(c.slot) }} />
-              Chain {c.slot}
-            </span>
-          ))}
-        </div>
-      )}
+      {!!view && estimates && view.chains.length > 1 && <ChainLegend chains={view.chains} />}
       <div className="sp-plot" id="density">
         {expanded !== "density" && density}
       </div>
@@ -376,6 +384,7 @@ function TraceContent({ dark }: { dark: boolean }) {
   return (
     <section
       ref={root}
+      onScroll={onRootScroll}
       className="sp-page ice-trace"
       id="trace"
       aria-labelledby="traceHeading"
@@ -428,23 +437,7 @@ function TraceContent({ dark }: { dark: boolean }) {
             ) : trace ? (
               multiple ? (
                 view ? (
-                  <div className="tracer-multi" tabIndex={0}>
-                    {views.map(
-                      (v, i) =>
-                        v && (
-                          <article key={page.names[i]} className="sp-card sp-chart">
-                            <h2>{page.names[i]}</h2>
-                            <div className="sp-plot ice-trace-plot">
-                              <TracePlot
-                                snapshot={v}
-                                group={i}
-                                measure={i === 0 && !exporting ? measure : undefined}
-                              />
-                            </div>
-                          </article>
-                        ),
-                    )}
-                  </div>
+                  <MultiTrace names={page.names} views={views} exporting={exporting} />
                 ) : (
                   empty
                 )
@@ -465,14 +458,19 @@ function TraceContent({ dark }: { dark: boolean }) {
                   </div>
                 </div>
               )
-            ) : panels && panelReady ? (
-              <TracePanels {...panels} names={page.names} dark={dark} joint={tab === "joint"} />
             ) : (
-              empty
+              <TracePanels
+                layers={panels?.layers ?? []}
+                omitted={panels?.omitted ?? 0}
+                names={page.names}
+                dark={dark}
+                joint={tab === "joint"}
+                fallback={empty}
+              />
             )}
           </section>
           {(showDetail || (trace && !multiple)) && (
-            <TraceDetails open={showDetail} snapshot={view} empty={blank} />
+            <TraceDetails open={showDetail} snapshot={view} empty={blank} samplingOnly={independent} />
           )}
         </section>
       </div>
@@ -494,3 +492,52 @@ function TraceContent({ dark }: { dark: boolean }) {
     </section>
   )
 }
+
+// Keep the page's scroll geometry, but allocate SVG paths and point probes
+// only for charts intersecting the viewport and one neighbouring chart.
+const MultiTrace = memo(function MultiTrace({
+  names,
+  views,
+  exporting,
+}: {
+  names: string[]
+  views: ReturnType<typeof snapshot>[]
+  exporting: boolean
+}) {
+  const { ref, onScroll, top, height } = usePanelScroll("trace-groups", true, true)
+  const itemHeight = Math.max(305, Math.floor((height - 10) / 2))
+  const stride = itemHeight + 10
+  const first = Math.max(0, Math.min(names.length - 1, Math.floor(top / stride)) - 1)
+  const last = Math.max(first + 1, Math.ceil((top + height) / stride) + 1)
+  return (
+    <div className="tracer-multi" tabIndex={0} ref={ref} onScroll={onScroll}>
+      {views.map((view, i) => {
+        const mounted = i >= first && i < last
+        return (
+          <article
+            key={names[i]}
+            className="sp-card sp-chart"
+            data-mounted={mounted}
+            style={{ flexBasis: itemHeight }}
+          >
+            <h2 title={names[i]} className="sp-ellipsis">
+              {names[i]}
+            </h2>
+            <div className="sp-plot ice-trace-plot">
+              {mounted &&
+                (view ? (
+                  <TracePlot
+                    snapshot={view}
+                    group={i}
+                    measure={i === first && !exporting ? measure : undefined}
+                  />
+                ) : (
+                  <p className="ice-empty sp-warning">No trace for this parameter.</p>
+                ))}
+            </div>
+          </article>
+        )
+      })}
+    </div>
+  )
+})

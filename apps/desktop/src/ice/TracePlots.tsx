@@ -10,7 +10,7 @@ import {
   type PointerEvent,
 } from "react"
 import { useApp } from "@/lib/store"
-import { lanePositions, useTracerUI } from "./TraceLayout"
+import { lanePositions, usePanelScroll, useTracerUI } from "./TraceLayout"
 import { useTraceBrush } from "./TraceZoom"
 import { drawingBudget } from "./traceZoom"
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
@@ -77,7 +77,9 @@ function observeRatio(measure: () => void) {
 interface Dot {
   x: number
   y: number
-  text: string
+  coordinate: number | string
+  value: number | string
+  burn?: boolean
   color: string
   slot?: number
 }
@@ -154,13 +156,23 @@ function Probe({ point, width }: { point: Dot; width: number }) {
   return (
     <output className="ice-point" hidden={!point} style={point.x > width / 2 ? { left: 3 } : { right: 3 }}>
       <span className="sp-dot" style={{ backgroundColor: point.color }} />
-      {point.text}
+      {point.slot == null ? "" : "Chain " + point.slot + " · "}
+      {typeof point.coordinate === "string"
+        ? (point.burn ? "Burn-in · " : "") + "State " + point.coordinate + " · " + point.value
+        : point.coordinate + " · Density " + point.value}
     </output>
   )
 }
 
 function path(points: Dot[]) {
-  return points.map(({ x, y }, i) => (i ? "L" : "M") + x.toFixed(2) + "," + y.toFixed(2)).join("")
+  // Preserve the renderer's 0.01 px resolution without allocating a second
+  // array of strings. Numeric readouts keep the original Rust point values.
+  let data = ""
+  for (let i = 0; i < points.length; i++) {
+    const { x, y } = points[i]
+    data += (i ? "L" : "M") + Math.round(x * 100) / 100 + "," + Math.round(y * 100) / 100
+  }
+  return data
 }
 
 function xLabels(ticks: Tick[], left: number, width: number, container: number) {
@@ -208,6 +220,7 @@ interface RowProps {
   y: ReturnType<typeof chainScale>
   labels: string[]
   compact: boolean
+  shade: boolean
 }
 
 function mapLines(
@@ -236,14 +249,10 @@ function mapLines(
           x: px(state),
           y: py(value),
           color,
-          slot,
-          text:
-            (snapshot.length > 1 ? "Chain " + slot + " · " : "") +
-            (burn ? "Burn-in · " : "") +
-            "State " +
-            state +
-            " · " +
-            (labels[value] ?? String(value)),
+          slot: snapshot.length > 1 ? slot : undefined,
+          coordinate: state,
+          value: labels[value] ?? value,
+          burn,
         }))
         points.push(...dots)
         segments.push({
@@ -281,6 +290,7 @@ const TraceRow = memo(function TraceRow({
   y,
   labels,
   compact,
+  shade,
 }: RowProps) {
   const { slot, workspace: view } = chain
   const color = chainColor(slot)
@@ -294,7 +304,7 @@ const TraceRow = memo(function TraceRow({
   const marks = useMemo(
     () => (
       <>
-        {!overlay && (
+        {shade && (
           <defs>
             <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
               <stop offset="0%" stopColor={color} stopOpacity=".14" />
@@ -312,8 +322,8 @@ const TraceRow = memo(function TraceRow({
             y2={height}
           />
         ))}
-        {y?.ticks.map((t) => (
-          <g key={t.exact} transform={"translate(0 " + (base - t.at * (height - 18)) + ")"}>
+        {y?.ticks.map((t, i) => (
+          <g key={i} transform={"translate(0 " + (base - t.at * (height - 18)) + ")"}>
             <line className="ice-grid" x1={left} x2={left + span} y1={0} y2={0} />
             <text className="ice-tick" x={left - 7} y={4} textAnchor="end">
               <title>{t.exact}</title>
@@ -352,7 +362,7 @@ const TraceRow = memo(function TraceRow({
                   <circle cx={single.x} cy={single.y} fill={color} r={2.4} />
                 ) : (
                   <>
-                    {!overlay && (
+                    {shade && (
                       <path
                         d={d + "L" + to + "," + base + "L" + from + "," + base + "Z"}
                         fill={"url(#" + id + ")"}
@@ -374,7 +384,7 @@ const TraceRow = memo(function TraceRow({
         ))}
       </>
     ),
-    [overlay, id, color, x, y, left, span, height, base, labels, mapping, showBurn],
+    [shade, id, color, x, y, left, span, height, base, labels, mapping, showBurn],
   )
   return (
     <div
@@ -433,6 +443,35 @@ const TraceRow = memo(function TraceRow({
   )
 })
 
+export const ChainLegend = memo(function ChainLegend({ chains, group }: { chains: Chain[]; group?: number }) {
+  const overlay = group != null
+  const { ref, onScroll } = usePanelScroll(overlay ? "overlay-legend-" + group : "density-legend", true)
+  return (
+    <div
+      ref={ref}
+      onScroll={onScroll}
+      className={overlay ? "tracer-legend tracer-overlay-legend" : "tracer-legend"}
+    >
+      {chains.map((c) => (
+        <span key={c.slot} data-slot-id={c.slot} title={chainTitle(c)} tabIndex={0}>
+          <svg aria-hidden width={20} height={8}>
+            <line
+              x1={0}
+              y1={4}
+              x2={20}
+              y2={4}
+              stroke={chainColor(c.slot)}
+              strokeWidth={2.5}
+              strokeDasharray={chainDash(c.slot)}
+            />
+          </svg>
+          Chain {c.slot}
+        </span>
+      ))}
+    </div>
+  )
+})
+
 export const TracePlot = memo(function TracePlot({
   snapshot,
   measure,
@@ -451,16 +490,36 @@ export const TracePlot = memo(function TracePlot({
   const scrollKey = "lanes-" + group
   const [scroll, setScroll] = useState(() => lanePositions.get(scrollKey) ?? 0)
   const y = useMemo(() => chainScale(snapshot, showBurn, overlay), [snapshot, showBurn, overlay])
+  // Most labels share the same gutter. Keeping it stable across parameters
+  // lets the common state axis and its vertical grid survive a selection.
   const tickChars = Math.max(
-    1,
+    6,
     ...(y?.ticks.map((t) => (snapshot.labels.length ? Math.min(t.label.length, 9) : t.label.length)) ?? []),
   )
   const compact = width < 380
   const left = (overlay ? 0 : compact ? 62 : 84) + tickChars * 7 + 12
   const span = Math.max(1, width - left - 17)
-  const x = useMemo(() => stateAxis(stateMin, stateMax, span), [stateMin, stateMax, span])
+  const x = useMemo(() => {
+    const axis = stateAxis(stateMin, stateMax, span)
+    // Chains often share integer state labels. Convert each exact BigInt
+    // coordinate once, with a fixed cap for non-overlapping grids.
+    const positions = new Map<string, number>()
+    return {
+      ...axis,
+      position: (state: string) => {
+        const known = positions.get(state)
+        if (known != null) return known
+        const at = axis.position(state)
+        if (positions.size < 4096) positions.set(state, at)
+        return at
+      },
+    }
+  }, [stateMin, stateMax, span])
   const brush = useTraceBrush([stateMin, stateMax], left, span)
   const count = overlay ? 1 : chains.length
+  // A second filled SVG path repeats every vertex and makes narrow lanes
+  // harder to distinguish. Keep the full-resolution stroke at all sizes.
+  const shade = !overlay && count <= 4
   // The compact 768px workspace has 261 CSS pixels for four lanes after
   // opening Detail. Divide its measured height exactly, including fractions.
   const rowHeight = Math.max(count <= 4 ? 58 : 78, height / count)
@@ -503,7 +562,7 @@ export const TracePlot = memo(function TracePlot({
               .map((chain, i) => (
                 <TraceRow
                   key={chain.slot}
-                  {...{ chain, width, left, span, x, y, compact, showBurn }}
+                  {...{ chain, width, left, span, x, y, compact, showBurn, shade }}
                   overlay={overlay ? chains : undefined}
                   labels={snapshot.labels}
                   row={first + i}
@@ -513,16 +572,7 @@ export const TracePlot = memo(function TracePlot({
           <div ref={brush.overlay} className="tracer-brush" hidden />
         </div>
       </div>
-      {overlay && (
-        <div className="tracer-legend tracer-overlay-legend">
-          {chains.map((c) => (
-            <span key={c.slot} data-slot-id={c.slot} title={chainTitle(c)}>
-              <span className="sp-dot" style={{ backgroundColor: chainColor(c.slot) }} />
-              Chain {c.slot}
-            </span>
-          ))}
-        </div>
-      )}
+      {overlay && <ChainLegend chains={chains} group={group} />}
       <svg
         className="ice-axis"
         width={width}
@@ -530,8 +580,8 @@ export const TracePlot = memo(function TracePlot({
         role="img"
         aria-label={x.caption + " · " + stateMin + " to " + stateMax}
       >
-        {xLabels(x.ticks, left, span, width).map((t) => (
-          <text key={t.exact} x={t.center} y={17} textAnchor="middle">
+        {xLabels(x.ticks, left, span, width).map((t, i) => (
+          <text key={i} x={t.center} y={17} textAnchor="middle">
             <title>{t.exact}</title>
             {t.label}
           </text>
@@ -549,7 +599,7 @@ export const TracePlot = memo(function TracePlot({
   )
 })
 
-function densityMap(snapshot: Snapshot, width: number, height: number) {
+function densityMap(snapshot: Snapshot, width: number, height: number, showSummary: boolean) {
   const xBounds = extent(),
     yBounds = extent()
   for (const { workspace } of snapshot.chains)
@@ -559,7 +609,7 @@ function densityMap(snapshot: Snapshot, width: number, height: number) {
     }
   if (!xBounds.domain() || width < 1 || height < 1) return
   yBounds.include(0)
-  const { mean, hpd95 } = snapshot.summary
+  const { mean, hpd95 } = showSummary ? snapshot.summary : { mean: null, hpd95: null }
   xBounds.include(mean)
   if (hpd95) for (const v of hpd95) xBounds.include(v)
   const y = valueAxis(yBounds.domain()!, Math.max(2, Math.floor((height - 70) / 60)))
@@ -579,16 +629,20 @@ function densityMap(snapshot: Snapshot, width: number, height: number) {
       y: py(b),
       color,
       slot,
-      text: "Chain " + slot + " · " + a + " · Density " + b,
+      coordinate: a,
+      value: b,
     }))
     points.push(...dots)
+    const d = path(dots)
     return [
       {
         slot,
         color,
-        d: path(dots),
-        from: dots[0].x,
-        to: dots[dots.length - 1].x,
+        d,
+        fill:
+          snapshot.chains.length <= 4
+            ? d + "L" + dots[dots.length - 1].x + "," + bottom + "L" + dots[0].x + "," + bottom + "Z"
+            : undefined,
         method: workspace.density_method,
       },
     ]
@@ -599,14 +653,18 @@ function densityMap(snapshot: Snapshot, width: number, height: number) {
 const noPoints: Dot[] = []
 export const DensityPlot = memo(function DensityPlot({
   snapshot,
-  highlight,
+  showSummary = true,
 }: {
   snapshot: Snapshot
-  highlight?: number
+  showSummary?: boolean
 }) {
+  const highlight = useTracerUI((s) => s.highlight)
   const { element, width, height } = useBox()
   const { unit, summary, chains } = snapshot
-  const map = useMemo(() => densityMap(snapshot, width, height), [snapshot, width, height])
+  const map = useMemo(
+    () => densityMap(snapshot, width, height, showSummary),
+    [snapshot, width, height, showSummary],
+  )
   const { active, events } = useProbe(map?.points ?? noPoints)
   const focus = active?.slot ?? highlight
   const missing = chains.filter((c) => !c.workspace.density.length)
@@ -616,14 +674,14 @@ export const DensityPlot = memo(function DensityPlot({
   const plot = useMemo(() => {
     if (!map) return null
     const { left, span, top, bottom, x, y, px, curves } = map
-    const { mean, hpd95 } = summary
+    const { mean, hpd95 } = showSummary ? summary : { mean: null, hpd95: null }
     const markers = hpd95?.map(px)
     return (
       <>
-        {y.ticks.map((t) => {
+        {y.ticks.map((t, i) => {
           const row = bottom - t.at * (bottom - top)
           return (
-            <g key={t.exact}>
+            <g key={i}>
               <line x1={left} x2={left + span} y1={row} y2={row} className="ice-grid" />
               <text x={left - 7} y={row + 4} className="ice-tick" textAnchor="end">
                 <title>{t.exact}</title>
@@ -632,14 +690,10 @@ export const DensityPlot = memo(function DensityPlot({
             </g>
           )
         })}
-        {curves.map(({ d, color, from, to, slot, method }) => (
+        {curves.map(({ d, color, fill, slot, method }) => (
           <g key={slot} data-slot-id={slot} data-highlight={focus == null ? undefined : focus === slot}>
             <title>{"Chain " + slot + " · " + method}</title>
-            <path
-              d={d + "L" + to + "," + bottom + "L" + from + "," + bottom + "Z"}
-              fill={color}
-              fillOpacity={curves.length > 6 ? 0.025 : 0.082}
-            />
+            {fill && <path d={fill} fill={color} fillOpacity={0.082} />}
             <path
               d={d}
               stroke={color}
@@ -687,8 +741,8 @@ export const DensityPlot = memo(function DensityPlot({
             </text>
           </g>
         )}
-        {xLabels(x.ticks, left, span, width).map((t) => (
-          <text key={t.exact} x={t.center} y={height - 23} textAnchor="middle" className="ice-tick">
+        {xLabels(x.ticks, left, span, width).map((t, i) => (
+          <text key={i} x={t.center} y={height - 23} textAnchor="middle" className="ice-tick">
             <title>{t.exact}</title>
             {t.label}
           </text>
@@ -698,7 +752,7 @@ export const DensityPlot = memo(function DensityPlot({
         </text>
       </>
     )
-  }, [map, summary, width, height, unit, focus])
+  }, [map, summary, width, height, unit, focus, showSummary])
   return (
     <div className="ice-density-plot" ref={element}>
       {map ? (

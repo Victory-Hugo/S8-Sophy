@@ -14,7 +14,16 @@
 | 标签页 | [TracePanel.java L64–96](https://github.com/beast-dev/tracer/blob/317428c64bd6f59f0dde5456edf5a8824b32f3bc/src/tracer/traces/TracePanel.java#L64-L96) 四个面板共享选择。 | 顺序和英文名保持一致，首次显示 Estimates。切换时保留文件和所有已选参数。 |
 | Estimates | [SummaryStatisticsPanel.java L114–181](https://github.com/beast-dev/tracer/blob/317428c64bd6f59f0dde5456edf5a8824b32f3bc/src/tracer/traces/SummaryStatisticsPanel.java#L114-L181) 单条轨迹展示统计摘要和频数图，多条显示区间图。 | 单参数使用 Rust 后验密度、均值和 95% HPD，Detail 展开逐链信息。多参数用同轴区间图和比较表，逐链轨迹保留在 Trace。 |
 | Marginal Density | [ContinuousDensityPanel.java L52–125](https://github.com/beast-dev/tracer/blob/317428c64bd6f59f0dde5456edf5a8824b32f3bc/src/tracer/traces/ContinuousDensityPanel.java#L52-L125) Display 可选择 KDE、Histogram、Violin 等图形。 | 保留绘图方式和图例，所有密度点、频数及区间来自 Rust。 |
+| 离散分布 | [DensityPanel.java L66–84](https://github.com/beast-dev/tracer/blob/317428c64bd6f59f0dde5456edf5a8824b32f3bc/src/tracer/traces/DensityPanel.java#L66-L84) 按首列选择连续或离散界面。[DiscreteDensityPanel.java L141–216](https://github.com/beast-dev/tracer/blob/317428c64bd6f59f0dde5456edf5a8824b32f3bc/src/tracer/traces/DiscreteDensityPanel.java#L141-L216) 检查各列类型和分类标签，离散参数画频率图。 | 混选类型时保留全部选择，Distribution group 切换连续密度和每个离散参数的频率图。逐链查看频率时，同一类别按名称对齐，各链概率沿用 Rust 原值。 |
 | Joint-Marginal | [JointDensityPanel.java L71–103](https://github.com/beast-dev/tracer/blob/317428c64bd6f59f0dde5456edf5a8824b32f3bc/src/tracer/traces/JointDensityPanel.java#L71-L103) 两条连续轨迹显示散点，更多轨迹显示矩阵，离散数据有独立分支。 | 两参数显示联合散点，更多数字参数使用相关矩阵，逐链切换。只绘制 Rust 返回的相关系数，保留缺失和未定义状态。 |
 | Trace | [RawTracePanel.java L56–75](https://github.com/beast-dev/tracer/blob/317428c64bd6f59f0dde5456edf5a8824b32f3bc/src/tracer/traces/RawTracePanel.java#L56-L75) 原版可显示 Burn-in，叠加多条折线。 | 保留 Sophy 分行、链标识、断点、状态精确读数和展开查看，提供叠加与状态范围缩放。缩放只影响图形。 |
 
 原版代码仅用于行为对照。Sophy 的界面使用 React 实现，所有统计量均来自共享 Rust 引擎。此表说明设计依据和差异，不作为验收通过记录。
+
+## 查看大量参数
+
+- 选择依照当前排序和筛选后的行顺序。清空搜索时，已选行会回到列表视区。按 Esc 可取消正在进行的拖选，鼠标松开前不会提交后验分析。
+- 多选 Estimates 使用完整参数索引。Marginal Density 和 Trace 每组最多八个参数，Joint-Marginal 每组最多十六个参数。末组不足三个参数时与前一组少量重叠，以便仍可读取相关矩阵。分组只改变绘图范围，所有选中项继续保留。
+- 逐链选择时，Estimates 显示单独的估计表，Detail 打开采样信息。左侧 Mean 汇总启用文件，ESS 是可计算时各链 ESS 之和。切换文件或调整 Burn-in 后，以 Rust 返回的新值为准。
+- 轨迹行和参数行按可见区挂载。超过四条链时省去曲线下方的填色层，保留相同采样点、断点、Burn-in 标记和逐链线型。所有横轴标签水平显示，过密时省略部分刻度，悬停或键盘可读取精确坐标。
+- 图表缩放、图例开关、筛选和各表滚动位置只在当前窗口保留。切换项目或计算主机会清空这些临时状态。存入本地偏好的仅有分隔条位置和列宽。

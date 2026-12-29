@@ -198,12 +198,10 @@
   color: var(--sp-muted);
 }
 .sp-app .tracer-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   white-space: nowrap;
-}
-.sp-app .tracer-legend .sp-dot {
-  width: 7px;
-  height: 7px;
-  margin-right: 5px;
 }
 .sp-app .tracer-panel,
 .sp-app .tracer-compare {
@@ -518,4 +516,33 @@
 .sp-app .tracer-matrix th[scope="col"] .tracer-name,
 .sp-app .tracer-matrix .sp-row {
   max-width: 100%;
+}
+.sp-app .ice-trace .sp-chart,
+.sp-app .ice-trace .sp-summary,
+.sp-app .ice-trace .sp-detail,
+.sp-app .ice-trace .sp-plot,
+.sp-app .ice-trace .ice-trace-row,
+.sp-app .ice-trace .sp-scroller {
+  contain: layout paint;
+}
+.sp-app .ice-trace .sp-more[aria-hidden="true"] {
+  content-visibility: hidden;
+}
+.sp-app .ice-params .sp-param-list[data-selecting="true"] .sp-param[aria-selected="false"]:hover {
+  background: transparent;
+}
+.sp-app .tracer-panel .sp-chart-head > .sp-row {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.sp-app .tracer-panel .tracer-distribution-group {
+  max-width: 195px;
+  text-overflow: ellipsis;
+}
+.sp-app .tracer-trace-controls button.ice-text-button {
+  min-width: 0;
+  max-width: min(360px, 62%);
+}
+.sp-app .tracer-range > span {
+  overflow-wrap: anywhere;
 }
