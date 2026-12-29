@@ -9,8 +9,10 @@ import math
 import os
 import subprocess
 import sys
+import traceback
 from collections import Counter
 from copy import deepcopy
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -27,6 +29,17 @@ SCALARS = ("count", "mean", "median", "sd", "mcse", "hpd95", "ess")
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def validator_runtime():
+    packages = {}
+    for package in ("jsonschema", "jsonschema-specifications", "referencing", "rpds-py", "attrs"):
+        try:
+            packages[package] = version(package)
+        except PackageNotFoundError:
+            pass
+    return {"python": sys.version.split()[0], "isolated": bool(sys.flags.isolated),
+            "draft": DRAFT, "packages": packages}
 
 
 def unique(items):
@@ -81,6 +94,7 @@ class Audit:
         self.results = {}
         self.report = {
             "status": "FAIL",
+            "runtime": validator_runtime(),
             "checks": self.counts,
             "commands": self.calls,
             "examples": {},
@@ -99,6 +113,7 @@ class Audit:
         self.report["executable_sha256"] = digest(self.exe)
         self.report["input_sha256"] = {str(p): digest(p) for p in sorted(set(inputs))}
         for path in files:
+            self.report["checking_schema"] = path.name
             name = path.name.removesuffix("-v1.schema.json")
             doc = load(path)
             require(doc["$schema"] == DRAFT, f"wrong draft in {path}")
@@ -106,6 +121,7 @@ class Audit:
             Draft202012Validator.check_schema(doc)
             self.validators[name] = Draft202012Validator(doc)
             self.counts["meta_schema"] += 1
+        del self.report["checking_schema"]
         require(set(self.validators) == {"request", "progress", "timings", "result"},
                 "missing or unexpected v1 schema")
         doc = self.validators["result"].schema
@@ -956,6 +972,12 @@ def main():
     try:
         audit.run()
     except Exception as exc:
+        # Keep a replayable frame sequence without exporting host paths or
+        # including fixture values and file content in the stack trace.
+        audit.report["stack"] = [
+            [Path(frame.filename).name, frame.name, frame.lineno]
+            for frame in traceback.extract_tb(exc.__traceback__)
+        ]
         detail = str(exc).replace(str(ROOT), ".").replace(str(Path.home()), "~")
         audit.report["error"] = f"{type(exc).__name__}: {detail}"
         print(audit.report["error"], file=sys.stderr)

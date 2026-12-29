@@ -333,8 +333,12 @@ def engineering(head,env):
             require(req in known,'unknown host requirement '+req)
             mapping[req].append(r)
     schema=passed(E/'schemas/summary.json')
+    validator=schema['runtime']
+    require(validator['isolated'] and validator['packages']['jsonschema']
+            and validator['draft']=='https://json-schema.org/draft/2020-12/schema'
+            and schema['checks']['meta_schema']==4,'schema validator and draft')
     require(schema['executable_sha256']==env['cli']['sha256'] and len(schema['examples'])==7
-            and len(schema['commands'])>=54,'schemas')
+            and len(schema['commands'])>=122,'schemas')
     for p,h in schema['input_sha256'].items():ref(p,h)
     fig=passed(E/'figures/summary.json')
     require(fig['executable_sha256']==env['cli']['sha256'] and fig['cases']==len(fig['results'])>=39

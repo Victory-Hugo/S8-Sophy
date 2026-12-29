@@ -133,7 +133,10 @@ def stage_list(a):
     run('kit',400,PY,KIT/'tools/check_kit.py')
     run('platform',6100,'bash','tools/offline.sh','--desktop','--out',E/'platform.json')
     test('licenses-linux',1650,'dependency_licenses','--out',E/'licenses-linux')
-    test('schemas',1350,'check_schemas','--exe',CLI,'--out',E/'schemas')
+    # Use the host's isolated Draft 2020-12 verifier, independent of the
+    # active environment and the Python adapters for other test programs.
+    run('schemas',1350,'/usr/bin/python3','-I','-B','tools/check_schemas.py',
+        '--exe',CLI,'--out',E/'schemas')
     test('host',1800,'host_checks','--exe',CLI,'--out',E/'host')
     test('pty-smoke',600,'pty_smoke',CLI,env=pyte)
     test('pty-live',850,'pty_live',CLI)
