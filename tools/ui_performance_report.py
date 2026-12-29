@@ -129,7 +129,9 @@ def sweeps(paths):
             assert first[key] == second[key], 'different displayed results or inputs'
         burn = first['removed_per_file']
         assert burn not in result and first['parameters'] == 77 and first['scalar_or_interval_fields'] == 77*52
-        result[burn] = dict(parameters=77, fields=77*52, matching_sha256=first['summaries_sha256'])
+        assert second['extended_fields'] == 77*6
+        result[burn] = dict(parameters=77, fields=77*52, matching_sha256=first['summaries_sha256'],
+                            extended_fields=second['extended_fields'], extended_sha256=second['extended_sha256'])
     assert set(result) == {740, 0}
     return result
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from ui_performance import CHAIN_FIELDS, Display, hash_json, io_audit, point, prepare, sha, sophy
+from ui_performance import CHAIN_FIELDS, Display, exact, hash_json, io_audit, point, prepare, sha, sophy
 from ui_performance_numbers import invoke
 
 
@@ -49,6 +49,27 @@ def select_row(ui, display, name, index):
     raise TimeoutError(f'selection at index {index}')
 
 
+def check_extended(ui, summary):
+    """The new estimates view also exposes pooled and parameter-list fields."""
+    ui.app.wait("!document.querySelector('#count button[aria-label=\"Cancel ESS index\"]')", 30)
+    values, indexed = ui.app.eval("""[
+        ['median', 'sd', 'mcse', 'rhatValue'].map(id=>document.getElementById(id).dataset.value),
+        ['mean', 'ess'].map(key=>{
+            const row=document.querySelector('#parameterList .sp-param[aria-selected=true]');
+            return row.querySelector('[data-'+key+']')?.dataset[key]??null;
+        })
+    ]""")
+    expected = [summary[key] for key in ('median', 'sd', 'mcse', 'rhat', 'mean', 'ess')]
+    for value, reference in zip(values, expected[:4], strict=True):
+        exact(value, reference)
+    for value, reference in zip(indexed, expected[4:], strict=True):
+        if reference is None:
+            assert value is None
+        else:
+            exact(value, reference)
+    return expected
+
+
 def run(args):
     if not __debug__:
         raise RuntimeError('Assertions must be enabled')
@@ -68,20 +89,26 @@ def run(args):
                     # Each visible result must match all unrounded summaries and
                     # all fields in all seven per-chain rows before advancing.
                     memory = [dict(columns=0, **ui.memory())]
+                    extended = []
                     for index, name in enumerate(names):
-                        if index not in ui.expected:
+                        if ui.after or index not in ui.expected:
                             rows = invoke(args.cli, paths, name, burn, 512)
                             summary = rows[0]['workspace']['summary']
                             ui.expected[index] = dict(
                                 summary=[summary[k] for k in ('mean', 'hpd95', 'ess')],
                                 chains=[[r[k] for k in CHAIN_FIELDS] for r in rows])
                         select_row(ui, display, name, index)
+                        if ui.after:
+                            extended.append(check_extended(ui, summary))
                         if (index+1) % 10 == 0 or index == len(names)-1:
                             memory.append(dict(columns=index+1, **ui.memory()))
                             print(burn, index+1, 'visible selections compared')
                     data['groups'].append(dict(removed_per_file=burn, source_sha256=info['source_sha256'],
                         parameters=len(names), scalar_or_interval_fields=(3+7*len(CHAIN_FIELDS))*len(names),
                         summaries_sha256=hash_json(ui.expected), memory=memory))
+                    if ui.after:
+                        data['groups'][-1].update(extended_fields=sum(map(len, extended)),
+                                                  extended_sha256=hash_json(extended))
     data['finished'] = io_audit.now()
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('x') as stream:
