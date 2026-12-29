@@ -32,10 +32,12 @@ sophy trace run1.log run2.log --column rate --column height \
 
 - 重复 `--column NAME` 可指定输出顺序。`--tag a,b` 在 FX 口径按首文件中列的次序排列。不同文件先按名字重排，缺所选列时停止。`--independent` 允许异构日志分别汇报。目录搭配 `--recursive` 按文件名字典序递归查找 `.log`、`.txt`、`.p`、`.log.gz`、`.txt.gz`。X 默认递归，只查找 `.log` 和 `.p`。
 - `--until-state S` 包含原始状态不大于 S 的记录。按链设置 `--chain-burnin ID:states:N`、`ID:samples:N` 或 `ID:percent:N` 会覆盖全局烧入。`--burnin-samples N` 跳过 N 条记录，`--burnin-percent P` 跳过记录总数乘 P% 后向下取整的条数。超过可用记录时停止。
-- X 和 Tracer 的 `--burnin-states B` 跳过 `floor(B/采样步长)` 条，即使初始状态非零也如此。X 完整报告与 Tracer 默认以末状态的十分之一作为烧入状态数，X 短报告默认为 0。Sophy 和 FX 默认舍弃前 10% 记录，显式状态阈值则保留从首个 `state ≥ B` 开始的记录。FX 原版 `-b` 表示百分比。
+- 等步长日志在 X 和 Tracer 模式下使用 `--burnin-states B` 跳过 `floor(B/采样步长)` 条，即使初始状态非零也如此。X 完整报告与 Tracer 默认以末状态的十分之一作为烧入状态数，X 短报告默认为 0。Sophy 和 FX 默认舍弃前 10% 记录，显式状态阈值则保留从首个 `state ≥ B` 开始的记录。FX 原版 `-b` 表示百分比。
+- 检出同时含有 `numMuts` 和 `likelihood_really_logG` 的 Delphy 日志时支持严格递增的不等间隔状态。若间隔改变，所有模式都从首个 `state ≥ B` 开始，`initial_step` 只表示首次间隔，`input_step` 和 `step_states` 为空，ACT 的单位为保留记录数。常规日志若状态回退、重复或改变步长，请先拆分和检查。
+- `--rename 'theta=Posterior scale,beta=Rate'` 可修改摘要、表格和图中显示的参数名。选择列、覆盖类型、筛选、计算边际似然时都用原始名称。改名行的 JSON 字段 `source_column` 保留来源。名称不得为空白、控制字符、重复名称或 `state`、`sample`、`chain`、`index` 等保留名。
 - 先去除烧入，再从第一个保留值开始每 `--thin N` 条取一条，最后对每条链采用相同的 `--filter`。分号连接的条件同时成立才保留，类别用竖线列举，范围 `a..b` 包含端点，任一端可留空。筛选可引用未展示的列。`--raw-trace` 导出所选列的原始文字值，`--selected-trace` 只导出实际保留值。两者均带链号、从 0 开始的原行索引和精确原始状态。
 - `--types` 可指定 `real`、`integer`、`categorical`、`boolean`、`time`、`auto`。含空格的类别需在输入中按字段保存。仅有数字的标签如 `001` 请显式声明 `categorical`，避免数值化丢失前导零。整数列限制在 ±(2⁵³−1) 以内。日期列接受十进制年份或 `YYYY-MM-DD`，公历 1 月 1 日为整数年，闰年分母为 366。
-- 空字段、`?`、`NA`、`NaN`、`Inf` 等按缺失处理。默认按列排除缺失，联合图仅保留成对有效值。`--missing error` 要求所选参数无缺失。`retained` 是筛选后行数，`count` 是该参数有限值个数，`missing` 是二者之差。`removed` 只计烧入。`first_state` 和 `last_state` 记录选择边界，超出 64 位的整数以十进制字符串保留。
+- 空字段、`?`、`NA`、`NaN`、`Inf` 等按缺失处理。有缺失时，JSON 的 `missing_reasons` 分列空缺、NaN、正无穷和负无穷的次数。科学计数法可用于精确整型状态及实数列，超出浮点范围的数字字面量会报告行号。默认按列排除缺失，联合图仅保留成对有效值。`--missing error` 要求所选参数无缺失。`retained` 是筛选后行数，`count` 是该参数有限值个数，`missing` 是二者之差。`removed` 只计烧入。`first_state` 和 `last_state` 记录选择边界，超出 64 位的整数以十进制字符串保留。
 - `--threads N` 限制并行数。`--column-batch N` 对匹配列的纯摘要分批重读，保留完整时序和排序精度。此时不要请求 PDF、SVG 或面板数据。内存不足时优先减少所选列，必要时调小列批次或增大 `--memory-limit`。分批过程中请保持输入不变。
 
 ## 统计量和诊断

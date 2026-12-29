@@ -73,3 +73,27 @@ xvfb-run -a references/jdk-21*/bin/java \
 ## Rust 调用
 
 应用统一使用 `sophy_service::run(&Request, &Context, &mut dyn Write)`。`sophy_trace` 提供 `SPECS`、`run`、`summarize`、`marginal`、`bootstrap_indices` 和 `diagnostics`。统计库既不操作终端，也不依赖 TUI、CLI 或未来 GUI。已选择的各链用 `&[&[f64]]` 传给 `diagnostics`，第二个参数显式控制是否截取等长前缀。单链传统时序统计使用直接求和。现代多链 ESS 对长链和较深滞后使用补零傅里叶变换，零填充至少为每个分裂序列长度的两倍，逆变换按长度归一，保持各链边界。
+
+## 发行版操作入口复核
+
+[不可达、禁用与平台限定项](trace-unreachable.tsv)逐项给出源码位置、验证方法和其他入口检索结果。每次执行 `trace_check.py` 都会对发行包中全部 181 个 `tracer.*` 类运行 `javap -p -c`，结果见 `jar-all.out`。方法声明数和实际调用次数分列保存在 `jar-entries.tsv`。阳性对照 `getAddBayesianSkylineAction` 有两处调用。另查启动器清单、所有 main 方法和服务注册，并通过独立进程执行 TracerApp.main 和两个 InstantiableTracerApp 启动接口。该检查范围为正式发行包可达操作，不含外部程序通过反射任意调用私有方法的行为。
+
+下表每列编码按 `empty`、`single`、`paired`、`temporal`、`multiple`、`combined`、`removed`、`constant.window` 排列。前七项是主窗口的空状态、单列、双列、创建时间窗口后、选择两个文件、选择合并行、移除一个文件后。最后一项是独立时间窗口。1 表示启用，0 表示禁用，短横线表示该菜单没有此项。原始记录见 `ui/ui.tsv` 和 `release/analysis.tsv` 的 `kind=menu` 行。
+
+| 操作 | 观察到的状态 |
+|---|---|
+| New、Print、Exit、Copy、Preferences、About、Help、Website | 11111111 |
+| Import | 1111111- |
+| Reload | 0111101- |
+| Export Data Table、Export PDF | 01111111 |
+| Export Raw Data | 01111110 |
+| Page Setup | 10000001 |
+| Cut、Paste、Delete、Select All、Find | 00000000 |
+| Demographic、Bayesian Skyline、GMRF Skyride、Conditional Posterior | 01111110 |
+| SkyGrid、Lineages Through Time | 0111111- |
+| Create Temporal Analysis | 01101110 |
+| Add Demographic、Add Bayesian Skyline、Add Time Density | 00011110 |
+
+菜单是否启用和操作是否成功需要各自核对。多选两个文件时，人口史、Skyline、Skyride 和 SkyGrid 在点击后提示仅可选择一个追踪集合。Lineages 和 Time Density 给出相同警告后仍会继续弹出配置窗口。条件筛选多选时拒绝，选择合并行时提示将作用于所有文件。驱动记录并取消这些对话框，等待事件完全退出后再测试下一项。
+
+参数名只有单一集合选中时可编辑。文件烧入可修改，合并行烧入不可编辑。单独的 `rename` 进程修改第一个参数名，保存改名后的原始模型和未舍入统计量。原版频率面板刷新曾在索引 -1 处抛出异常，见 `rename.out`。Sophy 使用原名计算、按新名称导出。合成的 `ui.log` 有 90 行，末状态 89000。嵌入入口虽在读文件前指定了 2500 状态烧入，加载后实际烧入为 8900 状态，即丢弃 8 行，和直接传入路径启动一致。数值对照以实际保留行为准。Sophy 显式传入 `--burnin-states 2500` 时在此日志上丢弃 2 行。

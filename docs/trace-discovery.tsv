@@ -209,3 +209,7 @@ UP-TRACER-TRAIT	tracer	Analysis / Trait Through Time	317428c64bd6f59f0dde5456edf
 UP-TRACER-JOINT-ACROSS	tracer	Joint-Marginal / one parameter in two files	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java:152-188	以原始状态配对并保留两份原始行号
 UP-TRACER-JOINT-GRID-ACROSS	tracer	Joint-Marginal / multiple parameters and files	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/GridJointDensityPanel.java:135-219	按文件和参数标记交叉矩阵，逐格用共同原始状态计算
 UP-TRACER-JOINT-ALL	tracer	Joint-Marginal / uncheck Sample only	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java:205-235	关闭 ESS 显示抽样，仍受终端预览宽度限制，精确导出不变
+UP-TRACER-RENAME	tracer	Estimates / editable parameter name	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/TracerFrame.java:1829-1845	输入名用于筛选，显示名写入报告及图表。原版改名后频率面板可能索引越界
+UP-TRACER-ARGV	tracer	TracerApp.main(String[] logFiles)	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/TracerApp.java:151-160	按默认烧入导入并分析原始样本
+UP-TRACER-EMBEDDED	tracer	InstantiableTracerApp.loadNonExitingTracerInstance	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/InstantiableTracerApp.java:169-173,196-198	复验原版重置后的默认统计量。显式烧入由 Sophy 独立接受
+UP-TRACER-EMBEDDED-EXIT	tracer	InstantiableTracerApp.loadExitingTracerInstance	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/InstantiableTracerApp.java:169-173,188-190	复验原版重置后的默认统计量。退出进程由宿主负责
