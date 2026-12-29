@@ -153,6 +153,9 @@ export function quickSpecs(w: Workspace): string[] {
         : ["reference", "block-size", "fixed-topology", "compact-clades", "low-memory"]
     case "Combine":
       return [
+        "discover",
+        "particle-dir",
+        "particles",
         "renumber",
         "renumber-step",
         "keep-states",
@@ -190,12 +193,14 @@ export function setField(values: Options, key: string, value: string) {
     ["independent", "common-prefix"],
     ["renumber", "renumber-step", "keep-states", "fx-gui-renumber"],
     ["resample", "include-every"],
+    ["discover", "particle-dir"],
     ["hpd2d", "no-hpd2d"],
     ["mapping", "audit"],
     ["fixed-topology", "external"],
   ]) {
     if (group.includes(key)) for (const other of group) delete next[other]
   }
+  if (key === "discover") delete next.particles
   next[key] = value
   return next
 }

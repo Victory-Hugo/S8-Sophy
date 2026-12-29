@@ -32,8 +32,10 @@ const chainFields = {
 function lines(parameter: Row, mode: string): Series[] {
   const trace = rows(parameter.chains)
   if (mode === "trace")
-    return trace.map((c) => ({
+    return trace.map((c, i) => ({
       name: "Chain " + c.chain,
+      chainContrast: trace.length > 1,
+      traceIndex: i,
       data: Array.isArray(c.preview) ? c.preview : [],
     }))
   const history = rows(parameter.history)
@@ -41,6 +43,8 @@ function lines(parameter: Row, mode: string): Series[] {
   if (mode === "ess")
     return trace.map((c, i) => ({
       name: "Chain " + c.chain + " · ESS",
+      chainContrast: trace.length > 1,
+      traceIndex: i,
       data: history.map((point) => [point.state, Array.isArray(point.ess) ? point.ess[i] : null]),
     }))
   return [

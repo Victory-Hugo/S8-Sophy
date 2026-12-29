@@ -100,8 +100,8 @@ export function DataTable({ data, labels, name = "Result", limit = 80, onSelect 
             {visible.map((row, i) => (
               <tr key={i} className="clickable" onClick={() => (onSelect ?? setInspect)(row)}>
                 {fields.map((key) => (
-                  <td key={key} data-field={key} title={display(row[key], false)}>
-                    {display(row[key])}
+                  <td key={key} data-field={key} title={display(row[key], false, key)}>
+                    {display(row[key], true, key)}
                   </td>
                 ))}
                 <td>
@@ -140,8 +140,8 @@ export function Metrics({
       {Object.entries(labels).map(([key, label]) => (
         <span key={key}>
           {label}{" "}
-          <b data-field={key} title={display(record[key], false)}>
-            {display(record[key])}
+          <b data-field={key} title={display(record[key], false, key)}>
+            {display(record[key], true, key)}
           </b>
         </span>
       ))}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "action": "combine",
+  "inputs": [
+    "tests/fixtures/inputs/burn15.log",
+    "tests/fixtures/inputs/burn100.log"
+  ],
+  "compat": "beastx",
+  "burnin": {
+    "percent": 10
+  },
+  "format": "json",
+  "threads": 1,
+  "options": {
+    "preview": "true"
+  }
+}

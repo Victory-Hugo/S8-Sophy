@@ -2,7 +2,8 @@ import { create } from "zustand"
 import { engine, type Catalog, type Job, type Mode, type Page, type Row, type Task } from "./engine"
 import { action, amendOption, guessKind, initial, type Kind, type Source, type Workspace } from "./workspace"
 
-export type Modal = "paths" | "export" | "command" | "help" | "options" | "save" | "open" | "new" | null
+export type Modal =
+  "paths" | "export" | "command" | "help" | "options" | "save" | "open" | "new" | "connection" | null
 interface State {
   catalog?: Catalog
   manual?: Row
@@ -17,6 +18,7 @@ interface State {
   notice: string
   host: string
   pending: boolean
+  reading: boolean
   mode?: Mode
   paused: boolean
   job?: Job
@@ -36,6 +38,7 @@ export const useApp = create<State>(() => ({
   notice: "",
   host: "",
   pending: false,
+  reading: false,
   paused: false,
   page: 0,
   reload: 0,
@@ -64,6 +67,7 @@ export async function initialize() {
 }
 
 export function addFiles(paths: string[], force?: Kind) {
+  if (get().modal === "connection") return
   const { w } = get()
   const logs = [...w.logs],
     trees = [...w.trees]
@@ -125,20 +129,30 @@ export function stop(clear = true) {
   if (id != null) void engine.cancel(id).catch(() => {})
   update({
     pending: false,
+    reading: false,
     paused: false,
     mode: undefined,
     job: undefined,
     ...(clear ? { result: undefined, page: 0 } : { notice: "Cancelled" }),
   })
 }
+export async function retireSession() {
+  stop()
+  await serial
+  await engine.idle()
+}
 export async function readPage(index: number, id = get().job?.id) {
-  if (id == null) return
+  if (id == null || get().modal === "connection" || (get().modal === "export" && get().mode === "watch"))
+    return
   const request = ++pageToken
+  update({ reading: true })
   try {
     const result = await engine.page(id, index)
     if (request === pageToken && id === get().job?.id) update({ result, page: index })
   } catch (e) {
     if (request === pageToken) failure(e)
+  } finally {
+    if (request === pageToken) update({ reading: false })
   }
 }
 function nextTick(ms: number) {
@@ -157,10 +171,11 @@ export function run(
   mode: Mode = "preview",
   variant?: "render" | { id: number; output: string; generation: number },
 ) {
+  if (get().modal === "connection") return
   if (!variant || variant === "render") stop(mode !== "export")
   else wake?.()
   const ticket = ++token
-  update({ mode, pending: true, paused: false, error: "", notice: "" })
+  update({ mode, pending: true, paused: false, error: "", notice: "", job: undefined })
   const failed = (err: unknown) => {
     if (ticket !== token) return
     const id = liveId
@@ -172,12 +187,13 @@ export function run(
   const poll = async (id: number) => {
     let generation: number | undefined
     while (ticket === token) {
-      if (get().paused && get().job?.status === "watching") {
+      if (mode === "watch" && (get().paused || get().modal === "export")) {
         await nextTick(200)
         continue
       }
       const job = await engine.poll(id)
       if (ticket !== token) return
+      if (mode === "watch" && (get().paused || get().modal === "export")) continue
       const done = !["running", "watching"].includes(job.status)
       if (done) liveId = undefined
       update({ job, pending: !done })

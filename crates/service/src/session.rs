@@ -107,6 +107,11 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str) -> Result<Val
     // worker. The first directory can be empty while a later one has logs.
     let expanded;
     let path = match r.inputs.first().context("choose a log first")? {
+        _ if r.action == Action::Combine => {
+            ensure!(!r.flag("trees"), "tree inputs have no log header");
+            expanded = sophy_io::combine_inputs(r)?;
+            expanded.first().context("no matching input files")?
+        }
         first if first.is_dir() => {
             expanded = sophy_trace::input_paths(r)?;
             expanded.first().context("no log files found")?

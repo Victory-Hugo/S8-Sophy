@@ -8,6 +8,7 @@ if [[ -d "$PWD/.local/desktop/usr" ]]; then
   _sophy_lib=$_sophy_prefix/lib/$_sophy_arch
   export PKG_CONFIG_PATH="$_sophy_lib/pkgconfig:$_sophy_prefix/share/pkgconfig:/usr/lib/$_sophy_arch/pkgconfig:/usr/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
   export LIBRARY_PATH="$_sophy_lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+  export GI_TYPELIB_PATH="$_sophy_lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
   export LD_LIBRARY_PATH="$_sophy_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export PATH="$_sophy_prefix/bin:$PATH"
   export CC=/usr/bin/cc CXX=/usr/bin/c++

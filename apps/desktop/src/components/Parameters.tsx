@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent } from "react"
 import { Check, Search, X } from "lucide-react"
 import { Input } from "./ui/input"
 import { change, useApp } from "@/lib/store"
+import { action, amendOption } from "@/lib/workspace"
 import { useColumns } from "@/lib/hooks"
 import { t } from "@/lib/i18n"
 import { number } from "@/lib/format"
@@ -11,8 +12,19 @@ export function Parameters() {
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
   const { names, total, pageSize, delphy } = useColumns(search, offset)
-  const selected = useApp((s) => s.w.selected)
+  const w = useApp((s) => s.w)
+  const tag = w.options[action(w)]?.tag
+  const all = w.screen === "Estimates" && w.useAll
+  const selected = all || tag ? [] : w.selected
   const [manual, setManual] = useState("")
+  function select(columns: string[]) {
+    if (!columns.length) return
+    change({
+      selected: columns,
+      ...(all ? { useAll: false } : {}),
+      ...(tag ? { options: amendOption(w, action(w), "tag", "") } : {}),
+    })
+  }
   function keydown(e: KeyboardEvent<HTMLElement>) {
     if (e.target instanceof HTMLTextAreaElement) return
     if (e.key === "Escape" && search) {
@@ -41,7 +53,7 @@ export function Parameters() {
       : selected.includes(name)
         ? selected.filter((s) => s !== name)
         : [...selected, name]
-    if (next.length) change({ selected: next })
+    select(next)
   }
   return (
     <aside className="parameters" aria-label="Parameter list" onKeyDown={keydown}>
@@ -91,7 +103,7 @@ export function Parameters() {
             onSubmit={(e) => {
               e.preventDefault()
               const params = manual.split(/\r?\n/).filter(Boolean)
-              if (params.length) change({ selected: params })
+              select(params)
             }}
           >
             <label className="stack">
@@ -119,10 +131,11 @@ export function Parameters() {
           Delphy log
         </span>
       )}
+      {tag && <p className="hint">Choosing a parameter clears the active tag filter.</p>}
       <div className="rail-footer">
-        <span>{selected.length} selected</span>
+        <span>{tag ? "Tag filter" : all ? "All parameters" : selected.length + " selected"}</span>
         {selected.length > 1 && (
-          <button className="link" onClick={() => change({ selected: [selected[0]] })}>
+          <button className="link" onClick={() => select([selected[0]])}>
             Keep first
           </button>
         )}

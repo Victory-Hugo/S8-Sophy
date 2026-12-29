@@ -117,7 +117,15 @@ function TopBar({ dark }: { dark: boolean }) {
   const inspector = useApp((s) => s.inspector)
   const hasTools = !["Dashboard", "Settings"].includes(w.screen)
   const catalog = useApp((s) => s.catalog)
-  const ready = catalog && (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true")
+  const reading = useApp((s) => s.reading)
+  const hasFrame = useApp(
+    (s) => s.mode === "watch" && !!s.result && !!s.job && ["ready", "watching"].includes(s.job.status),
+  )
+  const ready =
+    catalog &&
+    (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
+    (action(w) !== "trace" || w.selected.length > 0) &&
+    (w.screen !== "Monitor" || !w.follow || (hasFrame && !reading))
   return (
     <header>
       <IconButton label={t("nav")} onClick={() => update({ nav: !nav })}>
@@ -379,7 +387,7 @@ export function App() {
   }, [])
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
-      if (modal || event.altKey || document.querySelector('[role="dialog"]')) return
+      if (get().modal || event.altKey || document.querySelector('[role="dialog"]')) return
       if (
         event.key === "?" &&
         !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
@@ -406,7 +414,7 @@ export function App() {
     }
     window.addEventListener("keydown", down)
     return () => window.removeEventListener("keydown", down)
-  }, [modal])
+  }, [])
   const hasParams =
     ["analyse", "trace"].includes(action(w)) ||
     (action(w) === "monitor" && w.monitorKind === "logs") ||
@@ -428,7 +436,7 @@ export function App() {
             <>
               {loaded && hasParams && (
                 <div className={rail ? "param-container" : "hidden"}>
-                  <Parameters />
+                  <Parameters key={w.logs.find((s) => s.enabled)?.path} />
                 </div>
               )}
               <div className="work">

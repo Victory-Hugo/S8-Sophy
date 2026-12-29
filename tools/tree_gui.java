@@ -106,11 +106,21 @@ class TreeGui {
         }
         throw new AssertionError("file picker did not accept "+which);
     }
-    static void dropInput(JDialog d,String file)throws Exception{
-        File input=Path.of(file).toAbsolutePath().toFile();
+    // An external drag source avoids a race between AWT modality and an
+    // auxiliary frame in the release JVM. The target still handles native
+    // file-list DnD through the stock public UI on a private X display.
+    static void dragSource(File input,int tx,int ty)throws Exception{
+        keys=new Robot();keys.setAutoDelay(28);
+        CountDownLatch accepted=new CountDownLatch(1);
+        java.awt.dnd.DragSource.getDefaultDragSource().addDragSourceListener(
+            new java.awt.dnd.DragSourceAdapter(){
+                public void dragDropEnd(java.awt.dnd.DragSourceDropEvent e){
+                    log("TRANSFER\t"+e.getDropSuccess());
+                    if(e.getDropSuccess())accepted.countDown();
+                }
+            });
         JFrame frame=awt(()->{
             JFrame f=new JFrame("Drop fixture");
-            f.setModalExclusionType(Dialog.ModalExclusionType.APPLICATION_EXCLUDE);
             JLabel source=new JLabel("Drag file",SwingConstants.CENTER);
             source.setTransferHandler(new TransferHandler(){
                 public int getSourceActions(JComponent c){return COPY;}
@@ -125,35 +135,47 @@ class TreeGui {
             source.addMouseListener(new MouseAdapter(){
                 public void mousePressed(MouseEvent e){source.getTransferHandler().exportAsDrag(source,e,TransferHandler.COPY);}
             });
-            f.setContentPane(source);f.setBounds(45,480,160,105);f.setVisible(true);return f;
+            f.setUndecorated(true);f.setContentPane(source);f.setBounds(45,480,160,105);f.setVisible(true);return f;
         });
         try{
-            // Wait for X11 to map the draggable source before the physical press.
             keys.waitForIdle();
             Toolkit.getDefaultToolkit().sync();
-            keys.delay(300);
-            Point[] xy=awt(()->{
-                JTextField target=controls(d,JTextField.class).get(4);
-                Point p=target.getLocationOnScreen();
-                return new Point[]{frame.getContentPane().getLocationOnScreen(),new Point(p.x+target.getWidth()/2,p.y+target.getHeight()/2)};
-            });
-            int x=xy[0].x+65,y=xy[0].y+45;
+            keys.delay(200);
+            Point origin=awt(()->frame.getContentPane().getLocationOnScreen());
+            int x=origin.x+65,y=origin.y+45;
             keys.mouseMove(x,y);
-            keys.mousePress(InputEvent.BUTTON1_DOWN_MASK);
-            Thread.sleep(150);
-            for(int i=1;i<=32;i++) keys.mouseMove(x+(xy[1].x-x)*i/32,y+(xy[1].y-y)*i/32);
-            Thread.sleep(150);
-            keys.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
             keys.waitForIdle();
-            for (int i = 0; i < 60; i++) {
-                if (awt(()->controls(d,JTextField.class).get(4).getText().equals(input.getName()))) {
-                    log("DROP\t"+input.getName());
-                    return;
-                }
-                Thread.sleep(50);
-            }
-            throw new AssertionError("file drop rejected");
+            keys.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+            try{
+                keys.delay(250);
+                for(int i=1;i<=36;i++) keys.mouseMove(x+(tx-x)*i/36,y+(ty-y)*i/36);
+                keys.delay(280);
+            }finally{keys.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);}
+            check(accepted.await(4,TimeUnit.SECONDS),"native drag was not accepted");
         }finally{awt(()->{frame.dispose();return null;});}
+    }
+    static void dropInput(JDialog d,String file)throws Exception{
+        File input=Path.of(file).toAbsolutePath().toFile();
+        Point p=awt(()->{
+            JTextField target=controls(d,JTextField.class).get(4);
+            Point at=target.getLocationOnScreen();
+            check(target.getDropTarget()!=null&&target.getDropTarget().isActive(),"no drop listener");
+            return new Point(at.x+target.getWidth()/2,at.y+target.getHeight()/2);
+        });
+        Process source=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                "-cp",System.getProperty("java.class.path"),"TreeGui","drag-source",input.getPath(),
+                Integer.toString(p.x),Integer.toString(p.y)).inheritIO().start();
+        try{
+            check(source.waitFor(12,TimeUnit.SECONDS)&&source.exitValue()==0,"external file drop failed");
+        }finally{if(source.isAlive())source.destroyForcibly();}
+        for (int i = 0; i < 60; i++) {
+            if (awt(()->controls(d,JTextField.class).get(4).getText().equals(input.getName()))) {
+                log("DROP\t"+input.getName());
+                return;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("file drop rejected");
     }
     static void configureX()throws Exception{
         JDialog d=swingDialog();
@@ -335,6 +357,10 @@ class TreeGui {
     }
     public static void main(String[] args){
         try{
+            if(args[0].equals("drag-source")){
+                dragSource(new File(args[1]),Integer.parseInt(args[2]),Integer.parseInt(args[3]));
+                System.exit(0);
+            }
             boolean fx=args[0].equals("fx");
             for(int i=1;i<args.length;i++){
                 String[] v=args[i].split("=",2);opt.put(v[0],v[1]);

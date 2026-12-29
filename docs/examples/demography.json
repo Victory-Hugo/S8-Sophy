@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "action": "demography",
+  "inputs": [
+    "tests/fixtures/inputs/stats10.log"
+  ],
+  "compat": "sophy",
+  "burnin": {
+    "samples": 0
+  },
+  "format": "json",
+  "threads": 1,
+  "options": {
+    "model": "constant",
+    "map": "n0=x",
+    "bins": "7",
+    "time-range": "0..8"
+  }
+}

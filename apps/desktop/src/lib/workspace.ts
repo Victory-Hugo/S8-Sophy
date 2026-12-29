@@ -168,3 +168,12 @@ export function makeTask(w: Workspace, catalog: Catalog): Task {
     options,
   }
 }
+
+// Header discovery follows the engine's directory resolution, independently
+// of the displayed burn-in, selected parameters and statistical options.
+export function columnTask(task: Task): Task {
+  const keys = task.action === "combine" ? ["discover", "particle-dir", "particles"] : ["recursive"]
+  const options: Options = {}
+  for (const key of keys) if (task.options[key]) options[key] = task.options[key]
+  return { ...task, options, columns: [], burnin: null, chain_burnin: {}, thin: 1 }
+}
