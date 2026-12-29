@@ -17,6 +17,7 @@ import tempfile
 import time
 
 from measure import date,host,lock,read_mem,run,save,sha
+from partition_capacity import sizing
 
 
 SCALES=((100,1000),(10000,10000),(100000,10000))
@@ -77,12 +78,13 @@ def scenario(args,tips,n,diverse,output):
     # At most two complete streams during merge. After independent
     # verification reclaim the four components before annotation.
     input_estimate=size*66+tips*160
-    selection=60*tips*(n-n//10)
+    selection=sizing(tips,n-n//10,args.memory_mib<<20)
     oracle_memory=22*tips*(n-n//10)
     assert available>max(2*input_estimate,input_estimate+args.temp_gib*GIB)+(8<<30)
     assert read_mem('MemAvailable')*1024>oracle_memory+3*GIB
     plan=dict(tips=tips,count=n,variant=variant,estimated_source_bytes=input_estimate,
-              binary_selection_max_estimate_bytes=selection,oracle_bulk_memory_estimate=oracle_memory,
+              binary_selection_max_estimate_bytes=selection['safe_upper_bytes'],
+              binary_selection_plan=selection,oracle_bulk_memory_estimate=oracle_memory,
               temp_budget=args.temp_gib*GIB,memory_budget=args.memory_mib<<20,available_disk=available,
               generation='4 strictly consecutive slices, chain=1, seed=20261229, first state zero',
               started=started,formal_scale=(tips,n) in SCALES)
@@ -126,6 +128,7 @@ def scenario(args,tips,n,diverse,output):
         assert stats['settings']['external'] and stats['settings']['heights']=='ca'
         assert stats['settings']['hpd']==[0.95]
         assert stats['temp_peak_bytes']<=args.temp_gib*GIB
+        assert stats['selection_peak_bytes']==selection['selection_peak_bytes']
         assert read_mem('MemAvailable')*1024>oracle_memory+3*GIB
         audit=checked([args.oracle,merged,tree,summary,temp],path/'oracle',[merged,tree,summary],temp)
         finding=json.loads((path/'oracle.out').read_text())
