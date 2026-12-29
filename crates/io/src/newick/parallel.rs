@@ -12,6 +12,7 @@ struct Job {
     index: usize,
     offset: u64,
     state: i128,
+    explicit_state: bool,
     body: usize,
 }
 impl Job {
@@ -25,6 +26,7 @@ impl Job {
             raw: &self.raw,
             index: self.index,
             state: self.state,
+            explicit_state: self.explicit_state,
             offset: self.offset,
             head: 0,
             after_id: 0,
@@ -115,6 +117,7 @@ fn visit_impl<const ATTRS: bool>(
             index: record.index,
             offset: record.offset,
             state: record.state,
+            explicit_state: record.explicit_state,
             body: record.body,
         });
         cost += size;

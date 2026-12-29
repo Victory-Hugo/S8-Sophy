@@ -164,6 +164,9 @@ fn merge(
         let mut process = || -> Result<Report> {
             let mapping = map.as_mut().map(|m| &mut **m as &mut dyn Write);
             let mut sel = Selection::new(opt, &mut across, chain, count, mapping)?;
+            if opt.r.flag("fx-gui-renumber") {
+                sel.report.warnings.push("The BEAST.app GUI checkbox does not set the interval to one. Use --renumber to request unit numbering.".into())
+            }
             if opt.r.compat == Compat::Beast2 && opt.interval.is_some() && opt.every.is_some() {
                 sel.report.warnings.push("FX renumbering prevents includeEvery initialization; use --thin for actual record thinning".into())
             }
