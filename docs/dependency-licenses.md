@@ -71,3 +71,5 @@ npm 档案默认从 `~/.npm/_cacache` 按锁文件的 SHA-512 完整性值定位
 本次按 [Microsoft.Web.WebView2 1.0.3800.47](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47) 的官方 NuGet 档案核对 `webview2-com-sys 0.39.1` 内的 x86、x64、ARM64 文件。三套 DLL、导入库和静态库共 9 份逐字节一致。NuGet 档案 SHA-256 为 `56c9f26bdd07916a2d1949fb58a5c7e434dfa1173577dca879206050c4e718db`。离线重跑会从已验证的 crate 内重新计算每个文件的尺寸及摘要，逐项与该档案的登记值比较。微软的 `LICENSE.txt` 和 `NOTICE.txt` 均按原文随 Windows 桌面清单提供，另可查阅[该版本的官方许可](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47/License)。
 
 `x86_64-pc-windows-gnu` 本地安装时，将 `x64/WebView2Loader.dll` 放在 `sophy-desktop.exe` 同目录。核对尺寸 160,880 字节及 SHA-256 `86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5`。本版 MSVC 绑定按 `target_env = "msvc"` 选择 `WebView2LoaderStatic.lib`。加载器和浏览器运行时需分别考虑，详见[微软官方部署说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。
+
+桌面端另附两份 Inter 字体原件，Regular 和 Bold。程序同时核对字库、OFL 全文、界面控制器、声明、样式与背景纹理的[交付摘要](../specs/ui-kit.sha256)。两份字库的授权文字来自 `apps/desktop/src/ui/assets/OFL.txt`，并纳入生成的桌面依赖说明。其余设计资源记录原交付来源与[用途说明](../apps/desktop/src/ui/NOTICES.md)，不推断额外授权。
