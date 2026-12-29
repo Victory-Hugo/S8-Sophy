@@ -143,6 +143,48 @@ fn sampled_ancestor_constraints_and_opt_out() {
     assert_eq!(v["sampled_ancestor"], Value::Null);
 }
 #[test]
+fn sampled_identity_changes_support_even_with_equal_descendant_sets() {
+    let dir = TempDir::new().unwrap();
+    let text = "((A:0,B:1):4,(C:2,D:2):3);((A:1,B:0):4,(C:2,D:2):3);((A:0,B:3):2,(C:2,D:2):3);";
+    for no_sa in [false, true] {
+        let mut req = fixture(&dir, text, Compat::Beast2);
+        req.options.insert("heights".into(), "mean".into());
+        req.temp_dir = dir.path().to_owned();
+        if no_sa {
+            req.options.insert("no-sa".into(), "true".into());
+        }
+        let all: Vec<Value> = serde_json::from_str(&run(&req)).unwrap();
+        let ab = all
+            .iter()
+            .filter(|v| v["clade"] == json!(["A", "B"]))
+            .collect::<Vec<_>>();
+        if no_sa {
+            assert_eq!(ab.len(), 1);
+            assert_eq!(ab[0]["sampled_ancestor"], Value::Null);
+            assert_eq!(ab[0]["support"], 1.0);
+            assert_eq!(ab[0]["mean"], 5.0 / 3.0);
+        } else {
+            assert_eq!(ab.len(), 2);
+            for (name, count, mean, target) in [("A", 2, 2.0, true), ("B", 1, 1.0, false)] {
+                let branch = ab.iter().find(|v| v["sampled_ancestor"] == name).unwrap();
+                assert_eq!(branch["count"], count);
+                assert_eq!(branch["support"], f64::from(count) / 3.0);
+                assert_eq!(branch["mean"], mean);
+                assert_eq!(branch["on_target"], target);
+            }
+        }
+        req.format = Format::Native;
+        let expected = run(&req);
+        req.threads = 4;
+        req.options.insert("low-memory".into(), "true".into());
+        assert_eq!(run(&req), expected);
+        req.options.insert("external".into(), "true".into());
+        assert_eq!(run(&req), expected);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
 fn posterior_limit_and_negative_edges() {
     let dir = TempDir::new().unwrap();
     let mut req = fixture(
