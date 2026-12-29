@@ -158,6 +158,17 @@ impl Feed {
             let n = (len - self.read).min(buf.len() as u64) as usize;
             read_observed(&mut file, &mut buf[..n])?;
             let bytes = &buf[..n];
+            // A live cutoff is a physical file position. A decompressed
+            // offset cannot be reused to read back the same gzip prefix.
+            let gzip = match self.read {
+                0 => bytes.starts_with(&[0x1f, 0x8b]),
+                1 => self.prefix == [0x1f] && bytes[0] == 0x8b,
+                _ => false,
+            };
+            ensure!(
+                !gzip,
+                "live monitoring requires an uncompressed input, decompress gzip files before monitoring"
+            );
             let offset = consume(bytes)?;
             let end = self.read + n as u64;
             ensure!(
