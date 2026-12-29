@@ -15,12 +15,13 @@ import { DialogError, PathField } from "./Options"
 import { Field } from "./Common"
 import { engine } from "@/lib/engine"
 import { change, get, retireSession, stop, update, useApp } from "@/lib/store"
+import { focusWatch } from "@/lib/followers"
 import { openProject } from "@/lib/project"
 import { initial, type Theme, type Workspace } from "@/lib/workspace"
 
-const close = () => update({ modal: null })
+const close = () => update({ modal: null, relocating: undefined })
 export function ProjectDialog() {
-  const { w, modal, host, catalog } = useApp()
+  const { w, modal, host, catalog, relocating } = useApp()
   const [path, setPath] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -36,18 +37,20 @@ export function ProjectDialog() {
         const workspace = { ...w, name }
         const { nav, rail, inspector, publication } = get()
         await engine.save(path, { host, workspace, layout: { nav, rail, inspector, publication } })
-        await rememberProject({ path })
-        update({ w: workspace, notice: "Project saved", modal: null })
+        const message = await rememberProject({ path })
+        update({ w: workspace, notice: message || "Project saved", modal: null, relocating: undefined })
       } else {
         const restored = create
           ? { w: { ...initial, name, theme: w.theme, resources: w.resources }, layout: undefined }
           : openProject(await engine.open(path), catalog, host)
-        if (!create) await rememberProject({ path })
+        const message = create ? "" : await rememberProject({ path, id: relocating })
+        focusWatch()
         stop()
         update((s) => ({
           w: restored.w,
           error: "",
-          notice: "",
+          notice: message,
+          relocating: undefined,
           publication: false,
           ...restored.layout,
           modal: null,
@@ -69,7 +72,15 @@ export function ProjectDialog() {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{create ? "New project" : save ? "Save project as" : "Open project"}</DialogTitle>
+          <DialogTitle>
+            {create
+              ? "New project"
+              : save
+                ? "Save project as"
+                : relocating
+                  ? "Locate moved project"
+                  : "Open project"}
+          </DialogTitle>
           <DialogDescription>
             {save
               ? "Stores paths and settings locally. No samples or credentials are copied. Choose a new JSON file."

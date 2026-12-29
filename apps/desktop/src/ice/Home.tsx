@@ -46,12 +46,12 @@ export function Home() {
     update({ modal: "recent" })
     try {
       const restored = openProject(await rpc("recent_open", { id: item.id }), catalog, host)
-      await rememberProject({ id: item.id })
+      const message = await rememberProject({ id: item.id })
       stop()
       update((s) => ({
         w: restored.w,
         error: "",
-        notice: "",
+        notice: message,
         publication: false,
         ...restored.layout,
         modal: null,
@@ -181,7 +181,9 @@ export function Home() {
                 <button
                   className="sp-row sp-between open-recent"
                   title={item.name}
-                  onClick={() => (item.available ? void open(item) : update({ modal: "open" }))}
+                  onClick={() =>
+                    item.available ? void open(item) : update({ modal: "open", relocating: item.id })
+                  }
                 >
                   <span className="sp-ellipsis">
                     <strong className="sp-ellipsis">{item.name}</strong>

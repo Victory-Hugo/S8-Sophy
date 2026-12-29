@@ -77,7 +77,19 @@ pub(super) fn handle(dir: &Path, request: &Value) -> Result<Value> {
                     .iter()
                     .find(|e| e["id"] == id)
                     .context("project no longer in recent list")?;
-                (field(entry, "path")?.to_owned(), id.to_owned())
+                let path = if let Some(new_path) = request["path"].as_str() {
+                    ensure!(
+                        !Path::new(field(entry, "path")?).is_file(),
+                        "The original project is available again. Reopen it from the list."
+                    );
+                    std::path::absolute(new_path)?
+                        .to_str()
+                        .context("invalid project path")?
+                        .to_owned()
+                } else {
+                    field(entry, "path")?.to_owned()
+                };
+                (path, id.to_owned())
             } else {
                 let name = std::path::absolute(field(request, "path")?)?;
                 let path = name.to_str().context("invalid project path")?.to_owned();
@@ -152,6 +164,18 @@ mod tests {
         fs::rename(path, &moved)?;
         assert_eq!(list()?[0]["available"], false);
         assert!(handle(dir, &json!({"op":"recent_open","id":id})).is_err());
+        assert!(
+            handle(
+                dir,
+                &json!({"op":"recent_remember","id":id,"path":dir.join("bad.json")})
+            )
+            .is_err()
+        );
+        assert_eq!(list()?[0]["available"], false);
+        handle(dir, &json!({"op":"recent_remember","id":id,"path":moved}))?;
+        assert_eq!(list()?.as_array().unwrap().len(), 1);
+        assert_eq!(list()?[0]["available"], true);
+        assert_eq!(handle(dir, &json!({"op":"recent_open","id":id}))?, project);
         handle(dir, &json!({"op":"recent_forget","id":id}))?;
         assert_eq!(list()?, json!([]));
         assert_eq!(open_project(&moved)?, project);

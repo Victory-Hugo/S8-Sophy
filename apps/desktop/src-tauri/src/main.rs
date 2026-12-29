@@ -113,19 +113,25 @@ async fn rpc(
     let engine = state.inner().clone();
     let profile = app.path().app_local_data_dir();
     tauri::async_runtime::spawn_blocking(move || {
+        if request["op"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("recent_"))
+        {
+            // A recent project may live on a disconnected volume. Its
+            // availability must never hold the active worker or SSH mutex.
+            static REGISTRY: Mutex<()> = Mutex::new(());
+            let _history = REGISTRY
+                .lock()
+                .map_err(|_| "history unavailable".to_owned())?;
+            let dir = profile.map_err(|e| e.to_string())?;
+            return recents::handle(&dir, &request).map_err(|e| format!("{e:#}"));
+        }
         let mut guard = engine
             .lock()
             .map_err(|_| "session needs to be restarted".to_owned())?;
         let active = guard
             .as_mut()
             .ok_or_else(|| "window is closing".to_owned())?;
-        if request["op"]
-            .as_str()
-            .is_some_and(|s| s.starts_with("recent_"))
-        {
-            let dir = profile.map_err(|e| e.to_string())?;
-            return recents::handle(&dir, &request).map_err(|e| format!("{e:#}"));
-        }
         active.dispatch(request).map_err(|e| format!("{e:#}"))
     })
     .await
