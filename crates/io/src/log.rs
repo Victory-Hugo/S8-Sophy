@@ -255,10 +255,19 @@ impl LogDecoder {
     pub fn pending_bytes(&self) -> usize {
         self.pending.len()
     }
-    pub(crate) fn line(
+    fn line(
         &mut self,
         raw: &[u8],
         f: &mut impl FnMut(&[String], LogRecord<'_>) -> Result<()>,
+    ) -> Result<()> {
+        self.line_with_terminator(raw, &mut |names, row, _| f(names, row))
+    }
+    /// Final tabs in a Delphy or FX file are syntax only when a header
+    /// declares them and a full row of fields precedes the extra tab.
+    pub(crate) fn line_with_terminator(
+        &mut self,
+        raw: &[u8],
+        f: &mut impl FnMut(&[String], LogRecord<'_>, bool) -> Result<()>,
     ) -> Result<()> {
         ensure!(
             self.limit.is_none_or(|limit| raw.len() as u64 <= limit),
@@ -292,7 +301,9 @@ impl LogDecoder {
                             || v.trim().eq_ignore_ascii_case("sample")),
                     "expected Sample or state"
                 );
-                self.trailing_tab = self.sep == Delimiter::Byte(b'\t') && cells.last() == Some(&"");
+                self.trailing_tab = self.sep == Delimiter::Byte(b'\t')
+                    && text.ends_with('\t')
+                    && cells.last() == Some(&"");
                 if self.trailing_tab {
                     cells = &cells[..cells.len() - 1]
                 }
@@ -307,8 +318,11 @@ impl LogDecoder {
                 self.delphy = crate::delphy::is_header(&self.names);
                 return Ok(());
             }
-            if self.trailing_tab && cells.len() == self.names.len() + 1 && cells.last() == Some(&"")
-            {
+            let terminator = self.trailing_tab
+                && text.ends_with('\t')
+                && cells.len() == self.names.len() + 1
+                && cells.last() == Some(&"");
+            if terminator {
                 cells = &cells[..cells.len() - 1]
             }
             ensure!(
@@ -344,6 +358,7 @@ impl LogDecoder {
                     segment: self.clock.segment,
                     interval_changed,
                 },
+                terminator,
             )?;
             self.count += 1;
             Ok(())
