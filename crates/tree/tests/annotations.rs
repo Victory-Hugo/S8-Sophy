@@ -376,3 +376,52 @@ fn version_file_matches_structured_providers_not_substrings_or_comments() {
     std::fs::write(&path, "<package>").unwrap();
     assert!(sophy_tree::run(&r, &Context::default(), &mut vec![]).is_err());
 }
+
+#[test]
+fn compatible_missing_draws_and_header_layout() {
+    let d = TempDir::new().unwrap();
+    for compat in [Compat::Sophy, Compat::Beastx, Compat::Beast2] {
+        let mut r = fixture(
+            &d,
+            "((A:1,B:1)[&rate=1.25]:4,C:5);((A:2,B:2):3,C:5);((A:3,B:3):2,C:5);",
+            compat,
+        );
+        let v = row(&r, &["A", "B"]);
+        let x = &v["attributes"];
+        assert_eq!(
+            x["rate"],
+            if compat == Compat::Sophy {
+                1.25
+            } else {
+                1.25 / 3.
+            }
+        );
+        assert!(x["rate_median"].is_null() && x["rate_95%_HPD"].is_null());
+        assert_eq!(v["observations"]["rate"], 1);
+        r.options.insert("nexus-header".into(), "true".into());
+        r.format = Format::Native;
+        let output = run(&r);
+        assert!(output.contains("Translate"));
+        assert_eq!(output.contains("Begin taxa;"), compat != Compat::Beastx);
+        assert_eq!(sophy_io::newick::parse(&output).unwrap()[0].nodes.len(), 5);
+    }
+}
+
+#[test]
+fn x_cli_invalid_default_fraction_and_explicit_joint_level() {
+    let d = TempDir::new().unwrap();
+    let text = (0..50)
+        .map(|i| format!("((A:1,B:1)[&loc={{{i}.3,{}.1}}]:3,C:4);\n", (i * 13) % 7))
+        .collect::<String>();
+    let mut r = fixture(&d, &text, Compat::Beastx);
+    let omitted = row(&r, &["A", "B"]);
+    assert!(omitted["attributes"]["loc_80%HPD_modality"].is_null());
+    assert!(omitted["attributes"]["loc1_95%_HPD"].is_null());
+    r.options.insert("hpd2d".into(), "0.8".into());
+    let joint = row(&r, &["A", "B"]);
+    assert!(joint["attributes"]["loc_80%HPD_modality"].is_number());
+    r.options.remove("hpd2d");
+    r.options.insert("no-hpd2d".into(), "true".into());
+    let marginal = row(&r, &["A", "B"]);
+    assert!(marginal["attributes"]["loc1_95%_HPD"].is_array());
+}

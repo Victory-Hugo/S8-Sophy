@@ -67,7 +67,7 @@ pub const SPECS: &[Spec] = &[
     Spec::new(
         "hpd2d",
         "PROBS",
-        "Comma-separated bivariate HPD masses in (0,1), default 0.80",
+        "Bivariate HPD masses in (0,1), default 0.80 except X CLI (use 0.80 explicitly)",
     ),
     Spec::new(
         "no-hpd2d",
@@ -102,7 +102,7 @@ pub const SPECS: &[Spec] = &[
     Spec::new(
         "nexus-header",
         "",
-        "Write TAXA and TRANSLATE blocks (automatic in FX)",
+        "Write TRANSLATE plus TAXA except in X; automatic in FX",
     ),
     Spec::new(
         "tree-output",
@@ -182,6 +182,7 @@ pub(crate) struct Settings {
     pub kde_steps: usize,
     pub min_kde: usize,
     pub bivariate: Vec<f64>,
+    pub x_default_2d_omitted: bool,
     pub sampled_ancestors: bool,
     pub discrete: bool,
     pub external: bool,
@@ -405,6 +406,10 @@ impl Settings {
                 paths.push(p);
             }
         }
+        // X 10.6.0 CLI passes 80 as a fraction. The joint branch is
+        // selected but the invalid level is skipped, so neither the
+        // 2D contours nor the 1D substitute HPDs are emitted. X GUI uses 0.80.
+        let x_default_2d_omitted = x && !r.flag("no-hpd2d") && r.opt("hpd2d").is_none();
         Ok(Self {
             compat: r.compat,
             topology,
@@ -416,7 +421,8 @@ impl Settings {
             kde: r.flag("kde") || r.opt("kde-count").is_some() || r.opt("kde-limit").is_some(),
             kde_steps: if x { 100 } else { kde_count },
             min_kde: if x { kde_count } else { kde_limit },
-            bivariate: if r.flag("no-hpd2d") {
+            x_default_2d_omitted,
+            bivariate: if r.flag("no-hpd2d") || x_default_2d_omitted {
                 vec![]
             } else {
                 levels("hpd2d", "0.8", false)?

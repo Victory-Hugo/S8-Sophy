@@ -164,16 +164,43 @@ def evaluate(case, record, folder):
         ref_path.write_text(match[0]+"\n")
     check(rust["returncode"]==0 and output.is_file(),"Sophy did not produce a tree")
     meta=json.loads((folder/"summary.json").read_text())
-    if not ref_path.exists() or not ref_path.stat().st_size:
-        raise ValueError("no release tree to compare")
-    check(source["returncode"]==0, "release execution failed")
-    if case.gui:
-        check("RESULT\tcomplete=true" in logs, "GUI did not complete")
+    indirect = record.get("independent_release")
+    if indirect is not None:
+        # The original exception and its exact preconditions are part of
+        # the regression. A missing or different diagnostic must still fail.
+        check(not ref_path.exists(),"unexpected output from defective release entry")
+        if case.id=="FX-LOW-SHORT":
+            check("NoSuchElementException" in logs and "MemoryFriendlyTreeSet.getIndexedTranslationMapOrigin" in logs,
+                  "did not reproduce compact Translate defect")
+            prior=Path(case.input).read_text()
+            normalized=Path(indirect["equivalent_input"]).read_text()
+            body=r"(?m)^tree STATE_.*;"
+            check(re.findall(body,prior)==re.findall(body,normalized),"canonical tree records differ")
+            translation=r"(?is)translate\s+(.+?);"
+            compact=lambda s:re.sub(r"\s+","",re.search(translation,s)[1])
+            check(compact(prior)==compact(normalized),"canonical translation mapping differs")
+        elif case.id=="FX-GUI-TARGET":
+            check("PICK\ttargetTreeFile" in logs and "SET\ttreeType\tUser target tree" in logs and
+                  "No user target tree specified." in logs and "RESULT\tcomplete=false" in logs,
+                  "did not reproduce GUI target service defect")
+        else:
+            raise ValueError("unregistered secondary reference")
+        check(not indirect["timeout"] and indirect["returncode"]==0,"secondary release oracle failed")
+        ref_path=folder/"verified-release.tree"
+    else:
+        if not ref_path.exists() or not ref_path.stat().st_size:
+            raise ValueError("no release tree to compare")
+        check(source["returncode"]==0, "release execution failed")
+        if case.gui:
+            check("RESULT\tcomplete=true" in logs, "GUI did not complete")
     record["retained"]=meta["chains"]
     record["effective"]=meta["settings"]
     result=compare_tree(case,ref_path,output,meta,logs,folder)
     result["summary_sha256"]=sha(folder/"summary.json")
     result["posterior_samples"]=meta["samples"]
+    result["release_entry"]="REPRODUCED_UPSTREAM_EXCEPTION" if indirect else "DIRECT"
+    if indirect:
+        result["numeric_oracle"]=indirect["basis"]
     return result
 
 
@@ -240,6 +267,19 @@ class Runner:
         record={"id":case.id,"discovery_ids":self.ids[case.id],"kind":case.kind,"gui":case.gui,
                 "reference":source, "note":case.note, "inputs":[],"argv":[],"sophy_argv":[],"output":None,
                 "auxiliary":[]}
+        if case.id in ("FX-GUI-TARGET","FX-LOW-SHORT") and not (folder/"upstream.tree").exists():
+            command="beastfx.app.treeannotator.TreeAnnotator"
+            equivalent=case.input
+            if case.id=="FX-LOW-SHORT":
+                alternate=["-lowMem","true"]
+                equivalent=self.out/"inputs/canonical.trees"
+                basis="same FX -lowMem on equivalent multiline Translate and byte-identical tree rows"
+            else:
+                alternate=["-topology","target","-target",case.extra[0],"-height","keep"]
+                basis="FX CLI with the same keep service and the exact GUI-selected target file"
+            rerun=run([*java,"-cp",os.pathsep.join(map(str,self.fxjars)),command,*alternate,
+                       equivalent,folder/"verified-release.tree"],folder/"secondary")
+            record["independent_release"]={**rerun,"basis":basis,"equivalent_input":str(equivalent)}
         if case.kind not in ("quit","empty"):
             compat="beast2" if fx else "beastx"
             cmd=["annotate","--compat",compat,"--format","native"]
@@ -280,6 +320,8 @@ class Runner:
             save(self.out/"cases.json",records)
         check(records,"selection included no cases")
         totals=Counter(r["comparison"]["status"] for r in records)
+        totals["reproduced_upstream_exceptions"]=sum(
+            r["comparison"].get("release_entry")=="REPRODUCED_UPSTREAM_EXCEPTION" for r in records)
         save(self.out/"totals.json",totals)
         print(json.dumps(totals),flush=True)
         return int(bool(totals["FAIL"]))

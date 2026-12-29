@@ -108,7 +108,7 @@ fn nexus(
     w: &mut dyn Write,
 ) -> Result<()> {
     writeln!(w, "#NEXUS\n")?;
-    if opt.full_header {
+    if opt.full_header && opt.compat != Compat::Beastx {
         writeln!(
             w,
             "Begin taxa;\n  Dimensions ntax={};\n  Taxlabels",
