@@ -546,7 +546,12 @@ pub(super) fn layers<'a>(
                 match panel {
                     "trace" => {
                         let mut layer = Layer::new(f.chain, &c.name, "trace", vec![]);
-                        layer.data = Data::Trace { f, c, origin };
+                        let skip = if r.flag("workspace") && r.flag("hide-burnin") {
+                            f.start
+                        } else {
+                            0
+                        };
+                        layer.data = Data::Trace { f, c, origin, skip };
                         layer.total = f.rows();
                         layer.y_labels = c.codes.clone();
                         layers.push(layer);

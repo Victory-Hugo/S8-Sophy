@@ -357,7 +357,15 @@ pub(crate) fn traces(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<()>
                         if all || keep {
                             write!(w, "{}\t{}\t{}", f.chain, source.index, source.values[0])?;
                             for c in &f.columns {
-                                write!(w, "\t{}", quote(source.values[c.index]))?
+                                write!(
+                                    w,
+                                    "\t{}",
+                                    quote(if c.absent() {
+                                        "NA"
+                                    } else {
+                                        source.values[c.index]
+                                    })
+                                )?
                             }
                             writeln!(w)?;
                         }

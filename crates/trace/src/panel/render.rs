@@ -672,14 +672,16 @@ fn paths(
         if i.is_multiple_of(8192) {
             ctx.check()?;
         }
-        if !d.x.is_finite() || !d.y.is_finite() {
+        if d.break_before || !d.x.is_finite() || !d.y.is_finite() {
             if isolated {
                 dot(out, last, burn);
                 isolated = false;
             }
             pen = false;
             last = None;
-            continue;
+            if !d.x.is_finite() || !d.y.is_finite() {
+                continue;
+            }
         }
         let x = v.x(d.x);
         let y = v.y(d.y);

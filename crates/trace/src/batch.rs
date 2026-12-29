@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result, ensure};
 use sophy_model::{Action, Context, Request};
 use std::{io::Write, path::PathBuf, time::SystemTime};
 
-fn signature(paths: &[PathBuf]) -> Result<Vec<(u64, SystemTime)>> {
+pub(crate) fn signature(paths: &[PathBuf]) -> Result<Vec<(u64, SystemTime)>> {
     paths
         .iter()
         .map(|p| {

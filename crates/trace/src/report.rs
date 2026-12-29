@@ -106,17 +106,32 @@ pub(crate) fn relabel(r: &Request, frames: &mut [Frame], rows: &mut [Value]) -> 
     Ok(())
 }
 
-fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<Value> {
+pub(crate) fn parameter(
+    r: &Request,
+    ctx: &Context,
+    frame: &Frame,
+    col: &Column,
+    contiguous: bool,
+) -> Result<Value> {
     ctx.check()?;
     let values = col.clean(frame.start);
     let missing = frame.rows() - values.len();
+    let burnin = match frame.burn {
+        sophy_model::Burnin::States(k)
+            if r.flag("workspace") && k.unsigned_abs() > 9_007_199_254_740_991 =>
+        {
+            json!({"states":k.to_string()})
+        }
+        sophy_model::Burnin::States(k) => json!({"states":integer(k)}),
+        _ => serde_json::to_value(frame.burn)?,
+    };
     let mut row = json!({
        "chain":frame.chain,"file":frame.path.file_name().unwrap_or_default().to_string_lossy(),"column":col.name,
        "kind":col.kind,"compat":r.compat,"compat_version":crate::version(r.compat),"filter":r.opt("filter"),
-       "input_format":r.input_format,"raw":frame.raw_count,"burnin":frame.burn,
+       "input_format":r.input_format,"raw":frame.raw_count,"burnin":burnin,
        "removed":frame.burn_count,"thin":r.thin,"retained":frame.rows(),"count":values.len(),"missing":missing,
-       "first_state":integer(frame.selected()[0]),"last_state":integer(*frame.states.last().unwrap()),
-       "first_index":frame.indices[frame.start],"last_index":frame.indices.last(),"input_step":integer(frame.step),
+       "first_state":frame.selected().first().copied().map(integer),"last_state":frame.selected().last().copied().map(integer),
+       "first_index":frame.indices.get(frame.start),"last_index":frame.indices[frame.start..].last(),"input_step":integer(frame.step),
        "raw_first_state":integer(frame.raw_first),"raw_last_state":integer(frame.raw_last),"segment":1,
        "step_states":if frame.irregular {Value::Null}else{integer(frame.sample_step)},"act_unit":if frame.irregular{"retained_draws"}else{"states"}
     });
@@ -178,12 +193,19 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
         } else {
             0
         };
-        let (s, acf) = analyze(&values, frame.sample_step as f64, r.compat, lags, ctx)?;
+        let (s, acf) = crate::stats::analyze_selected(
+            &values,
+            frame.sample_step as f64,
+            r.compat,
+            lags,
+            ctx,
+            contiguous,
+        )?;
         extend(&mut row, serde_json::to_value(&s)?);
         if !acf.is_empty() {
             row["acf"] = serde_json::to_value(acf)?
         }
-        if missing > 0 || r.opt("filter").is_some() {
+        if contiguous && (missing > 0 || r.opt("filter").is_some()) {
             row["warnings"]
                 .as_array_mut()
                 .unwrap()
@@ -226,7 +248,17 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
         row["warnings"] = json!(["categorical parameter: numerical ACT and ESS unavailable"]);
     }
     if col.categorical() || col.kind == Kind::Integer {
-        extend(&mut row, frequencies(col, &values)?);
+        if r.flag("workspace")
+            && col.kind == Kind::Integer
+            && r.opt("types").is_some()
+            && values.len() > 256
+        {
+            row["warnings"].as_array_mut().unwrap().push(json!(
+                "integer frequency table omitted from bounded workspace"
+            ));
+        } else {
+            extend(&mut row, frequencies(col, &values)?);
+        }
     }
     Ok(row)
 }
@@ -465,11 +497,11 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
         let work = || {
             batch
                 .par_iter()
-                .map(|&(f, c)| parameter(r, ctx, f, c))
+                .map(|&(f, c)| parameter(r, ctx, f, c, true))
                 .collect::<Result<Vec<_>>>()
         };
         if batch.len() == 1 {
-            rows.push(parameter(r, ctx, batch[0].0, batch[0].1)?);
+            rows.push(parameter(r, ctx, batch[0].0, batch[0].1, true)?);
         } else if let Some(pool) = &pool {
             rows.extend(pool.install(work)?);
         } else {
