@@ -5,6 +5,7 @@ mod demography;
 mod diagnostic;
 mod export;
 mod fft;
+mod numeric;
 mod report;
 mod stats;
 use anyhow::{Result, ensure};
