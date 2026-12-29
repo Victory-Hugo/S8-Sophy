@@ -402,3 +402,24 @@ fn packed_workers_stop_in_order_and_join_on_error() -> anyhow::Result<()> {
     assert!(format!("{e:#}").contains("duplicate leaf"));
     Ok(())
 }
+
+#[test]
+fn metadata_states_validate_records_without_assigning_anonymous_numbers() -> Result<()> {
+    let mut decoder = Decoder::default();
+    let mut states = Vec::new();
+    for chunk in COMPLEX.as_bytes().chunks(3) {
+        decoder.push_states(chunk, |state| {
+            states.push(state);
+            Ok(())
+        })?;
+    }
+    decoder.finish()?;
+    assert_eq!(states, [Some(9007199254740993), Some(9007199254740994)]);
+    let mut anonymous = Decoder::default();
+    anonymous.push_states(b"(a:1,b:1);", |state| {
+        assert!(state.is_none());
+        Ok(())
+    })?;
+    assert!(anonymous.push_states(b"(b:1,b:1);", |_| Ok(())).is_err());
+    Ok(())
+}
