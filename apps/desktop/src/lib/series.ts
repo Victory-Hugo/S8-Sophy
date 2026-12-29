@@ -12,6 +12,7 @@ export interface Series {
   parameter?: string
   traceIndex?: number
   chainContrast?: boolean
+  unit?: string
 }
 export function layers(data: Row[], by?: string, mark = "line"): Series[] {
   const row = data[0]

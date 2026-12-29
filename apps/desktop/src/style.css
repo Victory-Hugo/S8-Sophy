@@ -1189,3 +1189,83 @@ kbd {
 .burn:has(.number[type="text"]) .number {
   width: 100%;
 }
+
+/* Column bindings use a bounded view of the first enabled log header. */
+[data-slot="dialog-content"].model-modal {
+  width: min(910px, 95vw);
+  max-width: min(910px, 95vw);
+}
+.model-editor {
+  display: grid;
+  grid-template-columns: 1fr minmax(230px, 1.2fr) minmax(166px, 0.85fr);
+  border-block: 1px solid var(--edge);
+  height: min(55vh, 510px);
+  font-size: 12px;
+}
+.model-editor h3 {
+  margin: 0;
+}
+.model-editor > div {
+  overflow: auto;
+  padding: 12px;
+  min-width: 0;
+}
+.model-editor > div + div {
+  border-left: 1px solid var(--edge);
+}
+.model-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.model-picker > *:not(.param-list) {
+  flex: none;
+}
+.model-picker .param-name {
+  display: block;
+  height: auto;
+  width: 100%;
+  padding: 5px;
+}
+.model-picker .param-name:hover {
+  background: var(--hover);
+}
+.model-names {
+  padding-left: 0 !important;
+}
+.model-names > .row:first-child {
+  position: sticky;
+  top: -12px;
+  padding: 12px 3px 9px;
+  margin: -12px 0 4px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--faint);
+}
+.model-names label {
+  gap: 7px;
+  padding: 5px 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.model-names label:hover {
+  background: var(--hover);
+}
+.model-names .accent {
+  margin-left: auto;
+}
+.model-fields > * + * {
+  margin-top: 10px;
+}
+.model-fields .stack {
+  font-family: var(--mono);
+}
+.model-fields .stack[data-active="true"] {
+  color: var(--brand);
+  font-weight: 600;
+}
+.model-fields .stack[data-active="true"] input {
+  border-color: var(--brand);
+  color: var(--ink);
+  font-weight: normal;
+}

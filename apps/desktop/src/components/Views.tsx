@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ChartSpline, FileImage, Minus, Pause, Play, Plus } from "lucide-react"
+import { ChartSpline, FileImage, Minus, Pause, Play, Plus, Waypoints } from "lucide-react"
 import { IconButton } from "./Common"
 import { Button } from "./ui/button"
 import { change, update, useApp } from "@/lib/store"
@@ -59,7 +59,14 @@ export function ViewSelect() {
   const { w, paused, job, reading } = useApp()
   switch (w.screen) {
     case "Demography":
-      return <strong className="truncate">{w.options.demography?.model || "constant"}</strong>
+      return (
+        <>
+          <Button size="xs" variant="outline" onClick={() => update({ modal: "models" })}>
+            <Waypoints /> Choose models
+          </Button>
+          <strong className="truncate">{w.options.demography?.model || "constant"}</strong>
+        </>
+      )
     case "Trees":
       return (
         <select
