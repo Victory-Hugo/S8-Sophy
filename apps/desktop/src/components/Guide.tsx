@@ -5,10 +5,12 @@ import { update } from "@/lib/store"
 const keys = [
   ["Ctrl + I", "Add files for review"],
   ["Ctrl + F", "Search parameters"],
-  ["↑  ↓", "Move between parameters"],
-  ["Enter", "Select a parameter"],
-  ["Shift + Enter", "Toggle a parameter checkbox"],
-  ["←  →", "Inspect chart points"],
+  ["↑  ↓", "Select the next or previous trace"],
+  ["Shift + ↑  ↓", "Extend the trace selection"],
+  ["Shift + click", "Select a range"],
+  ["Ctrl + click", "Add or remove a selection"],
+  ["Ctrl + A", "Select all filtered traces"],
+  ["←  →", "Move between Tracer tabs"],
   ["Esc", "Close a plot or cancel a drag"],
   ["Ctrl + R", "Refresh the current analysis"],
   ["Ctrl + ,", "Open all analysis options"],
@@ -30,35 +32,44 @@ export function Guide() {
         <DialogHeader>
           <DialogTitle>{t("help")}</DialogTitle>
           <DialogDescription>
-            Review the file types and chain order before importing. Keep tree files in the same order as their
-            logs.
+            Click the Sophy logo for Home. Expand the sidebar to see tool names. Check file types and chain
+            order before importing. Keep paired logs and trees in the same order.
           </DialogDescription>
         </DialogHeader>
         <div className="guide">
           <div>
-            <h3>Trace analysis</h3>
+            <h3>LogCombiner</h3>
             <p>
-              Select a parameter to compare chains. Use All chains to isolate one. Hover over a trace or
-              Detail row to highlight its density curve.
+              Choose Log Files or Tree Files. Check the files to include and edit Burn-in in each row.
+              Shift-click file names and use Fill down to copy the first selected row’s burn-in. Choose a
+              resampling interval and output file, then Run to review the export.
+            </p>
+            <h3>Tracer</h3>
+            <p>
+              Select chains in Trace Files or choose Combined. Adjust Burn-in per file. In Traces, drag across
+              parameter names and release to update the analysis. Estimates opens first. Use Detail for more
+              statistics.
             </p>
             <p>
-              A burn-in preset replaces individual settings on enabled chains. Select Custom or per chain to
-              adjust one file. Open Detail for estimates and Sampling for retained states.
+              Compare distributions in Marginal Density. Select two or more parameters for Joint-Marginal. In
+              Trace, overlay chains or view separate rows. Drag over states to zoom and double-click to reset.
+              Advanced opens Diagnostics and Distributions.
             </p>
+            <h3>TreeAnnotator</h3>
             <p>
-              Drag a divider or focus it and use the arrow keys. Double-click or press Enter to reset it.
-              Reset layout in View settings restores all three.
+              Set the posterior probability limit, target tree type and node heights. User target tree
+              requires a target file separate from the posterior trees. For a known fixed topology, enable
+              Fixed topology under Advanced to verify it during processing.
             </p>
-            <h3>Live monitor</h3>
+            <h3>LogAnalyzer</h3>
             <p>
-              Pause updates freezes the displayed snapshot while sampling continues. Add task pins up to two
-              additional monitors. For the current project, Details opens chain status and history options.
-              View traces returns to log traces.
+              Choose a full report, a BEAST X short report or one line per file. Select parameters to narrow
+              the output. Advanced includes options for combined and independent reports.
             </p>
-            <h3>Reading results</h3>
+            <h3>Live Monitor</h3>
             <p>
-              A dash marks an unavailable value. Check Methods and diagnostics for warnings. Plots show
-              bounded previews. Export JSON for full-precision results.
+              Pause freezes the display while sampling continues. Add task pins up to two additional monitors.
+              Details opens chain status and history options.
             </p>
           </div>
           <div>
@@ -70,6 +81,16 @@ export function Guide() {
               </div>
             ))}
             <p>On macOS, Command also works for Ctrl shortcuts.</p>
+            <h3>Layout</h3>
+            <p>
+              Drag a divider or focus it and use the arrow keys. Open View settings and choose Reset layout to
+              restore panel sizes.
+            </p>
+            <h3>Reading results</h3>
+            <p>
+              A dash marks an unavailable value. Check Methods and diagnostics for warnings. Plots show
+              bounded previews. Export JSON for full-precision results.
+            </p>
           </div>
         </div>
       </DialogContent>
