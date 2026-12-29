@@ -64,6 +64,7 @@ pub fn normalize(raw: Vec<OsString>) -> anyhow::Result<Vec<OsString>> {
                     "burnin-states"
                 }
             }
+            ("annotate", "bt" | "burninTrees") if mode == "beastx" => "burnin-trees",
             (_, "bt" | "burninTrees") => "burnin-samples",
             ("analyse" | "trace", "s" | "short") => "short",
             ("analyse" | "trace", "e" | "ess") => "ess",
@@ -163,6 +164,24 @@ mod tests {
                 .unwrap(),
             "0"
         );
+    }
+
+    #[test]
+    fn two_x_annotation_thresholds_are_distinct_from_the_combiner_flags() {
+        let args = |command: &str| {
+            normalize(command.split_whitespace().map(Into::into).collect()).unwrap()
+        };
+        for spelling in ["-bt", "-burninTrees"] {
+            let command =
+                format!("sophy annotate --compat beastx -burnin 1000 {spelling} 3 a.trees");
+            let tree = args(&command);
+            assert_eq!(tree[4], "--burnin-states");
+            assert_eq!(tree[6], "--burnin-trees");
+            assert_eq!(
+                args(&command.replace("annotate", "combine"))[6],
+                "--burnin-samples"
+            );
+        }
     }
 
     #[test]
