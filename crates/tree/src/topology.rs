@@ -207,8 +207,7 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
         let branches = (tree.nodes.len() - cat.names.len()) as f64;
         let score = match method {
             Topology::Mscc => Some(branches),
-            Topology::Mcc | Topology::Hipstr => Some(0.),
-            Topology::Mrhipstr => Some(branches * 1e10),
+            Topology::Mcc | Topology::Hipstr | Topology::Mrhipstr => Some(0.),
             _ => None,
         };
         // Counts are checked again against the observed draws on reduction.
@@ -337,6 +336,18 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
         }
     };
     let layout = cat.map(&tree, false).context("target tree")?;
+    if method == Topology::Mrhipstr {
+        // The majority bonus selects a split. Report the log credibility
+        // of the resulting topology, as the executable does after selection.
+        winning_score = Some(
+            layout
+                .ids
+                .iter()
+                .filter(|&&k| !cat[k].leaf())
+                .map(|&k| cat[k].supports(n).ln())
+                .sum(),
+        );
+    }
     Ok(Target {
         tree,
         layout,

@@ -221,6 +221,43 @@ pub(crate) struct Comparison {
     pub reference: usize,
 }
 #[derive(Serialize)]
+struct Credibility {
+    internal_nodes: usize,
+    minimum: f64,
+    mean: f64,
+    median: f64,
+    equal_one: usize,
+    strictly_above: std::collections::BTreeMap<&'static str, usize>,
+}
+impl Credibility {
+    fn of(cat: &Catalog, target: &Target, n: usize) -> Result<Self> {
+        let mut p = target
+            .layout
+            .ids
+            .iter()
+            .filter(|&&id| !cat[id].leaf())
+            .map(|&id| cat[id].supports(n))
+            .collect::<Vec<_>>();
+        let internal_nodes = p.len();
+        let d = crate::distribution::Distribution::sort(&mut p)?;
+        // The X release labels one line "credibility 1.0", but calls
+        // getTopCladeCount with a strict threshold on all four lines.
+        // Keep both counts so full-support nodes remain identifiable.
+        let strictly_above = [("1.0", 1.), ("0.99", 0.99), ("0.95", 0.95), ("0.5", 0.5)]
+            .into_iter()
+            .map(|(key, t)| (key, internal_nodes - d.sorted.partition_point(|&v| v <= t)))
+            .collect();
+        Ok(Self {
+            internal_nodes,
+            minimum: d.min,
+            mean: d.mean,
+            median: d.median,
+            equal_one: internal_nodes - d.sorted.partition_point(|&v| v < 1.),
+            strictly_above,
+        })
+    }
+}
+#[derive(Serialize)]
 struct Overview<'a> {
     settings: &'a Settings,
     chains: &'a [crate::selection::Chain],
@@ -237,7 +274,8 @@ struct Overview<'a> {
     index_bytes: u64,
     batch_estimate_bytes: u64,
     negative_edges: &'a [usize],
-    weakest_internal_support: Option<f64>,
+    weakest_internal_support: f64,
+    target_credibility: Credibility,
     taxa: &'a [String],
     warnings: Vec<(usize, &'a [String])>,
 }
@@ -352,14 +390,7 @@ impl Export<'_> {
             atomic(path.as_ref(), |s| self.tsv(s))?;
         }
         if let Some(path) = r.opt("tree-summary") {
-            let weakest = self
-                .target
-                .layout
-                .ids
-                .iter()
-                .filter(|&&id| !self.cat[id].leaf())
-                .map(|&id| self.cat[id].supports(n))
-                .reduce(f64::min);
+            let target_credibility = Credibility::of(self.cat, self.target, n)?;
             let warnings = a.warnings.iter().map(|(&k, v)| (k, v.as_slice())).collect();
             let overview = Overview {
                 settings: self.opt,
@@ -386,7 +417,8 @@ impl Export<'_> {
                 index_bytes: self.cat.bytes(),
                 batch_estimate_bytes: a.max_batch_bytes,
                 negative_edges: &a.negative,
-                weakest_internal_support: weakest,
+                weakest_internal_support: target_credibility.minimum,
+                target_credibility,
                 taxa: &self.cat.names,
                 warnings,
             };

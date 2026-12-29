@@ -108,7 +108,15 @@ def compare_tree(case, ref_path, candidate, meta, upstream_log, folder):
                   ("B","D"):(2,5),("A","B","C","D"):(5,5)}
         check(obs==expected,"clade support counts differ from the enumeration")
         check(meta["weakest_internal_support"]==0.6,"weakest internal support differs")
+        credibility = meta["target_credibility"]
+        check(credibility["internal_nodes"]==3 and credibility["equal_one"]==1, "target/root count")
+        check(credibility["median"]==0.6 and numbers_close(2.2/3,credibility["mean"],1e-12),
+              "target credibility mean or median")
+        counts = dict(re.findall(r"Number of clades with credibility (?:> )?([0-9.]+): (\d+)",upstream_log))
+        check({k:int(v) for k,v in counts.items()}==credibility["strictly_above"],
+              "strict credibility counts or X 1.0 convention")
         result["credibility_checks"]=len(obs)
+        result["credibility_table"]=credibility
     if case.id.startswith("X-N"):
         try:
             n=int(case.id[3:])
