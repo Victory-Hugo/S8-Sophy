@@ -29,7 +29,7 @@ import type { Options } from "@/lib/engine"
 function ColumnPicker({ active, choose }: { active: string; choose: (name: string) => void }) {
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
-  const { names, total, pageSize, error } = useColumns(search, offset, false)
+  const { names, total, pageSize, error, loading } = useColumns(search, offset, false)
   return (
     <div className="model-picker">
       <h3 className="section-title">Log columns · {total}</h3>
@@ -52,7 +52,9 @@ function ColumnPicker({ active, choose }: { active: string; choose: (name: strin
             {name}
           </button>
         ))}
-        {!names.length && <p className="hint">{error || "No matching columns"}</p>}
+        {!names.length && (
+          <p className="hint">{loading ? "Reading log header…" : error || "No matching columns"}</p>
+        )}
       </div>
       <Stepper
         page={Math.floor(offset / pageSize)}

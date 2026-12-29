@@ -64,7 +64,7 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
       animation: false,
       textStyle: { fontFamily: "system-ui, sans-serif", fontSize: 11, color: ink },
       tooltip: {
-        trigger: "axis",
+        trigger: series.every((s) => s.kind === "scatter") ? "item" : "axis",
         confine: true,
         renderMode: "richText",
         enterable: false,

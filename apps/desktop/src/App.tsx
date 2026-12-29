@@ -50,7 +50,7 @@ import { Parameters } from "./components/Parameters"
 import { Results } from "./components/Results"
 import { chooseFiles, useDrop, usePreview, useTheme } from "./lib/hooks"
 import { addFiles, change, get, retry, stop, update, useApp } from "./lib/store"
-import { action, fileName, kind, names, screens, type Screen } from "./lib/workspace"
+import { action, fileName, kind, names, needsInterval, screens, type Screen } from "./lib/workspace"
 import { bytes } from "./lib/format"
 
 const icons: Record<Screen, LucideIcon> = {
@@ -124,6 +124,7 @@ function TopBar({ dark }: { dark: boolean }) {
   )
   const ready =
     catalog &&
+    !needsInterval(w) &&
     (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
     (action(w) !== "trace" || w.selected.length > 0) &&
     (w.screen !== "Monitor" || !w.follow || (hasFrame && !reading))

@@ -5,6 +5,7 @@ import { display } from "../src/lib/format"
 import { inputSpecs, outputSpecs, setField } from "../src/lib/options"
 import { chainPalette, palette } from "../src/lib/palette"
 import { layers } from "../src/lib/series"
+import { distanceRows, lagRows } from "../src/lib/topology"
 import { binding, bindRole, modelOptions, modelRoles, selectedModels } from "../src/lib/history"
 import { openProject } from "../src/lib/project"
 import { readRequest, taskJson } from "../src/lib/request"
@@ -240,6 +241,18 @@ describe("CLI request exchange", () => {
   })
 })
 describe("presentation", () => {
+  it("preserves exact source states and leaves unavailable RF fields empty", () => {
+    const state = "9007199254740993"
+    expect(distanceRows({ chain: 2, distance_trace: [{ source: { index: 11, state } }] })).toEqual([
+      { chain: 2, index: 11, state, symmetric_rf: undefined, x_one_sided_rf: undefined },
+    ])
+    expect(lagRows({ chain: 2, lag_pairs: [1], lag_squares: [0], rho: [] }, 512)[0]).toMatchObject({
+      lag: 512,
+      pairs: 1,
+      lag_squares: 0,
+      rho: undefined,
+    })
+  })
   it("distinguishes credibility intervals from lists of clades", () => {
     expect(display([1, 2], false, "hpd95")).toBe("1 – 2")
     expect(display([1, 2], false, "clade")).toBe("[1, 2]")

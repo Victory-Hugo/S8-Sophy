@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview"
 import { open } from "@tauri-apps/plugin-dialog"
 import { engine, type Task } from "./engine"
 import { addFiles, change, failure, get, run, stop, update, useApp } from "./store"
-import { action, columnTask, makeTask, type Kind } from "./workspace"
+import { action, columnTask, makeTask, needsInterval, type Kind } from "./workspace"
 
 export async function chooseFiles(kind?: Kind) {
   if (get().modal) return
@@ -25,7 +25,7 @@ export function useDrop() {
       .onDragDropEvent((e) => {
         setOver(!get().modal && !get().host && (e.payload.type === "enter" || e.payload.type === "over"))
         if (e.payload.type !== "drop") return
-        if (get().modal) return
+        if (get().modal || document.querySelector('[role="dialog"]')) return
         if (get().host) failure("Use server paths while connected to SSH.")
         else addFiles(e.payload.paths)
       })
@@ -67,6 +67,7 @@ export function usePreview() {
   const watch = !manual && w.screen === "Monitor" && w.follow
   const ready =
     task &&
+    !needsInterval(w) &&
     !["Dashboard", "Settings"].includes(w.screen) &&
     (task.inputs.length || task.options.services === "true") &&
     (action(w) !== "trace" || w.selected.length)
@@ -89,13 +90,20 @@ export function usePreview() {
 const pageSize = 100
 export function useColumns(search: string, offset: number, autoSelect = true) {
   const reload = useApp((s) => s.reload)
-  const [result, setResult] = useState({ names: [] as string[], total: 0, delphy: false, error: "" })
+  const [result, setResult] = useState({
+    names: [] as string[],
+    total: 0,
+    delphy: false,
+    error: "",
+    query: "",
+  })
   const task = useTask()
   const key = task?.inputs.length ? JSON.stringify(columnTask(task)) : ""
+  const query = JSON.stringify([key, offset, search, reload])
   useEffect(() => {
     let old = false
     if (!key) {
-      setResult({ names: [], total: 0, delphy: false, error: "" })
+      setResult({ names: [], total: 0, delphy: false, error: "", query })
       return
     }
     const timer = setTimeout(
@@ -105,13 +113,13 @@ export function useColumns(search: string, offset: number, autoSelect = true) {
           .columns(JSON.parse(key), offset, pageSize, search)
           .then((res) => {
             if (old) return
-            setResult({ ...res, error: "" })
+            setResult({ ...res, error: "", query })
             if (autoSelect && res.names.length && !get().w.selected.length && !search && offset === 0)
               change({ selected: [res.names[0]] })
           })
           .catch((err) => {
             if (old) return
-            setResult({ names: [], total: 0, delphy: false, error: String(err) })
+            setResult({ names: [], total: 0, delphy: false, error: String(err), query })
             if (autoSelect && get().w.screen !== "Monitor") failure(err)
           })
       },
@@ -121,6 +129,7 @@ export function useColumns(search: string, offset: number, autoSelect = true) {
       old = true
       clearTimeout(timer)
     }
-  }, [key, offset, search, reload, autoSelect])
-  return { ...result, pageSize }
+  }, [key, offset, search, reload, autoSelect, query])
+  const loading = result.query !== query
+  return { ...result, names: loading ? [] : result.names, pageSize, loading }
 }
