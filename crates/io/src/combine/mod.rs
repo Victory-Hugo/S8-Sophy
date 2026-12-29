@@ -164,6 +164,14 @@ fn merge(
         let mut process = || -> Result<Report> {
             let mapping = map.as_mut().map(|m| &mut **m as &mut dyn Write);
             let mut sel = Selection::new(opt, &mut across, chain, count, mapping)?;
+            if opt.r.compat == Compat::Beast2
+                && opt.r.opt("particles").is_some()
+                && opt.r.opt("particle-dir").is_none()
+            {
+                sel.report.warnings.push(
+                    "BEAST.app ignores the particle count without a particle directory".into(),
+                )
+            }
             if opt.r.flag("fx-gui-renumber") {
                 sel.report.warnings.push("The BEAST.app GUI checkbox does not set the interval to one. Use --renumber to request unit numbering.".into())
             }

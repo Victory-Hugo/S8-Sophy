@@ -330,3 +330,15 @@ fn gui_checkbox_and_cli_renumber_are_distinct() -> Result<()> {
     assert!(execute(&with(cli, &[("fx-gui-renumber", "true")])).is_err());
     Ok(())
 }
+
+#[test]
+fn fx_particle_count_without_directory_is_ignored() -> Result<()> {
+    let mut r = req(&[&fixture("burn15.log")]);
+    r.compat = Compat::Beast2;
+    let a = execute(&r)?;
+    let b = execute(&with(r.clone(), &[("particles", "8")]))?;
+    assert_eq!(a, b);
+    let summary = execute(&with(r, &[("particles", "8"), ("preview", "true")]))?;
+    assert!(summary.contains("ignores the particle count"));
+    Ok(())
+}
