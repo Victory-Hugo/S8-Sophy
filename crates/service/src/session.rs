@@ -492,6 +492,11 @@ impl Session {
                 );
                 let mut task = self.task.clone();
                 task.format = format;
+                // Workspace is a JSON presentation. Re-render ordinary trace
+                // tables through Pages::publish with the same pinned sources.
+                if format != Format::Json {
+                    task.options.remove("workspace");
+                }
                 task.output = output;
                 for (key, value) in extras {
                     ensure!(
