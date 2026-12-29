@@ -94,6 +94,35 @@ def compare_metrics(a, b):
 
 def compare_tree(case, ref_path, candidate, meta, upstream_log, folder):
     result = compare(ref_path,candidate,limit=1e-12 if case.input.name=="all.trees" else 1e-10)
+    if "-OPT" in case.id or case.id.endswith("-NOVEL"):
+        method=meta["settings"]["topology"]
+        if case.id.endswith("-NOVEL"):
+            expected={"AB","ABC","DE","DEF","ABCDEF"}
+            score=2*math.log(0.5)
+            check(meta["samples"]==4 and meta["source"] is None,"unexpected sampled topology")
+        else:
+            check(meta["samples"]==50,"optimization burn-in")
+            majority=method in ("mscc","mrhipstr")
+            expected={"AB","ABC","ABCD"} if majority else {"AC","ACD","ABCD"}
+            score=(1.90 if method=="mscc" else math.log(0.56*0.34) if majority else 2*math.log(0.44))
+            if method in ("mscc","mcc"):
+                index=(33 if majority else 0) if case.id.endswith("-REVERSE") else (0 if majority else 28)
+                check(meta["source"]["index"]==index and meta["source"]["state"]==1000*index,
+                      "winning tree not the first maximizing sample")
+            else:
+                check(meta["source"] is None,"derived tree unexpectedly points to a posterior source")
+        check(numbers_close(score,meta["score"],1e-12),"selected tree score differs from manual product or sum")
+        for path in [ref_path,candidate]:
+            internal={"".join(k) for k in read(path.read_text()) if len(k)>1}
+            check(internal==expected,"wrong optimum in independent clade enumeration")
+        result["manual_optimum"]={"score":score,"internal":len(expected),
+                                  "observed":not case.id.endswith("-NOVEL")}
+    if case.id in ("X-TIE","X-REVERSE","FX-TIE","FX-REVERSE","FX-MSCC-TIE","FX-MSCC-REVERSE"):
+        check(meta["source"]["index"]==0 and meta["source"]["state"]==0,"first equal optimum not selected")
+        expected={"AC","BD","ABCD"} if case.id.endswith("REVERSE") else {"AB","CD","ABCD"}
+        for path in [ref_path,candidate]:
+            check({"".join(k) for k in read(path.read_text()) if len(k)>1}==expected,"input-order tie break")
+        result["first_tied_winner"]=True
     if case.id == "X-METRICS":
         result["distance_table"]=compare_metrics(folder/"upstream.tsv",folder/"sophy.tsv")
     if case.id == "X-REFERENCE":
@@ -134,6 +163,49 @@ def compare_tree(case, ref_path, candidate, meta, upstream_log, folder):
         for path in [ref_path,candidate]:
             fields=read(path.read_text())[("A","B")]["node"]
             check(fields["loc_80%HPD_modality"]>=2,"expected multiple bivariate contours")
+    return result
+
+
+def split_tie(case, record, folder, meta):
+    # Both optimal trees have two splits with support 1/2. Check every
+    # single field of each unmodified release run against the matching
+    # manual oracle. Retain a separate result for the unseeded process.
+    def oracle(path):
+        items=read(path.read_text())
+        ab=("A","B") in items
+        pair_heights=({"AB":1.0,"CD":2.0} if ab else {"AC":1.0,"BD":1.0})
+        expected={("A","B","C","D"):{"length":0.0,"node":{"posterior":1.0},"edge":{}}}
+        for group,height in pair_heights.items():
+            expected[tuple(group)]={"length":5-height,"node":{"posterior":0.5},"edge":{}}
+            for leaf in group:
+                expected[(leaf,)]={"length":height,"node":{},"edge":{}}
+        check(items==expected,"split-tie branch, annotation or height differs from exact enumeration")
+        return "AB-CD" if ab else "AC-BD"
+
+    expected="AC-BD" if case.id.endswith("-REVERSE") else "AB-CD"
+    candidate=folder/"sophy.tree"
+    check(oracle(candidate)==expected, "Sophy did not retain the first tied split")
+    check(meta["samples"]==2 and meta["source"] is None and numbers_close(math.log(0.25),meta["score"],1e-12),
+          "unexpected optimum or source in split-tie test")
+    selected=None
+    variants={}
+    verified={}
+    runs=[("unseeded",record["reference"],folder/"upstream.tree")]
+    for seed,proc in record["seeded_releases"].items():
+        runs.append((seed,proc,folder/("seed-"+seed+".tree")))
+    for seed,proc,path in runs:
+        check(not proc["timeout"] and proc["returncode"]==0 and path.exists(),"seeded release invocation failed")
+        label=oracle(path)
+        verified[seed]={"tree":str(path),"sha256":sha(path),"topology":label}
+        variants.setdefault(label,path)
+        if selected is None and label==expected:
+            selected=path
+    check(len(variants)==2,"expected the release to exhibit both random split-tie outcomes")
+    result=compare(selected,candidate,limit=1e-12)
+    result["observed_release_outcomes"]=verified
+    result["release_entry"]="REPRODUCED_RANDOM_SPLIT_TIE"
+    result["numeric_oracle"]=str(selected)
+    result["manual_optimum"]={"score":math.log(0.25),"tied":2,"selected":expected}
     return result
 
 
@@ -203,10 +275,11 @@ def evaluate(case, record, folder):
             check("RESULT\tcomplete=true" in logs, "GUI did not complete")
     record["retained"]=meta["chains"]
     record["effective"]=meta["settings"]
-    result=compare_tree(case,ref_path,output,meta,logs,folder)
+    result=(split_tie(case,record,folder,meta) if case.kind=="split-tie"
+            else compare_tree(case,ref_path,output,meta,logs,folder))
     result["summary_sha256"]=sha(folder/"summary.json")
     result["posterior_samples"]=meta["samples"]
-    result["release_entry"]="REPRODUCED_UPSTREAM_EXCEPTION" if indirect else "DIRECT"
+    result.setdefault("release_entry","REPRODUCED_UPSTREAM_EXCEPTION" if indirect else "DIRECT")
     if indirect:
         result["numeric_oracle"]=indirect["basis"]
     return result
@@ -234,7 +307,7 @@ class Runner:
         check(len(known)==len(self.cases) and not self.ids.keys()-known, "case matrix and script are out of sync")
         files=[self.sophy,self.xjar,self.refs/"launcher.jar",self.refs/"beast2-app/version.xml",
                Path("tools/tree_cases.py"),Path("tools/tree_compare.py"),Path("tools/tree_validation.py"),
-               Path("tools/tree_gui.java"),Path("docs/tree-matrix.tsv"),Path("tests/fixtures/inputs/all.trees")]
+               Path("tools/tree_gui.java"),Path("tools/tree_tie.java"),Path("docs/tree-matrix.tsv"),Path("tests/fixtures/inputs/all.trees")]
         for path in self.fxjars[1:]:
             files += sorted(path.parent.glob("*.jar"))
         manifest={"sha256": {relative(p):sha(p) for p in files}}
@@ -245,6 +318,11 @@ class Runner:
             manifest["compile_gui"]=run([self.xjdk/"javac","--release","17","-d",self.classes,
                                          "tools/tree_gui.java"], self.out/"compile")
             check(manifest["compile_gui"]["returncode"]==0,"could not compile GUI driver")
+        if any(c.kind=="split-tie" and re.search(args.only,c.id) for c in self.cases):
+            self.classes.mkdir(exist_ok=True)
+            manifest["compile_ties"]=run([self.xjdk/"javac","-cp",self.xjar,"-d",self.classes,
+                                          "tools/tree_tie.java"],self.out/"compile-ties")
+            check(manifest["compile_ties"]["returncode"]==0,"could not compile tie driver")
         save(self.out/"manifest.json",manifest)
 
     def invoke(self,case):
@@ -275,6 +353,13 @@ class Runner:
         record={"id":case.id,"discovery_ids":self.ids[case.id],"kind":case.kind,"gui":case.gui,
                 "reference":source, "note":case.note, "inputs":[],"argv":[],"sophy_argv":[],"output":None,
                 "auxiliary":[]}
+        if case.kind=="split-tie":
+            seeded=[*java,"-cp",os.pathsep.join(map(str,[self.classes,self.xjar])),"TreeTie"]
+            record["seeded_releases"]={}
+            for seed in ("1","2","3","4","5","6"):
+                root=folder/("seed-"+seed)
+                record["seeded_releases"][seed]=run(
+                    [*seeded,seed,*upstream,case.input,root.with_suffix(".tree")],root)
         if case.id in ("FX-GUI-TARGET","FX-LOW-SHORT") and not (folder/"upstream.tree").exists():
             command="beastfx.app.treeannotator.TreeAnnotator"
             equivalent=case.input
