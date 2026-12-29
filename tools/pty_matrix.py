@@ -334,6 +334,9 @@ def main():
         raise RuntimeError('validation requires assertions')
     opt.out.mkdir(parents=True,exist_ok=False)
     dataset=list(cases(opt))
+    if opt.trace:
+        from trace_extra import cases as trace_cases, verify as trace_truth
+        dataset.extend(trace_cases(opt.trace))
     if opt.only:
         dataset=[r for r in dataset if r[0] in opt.only]
     assert len(dataset)==len(set(r[0] for r in dataset))>0
@@ -351,6 +354,8 @@ def main():
                         build=metadata,status='FAIL')
             try:
                 replay(opt,item,root,record)
+                if kind=='trace-extra':
+                    trace_truth(opt.trace,root,record)
                 record['status']='PASS'
                 passed+=1
                 covered.update(ids)
