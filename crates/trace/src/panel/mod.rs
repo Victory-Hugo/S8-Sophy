@@ -44,6 +44,7 @@ pub(crate) struct Datum {
     pub marginal_y: Option<usize>,
     pub state: Option<i128>,
     pub index: Option<usize>,
+    pub peer_index: Option<usize>,
     pub burn: bool,
     pub weight: Option<f64>,
 }
@@ -57,6 +58,45 @@ impl Datum {
     }
 }
 
+/// Align observations by original state, retaining both raw record indices.
+/// These frames have already rejected restarts outside paired tree analysis.
+#[derive(Clone, Copy, Debug)]
+struct Series<'a> {
+    f: &'a Frame,
+    c: &'a Column,
+    ess: Option<f64>,
+}
+impl<'a> Series<'a> {
+    fn label(self, across: bool) -> String {
+        if across {
+            format!("{} · {}", self.f.chain, self.c.name)
+        } else {
+            self.c.name.clone()
+        }
+    }
+
+    fn pairs(self, other: Self) -> impl Iterator<Item = (usize, usize, f64, f64)> + 'a {
+        let (mut i, mut j) = (self.f.start, other.f.start);
+        std::iter::from_fn(move || {
+            while i < self.f.states.len() && j < other.f.states.len() {
+                match self.f.states[i].cmp(&other.f.states[j]) {
+                    std::cmp::Ordering::Less => i += 1,
+                    std::cmp::Ordering::Greater => j += 1,
+                    std::cmp::Ordering::Equal => {
+                        let (x, y) = (self.c.data[i], other.c.data[j]);
+                        i += 1;
+                        j += 1;
+                        if x.is_finite() && y.is_finite() {
+                            return Some((i - 1, j - 1, x, y));
+                        }
+                    }
+                }
+            }
+            None
+        })
+    }
+}
+
 #[derive(Debug)]
 enum Data<'a> {
     Owned(Vec<Datum>),
@@ -66,9 +106,9 @@ enum Data<'a> {
         origin: i128,
     },
     Paired {
-        f: &'a Frame,
-        x: &'a Column,
-        y: &'a Column,
+        x: Series<'a>,
+        y: Series<'a>,
+        count: usize,
     },
 }
 impl Data<'_> {
@@ -76,7 +116,7 @@ impl Data<'_> {
         match self {
             Self::Owned(v) => v.len(),
             Self::Trace { f, .. } => f.states.len(),
-            Self::Paired { f, .. } => f.rows(),
+            Self::Paired { count, .. } => *count,
         }
     }
     fn iter(&self) -> Box<dyn Iterator<Item = Datum> + '_> {
@@ -97,17 +137,14 @@ impl Data<'_> {
                     }
                 }))
             }
-            Self::Paired { f, x, y } => Box::new(
-                (f.start..f.states.len())
-                    .filter(move |&i| x.data[i].is_finite() && y.data[i].is_finite())
-                    .map(move |i| Datum {
-                        x: x.data[i],
-                        y: y.data[i],
-                        state: Some(f.states[i]),
-                        index: Some(f.indices[i]),
-                        ..Datum::default()
-                    }),
-            ),
+            Self::Paired { x, y, .. } => Box::new(x.pairs(*y).map(move |(i, j, u, v)| Datum {
+                x: u,
+                y: v,
+                state: Some(x.f.states[i]),
+                index: Some(x.f.indices[i]),
+                peer_index: Some(y.f.indices[j]),
+                ..Datum::default()
+            })),
         }
     }
 }
@@ -129,7 +166,8 @@ pub(crate) struct Layer<'a> {
     pub group: Option<String>,
     pub unit: String,
     data: Data<'a>,
-    source: Option<&'a Frame>,
+    source: Vec<Series<'a>>,
+    preview_count: Option<usize>,
     pub x_labels: Vec<String>,
     pub y_labels: Vec<String>,
     bounds: Option<Bounds>,
@@ -148,7 +186,8 @@ impl<'a> Layer<'a> {
             parameter: parameter.into(),
             label: format!("{chain} · {parameter}"),
             kind,
-            source: None,
+            source: vec![],
+            preview_count: None,
             data: Data::Owned(points),
             bounds: None,
             x_labels: vec![],
@@ -174,7 +213,8 @@ impl<'a> Layer<'a> {
     }
     fn metadata(&self) -> Value {
         json!({"chain":self.chain,"label":self.label,"kind":self.kind,"column":self.parameter,"group":self.group,
-        "count":self.total,"points":self.data.len(),"width":self.width,"bandwidth":self.bandwidth,"relative":self.relative,
+        "count":self.total,"points":self.data.len(),"preview_count":self.preview_count,
+        "source_chains":self.source.iter().map(|v|v.f.chain).collect::<Vec<_>>(),"width":self.width,"bandwidth":self.bandwidth,"relative":self.relative,
         "summary":self.bounds,"cutoff":self.cutoff,"unit":self.unit,
         "state_origin":if let Data::Trace{origin,..}=&self.data{Some(origin.to_string())}else{None}})
     }
@@ -239,7 +279,12 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
     }
     let mut previews = vec![];
     for layer in layers.iter().take(count) {
-        let points = sampled(layer.data.iter(), layer.data.len(), limit);
+        let points = if let Some(n) = layer.preview_count {
+            let stride = (layer.data.len() / n).max(1);
+            sampled(layer.data.iter().step_by(stride).take(n), n, limit)
+        } else {
+            sampled(layer.data.iter(), layer.data.len(), limit)
+        };
         previews.push(json!({"label":layer.label,"points":points}));
     }
     Ok(Value::Array(previews))
@@ -259,7 +304,7 @@ fn label(labels: &[String], index: f64) -> String {
 fn tsv(panel: &str, layers: &[Layer<'_>], ctx: &Context, w: &mut dyn Write) -> Result<()> {
     writeln!(
         w,
-        "panel\tchain\tlayer\tkind\tparameter\tgroup\tx\ty\tx_label\ty_label\tindex\tstate\tburnin\tcount\tprobability\tmarginal_x\tmarginal_y\tweight\tlower\tupper\tmean\tmedian\twhisker_min\twhisker_max\tbandwidth\twidth\trelative\tcutoff\tunit"
+        "panel\tchain\tlayer\tkind\tparameter\tgroup\tx\ty\tx_label\ty_label\tindex\tstate\tburnin\tcount\tprobability\tmarginal_x\tmarginal_y\tweight\tlower\tupper\tmean\tmedian\twhisker_min\twhisker_max\tbandwidth\twidth\trelative\tcutoff\tunit\tpeer_index"
     )?;
     for layer in layers {
         let b = layer.bounds;
@@ -289,7 +334,7 @@ fn tsv(panel: &str, layers: &[Layer<'_>], ctx: &Context, w: &mut dyn Write) -> R
             }
             writeln!(
                 w,
-                "{prefix}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{suffix}",
+                "{prefix}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{suffix}\t{}",
                 layer.raw_x(&d),
                 text(d.y.is_finite().then_some(d.y)),
                 label(&layer.x_labels, d.x),
@@ -303,7 +348,8 @@ fn tsv(panel: &str, layers: &[Layer<'_>], ctx: &Context, w: &mut dyn Write) -> R
                 text(d.marginal_y),
                 text(d.weight),
                 text(d.lower.or_else(|| b.map(|b| b.low))),
-                text(d.upper.or_else(|| b.map(|b| b.high)))
+                text(d.upper.or_else(|| b.map(|b| b.high))),
+                text(d.peer_index)
             )?;
         }
     }

@@ -190,6 +190,33 @@ class TraceDriver {
             log(prefix,"export",tab,true,table.length(),"copyMatches="+table.equals(copied));
         }catch(Exception e){log(prefix,"export",tab,false,e.getClass().getName(),e.getCause());}
     }
+    static void exportMatrix(String prefix)throws Exception{
+        edt(()->{
+            Object panel=field(field(frame,"tracePanel"),"jointDensityPanel");
+            Object grid=field(panel,"gridJointDensityPanel");
+            dr.app.gui.chart.JGridChart chart=(dr.app.gui.chart.JGridChart)field(grid,"correlationChart");
+            try(BufferedWriter out=Files.newBufferedWriter(output.resolve(prefix+"-plots.tsv"),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW)){
+                out.write("ordinal\tname\tx\ty\tcount\tfirst_x\tfirst_y\tweight\n");
+                for(int i=0;i<chart.getPlotCount();i++){
+                    dr.app.gui.chart.Plot plot=chart.getPlot(i);
+                    dr.stats.Variate a=plot.getXData(),b=plot.getYData();
+                    int n=a.getCount();
+                    if(n!=b.getCount())throw new IOException("unaligned matrix plot");
+                    double[] x=new double[n], y=new double[n];
+                    for(int j=0;j<n;j++){
+                        x[j]=((Number)a.get(j)).doubleValue();
+                        y[j]=((Number)b.get(j)).doubleValue();
+                    }
+                    // Calls the exact release statistic invoked by CorrelationPlot.paintData.
+                    double weight=dr.stats.DiscreteStatistics.covariance(x,y);
+                    out.write(i+"\t"+plot.getName()+"\t"+plot.getXLocation()+"\t"+plot.getYLocation()+"\t"+n+
+                              "\t"+x[0]+"\t"+y[0]+"\t"+weight+"\n");
+                }
+            }
+            log(prefix,"plots","CorrelationPlot",true,chart.getPlotCount(),"dr.stats.DiscreteStatistics.covariance");
+            return null;
+        });
+    }
     static void action(String key,Action action,Path target)throws Exception{
         SwingUtilities.invokeLater(()->action.actionPerformed(new java.awt.event.ActionEvent(frame,0,key)));
         waitUntil(key,()->{
@@ -456,6 +483,7 @@ class TraceDriver {
         }
         if(t.getTraceCount()>2){
            selected(0,1,2);exportPanel(2,"matrix");
+           exportMatrix("matrix");
            button(frame,"matrix","Show points",false);
            exportPanel(2,"matrix-points");
         }
@@ -499,9 +527,14 @@ class TraceDriver {
         dialog("addDensity",frame.getAddTimeDensityAction(),false);
         openFile(input);
         waitUntil("multiple traces",()->files().size()==2&&ready(files().get(1))&&ready((TraceList)field(frame,"combinedTraces")),30000);
+        edt(()->{frame.setBurnIn(1,burn);return null;});
+        waitUntil("second burn-in",()->files().get(1).getBurnIn()==burn&&ready(files().get(1))&&ready((TraceList)field(frame,"combinedTraces")),30000);
         edt(()->{((JTable)field(frame,"traceTable")).setRowSelectionInterval(0,1);return null;});
         menuState("multiple");
         selected(0);exportPanel(0,"multiple");exportPanel(3,"multiple");
+        exportPanel(2,"across");
+        selected(0,1);exportPanel(2,"across-matrix");exportMatrix("across-matrix");
+        selected(0);
         edt(()->{((JTable)field(frame,"traceTable")).setRowSelectionInterval(2,2);return null;});
         menuState("combined");
         save((TraceList)field(frame,"combinedTraces"),output.resolve("combined.tsv"));

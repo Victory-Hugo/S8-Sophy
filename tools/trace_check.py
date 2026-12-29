@@ -342,7 +342,7 @@ class Check:
             flags=["--burnin-states","0","--panel",panel,"--panel-data",dest,
                    "--svg",self.root/(tag+".svg"),"--pdf",self.root/(tag+".pdf")]
             for c in columns:flags+=["--column",c]
-            self.rust(tag,"tracer",[log],*flags)
+            result=self.rust(tag,"tracer",[log],*flags)
             with (self.root/"ui"/file).open() as src:
                 ref=list(csv.reader(src,delimiter="\t"))[1:]
             with dest.open() as src:
@@ -357,9 +357,14 @@ class Check:
                     for i,(row,pair) in enumerate(zip(actual,full)):
                         for k,value in zip(["x","y"],pair):
                             self.compare(f"{tag}.{operation}.{i}",k,float(row[k]),float(value))
-                # Tracer's default ESS-limited display picks floor(n / k) steps.
-                # The exact export in Sophy contains every paired observation.
-                actual=[actual[i*(len(actual)//len(ref))] for i in range(len(ref))]
+                full_result=self.rust("panel-scatter-full","tracer",[log],"--column","theta","--column","beta",
+                                      "--burnin-states","0","--panel","scatter","--full-points")
+                preview=full_result[0]["preview"][0]["points"]
+                self.compare(tag,"full preview points",len(preview),len(full),True)
+                for i,(row,pair) in enumerate(zip(preview,full)):
+                    for k in range(2):
+                        self.compare(f"{tag}.full.{i}",str(k),row[k],float(pair[k]))
+                actual=[dict(zip(["x","y"],p)) for p in result[0]["preview"][0]["points"]]
             self.compare(tag,"points",len(actual),len(ref),True)
             for i,(row,pair) in enumerate(zip(actual,ref)):
                 for k,value in zip(["x","y"],pair):
@@ -371,6 +376,48 @@ class Check:
             self.run(tag+"-fonts",["pdffonts",self.root/(tag+".pdf")])
             extracted=self.run(tag+"-text",["pdftotext",self.root/(tag+".pdf"),"-"])
             self.compare(tag,"extractable text","Sophy" in extracted,True)
+        self.joint_chains(log)
+    def joint_chains(self,log):
+        grid=self.run("jar-correlation",[self.jdk/"javap","-classpath",self.tracer,"-p","-c","dr.app.gui.chart.CorrelationPlot"])
+        self.compare("jar-correlation","uses release covariance","dr/stats/DiscreteStatistics.covariance" in grid,True)
+        for tag,files,columns in [("matrix",[log],["theta","beta","rootHeight"]),
+                                   ("across-matrix",[log,log],["theta","beta"])]:
+            dest=self.root/(tag+".tsv")
+            flags=["--burnin-states","0","--panel","joint","--panel-data",dest,"--show-points","--pdf",self.root/(tag+".pdf")]
+            for c in columns:flags+=["--column",c]
+            self.rust(tag,"tracer",files,*flags)
+            with dest.open() as src:
+                values=list(csv.DictReader(src,delimiter="\t"))
+            with (self.root/"ui"/(tag+"-plots.tsv")).open() as src:
+                plots=list(csv.DictReader(src,delimiter="\t"))
+            # Multi-file Tracer keeps a stale leading copy of the first matrix.
+            # Compare the final complete grid by label, not HashMap iteration order.
+            width=len(columns)*len(files)
+            self.compare(tag,"rendered objects",len(plots),sum((k*len(columns))**2 for k in range(1,len(files)+1)),True)
+            complete=plots[-width**2:]
+            labels=[p["name"] for p in complete[:width]]
+            if len(files)>1:
+                labels=[str(int(n[0])+1)+" · "+n[2:] for n in labels]
+            self.compare(tag,"cells",len(values),len(complete),True)
+            for i,ref in enumerate(complete):
+                x,y=labels[int(float(ref["x"]))],labels[int(float(ref["y"]))]
+                row=next(v for v in values if v["x_label"]==x and v["y_label"]==y)
+                self.compare(f"{tag}.{i}","count",int(row["count"]),int(ref["count"]),True)
+                self.compare(f"{tag}.{i}","correlation",float(row["weight"]),float(ref["weight"]))
+        result=self.rust("across","tracer",[log,log],"--column","theta","--burnin-states","0","--panel","joint","--full-points","--combined")
+        with (self.root/"ui/across-2.tsv").open() as f:
+            ref=list(csv.reader(f,delimiter="\t"))[1:]
+        preview=result[0]["preview"][0]["points"]
+        self.compare("across","paired states",len(preview),len(ref),True)
+        for i,(row,pair) in enumerate(zip(preview,ref)):
+            for k in range(2):
+                self.compare(f"across.{i}",str(k),row[k],float(pair[k]))
+        with (self.root/"ui/combined.tsv").open() as f:
+            ref=next(csv.DictReader(f,delimiter="\t"))
+        self.compare("across","combined draws",result[-1]["count"],int(ref["count"]),True)
+        for k in KEYS:
+            key=k.replace(".0","_low").replace(".1","_high")
+            self.compare("across.combined",k,select(result[-1],k),float(ref[key]))
     def execute(self):
         self.run("compile-x",[self.jdk/"javac","-d",self.classes,"-cp",os.pathsep.join(map(str,[self.x,*self.fx])),"tools/trace_Probe.java"])
         self.run("compile-ui",[self.jdk/"javac","-d",self.classes,"-cp",self.tracer,"tools/trace_Tracer.java"])

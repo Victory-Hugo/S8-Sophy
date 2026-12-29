@@ -87,12 +87,16 @@ sophy trace run1.log --column rate --panel acf --lags 100 \
 | `density`、`kde` | 高斯核密度，`--bandwidth` 用参数自身单位。默认 h = 1.06 × min(sd, IQR / 1.34) × n⁻⁰·²，IQR 为零时用 sd。常量可手动指定正带宽。`--density-grid` 为 64 至 65536 的二次幂，默认 512，绘制点数可与卷积网格不同 |
 | `histogram`、`bar` | 连续直方图的高度为组频数除以总数与组距，默认请求 100 组。Tracer 按坐标轴刻度选择实际组数。`--relative` 使密度或直方图最高点为 1。离散柱图显示原标签和概率 |
 | `violin`、`box` | 小提琴图为镜像密度。Sophy 箱体取四分位数，须端取距箱体 1.5 倍四分位距内的最远实测值。Tracer 用 95% HPD 和全距 |
-| `joint`、`scatter`、`bubble`、`group`、`correlation` | 两个连续变量用散点，两个离散变量用联合频率气泡，一离散一连续用分组分布，多个连续参数用 Pearson 相关矩阵。`--show-points` 叠加配对点。`--group-style` 可选 `box`、`violin`、`interval` |
+| `joint`、`scatter`、`bubble`、`group`、`correlation` | 两个连续变量用散点，两个离散变量用联合频率气泡，一离散一连续用分组分布，多个连续参数用相关矩阵。`--show-points` 叠加配对点。`--group-style` 可选 `box`、`violin`、`interval` |
 | `trace` | 横轴按原始状态。`--display-burnin`、`--hide-burnin` 只改变图上烧入前缀的可见性，Tracer 默认显示。`--style line` 或 `points` 控制画法 |
 | `acf` | 每一阶的协方差、相关系数及有效配对数。`--lags N` 控制展示上限，默认 1999，估计截断点仍由实际序列决定 |
 | `diagnostics` | 配合 `--diagnostic-step` 和 `--metric` 查看随原始状态变化的指标 |
 
 散点图可选 `--style cross`、`--style points`、`--translucent`。`--sample-only` 或 `--sample N` 减少显示点，`--preview-width N` 设置终端预览点数，N 至少为 4。仅显示抽样不会影响统计量或精确数据表。要改变统计样本请用烧入、`--thin` 或条件筛选。`--x-range MIN..MAX`、`--y-range MIN..MAX` 指定可见范围。`--group-by trace|file|both` 决定颜色分组。`--legend` 取 `none`、`top`、`top-right`、`right`、`bottom-right`、`bottom`、`bottom-left`、`left`、`top-left`。
+
+两条链各选择一个参数时，`--panel joint` 自动配对。多链多列的联合图生成按链和列区分的交叉矩阵。只在原始状态相同且成对有限时纳入统计，散点表的 `index`、`peer_index` 对应两份文件的原始行号。每格记录有效配对数。Sophy 使用标准 Pearson 系数，Tracer 1.7.2 额外乘以 (n−1)/n，因此其非退化对角线也会略小于 1。
+
+Tracer 连续散点预览默认取两列较小的传统 ESS 向下取整并限制在 20 至 500 之间，最多使用实际配对数。`--full-points` 关闭此抽样。终端宽度仍限制显示点数，精确表始终保留全部配对点。
 
 ### 配色和字体
 
