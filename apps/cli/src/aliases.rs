@@ -1,0 +1,112 @@
+//! Adapt upstream spelling within an explicitly selected compatibility profile.
+//! Never turn a path after "--" into an option or invoke an external program.
+use std::ffi::OsString;
+pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
+    let Some(action) = raw.get(1).and_then(|x| x.to_str()) else {
+        return raw;
+    };
+    let mut mode = "";
+    for (i, x) in raw.iter().enumerate().take_while(|(_, x)| *x != "--") {
+        if x == "--compat" {
+            mode = raw.get(i + 1).and_then(|s| s.to_str()).unwrap_or_default()
+        }
+        if let Some(v) = x.to_str().and_then(|s| s.strip_prefix("--compat=")) {
+            mode = v
+        }
+    }
+    if !matches!(mode, "beastx" | "beast2" | "tracer") {
+        return raw;
+    }
+    let fx = mode == "beast2";
+    let mut out = Vec::new();
+    let mut tail = false;
+    let mut skip = false;
+    for (i, token) in raw.iter().enumerate() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        let s = token.to_str().unwrap_or_default();
+        tail |= s == "--";
+        if tail || !s.starts_with('-') || s == "-" {
+            out.push(token.clone());
+            continue;
+        }
+        let k = s.trim_start_matches('-');
+        let name = match (action, k) {
+            (_, "b" | "burnin") => {
+                if fx {
+                    "burnin-percent"
+                } else {
+                    "burnin-states"
+                }
+            }
+            (_, "bt" | "burninTrees") => "burnin-samples",
+            ("analyse" | "trace", "s" | "short") => "short",
+            ("analyse" | "trace", "e" | "ess") => "ess",
+            ("analyse" | "trace", "stdErr") => "std-err",
+            ("analyse" | "trace", "m" | "marginal") => "marginal",
+            ("analyse" | "trace", "t" | "tag") => "tag",
+            ("combine", "log") if fx => continue,
+            ("combine", "n") if fx => "particles",
+            ("combine", "n") => "renumber",
+            ("combine", "dir") => "particle-dir",
+            ("combine", "includeEvery") => "include-every",
+            ("combine", "bp" | "burninPercent") => "x-burnin-percent",
+            ("combine", "d") => "decimal",
+            ("combine", "r") => "resample",
+            ("combine", "s") => "scale",
+            ("combine", "t") => "trees",
+            ("annotate", "type" | "t") => "topology",
+            ("annotate", "nh" | "height") => "heights",
+            ("annotate", "ca" | "mrcaHeights") => {
+                out.push("--heights=ca".into());
+                continue;
+            }
+            ("annotate", "hi" | "hpdIntervals") => "hpd-intervals",
+            ("annotate", "hl" | "hpdLimit") => "hpd-limit",
+            ("annotate", "k") => "kde",
+            ("annotate", "kc" | "kdeCount") => "kde-count",
+            ("annotate", "kl" | "kdeLimit") => "kde-limit",
+            ("annotate", "lf" | "limitFrequency" | "limit") => "limit-frequency",
+            ("annotate", "lc" | "limitCount") => "limit-count",
+            ("annotate", "tt") => "target",
+            ("annotate", "rt") => "reference",
+            ("annotate", "tm") => "metrics",
+            ("annotate", "nt") => "threads",
+            ("annotate", "nx" | "nexusHeader") => "nexus-header",
+            ("annotate", "hpd2D") => "hpd2d",
+            ("annotate", "lowMem") => "low-memory",
+            ("annotate", "forceDiscrete") => "force-discrete",
+            ("annotate", "nohpd2D") => "no-hpd2d",
+            ("annotate", "noSA") => "no-sa",
+            ("annotate", "version_file") => "version-file",
+            ("annotate", "file") if fx => continue,
+            (_, "o" | "h" | "V") => {
+                out.push(token.clone());
+                continue;
+            }
+            _ if !s.starts_with("--")
+                && k.len() > 1
+                && k.starts_with(|c: char| c.is_ascii_alphabetic()) =>
+            {
+                k
+            }
+            _ => {
+                out.push(token.clone());
+                continue;
+            }
+        };
+        if fx
+            && matches!(k, "lowMem" | "noSA" | "nohpd2D" | "forceDiscrete")
+            && let Some(v @ ("true" | "false")) = raw.get(i + 1).and_then(|x| x.to_str())
+        {
+            skip = true;
+            if v == "false" {
+                continue;
+            }
+        }
+        out.push(format!("--{name}").into());
+    }
+    out
+}

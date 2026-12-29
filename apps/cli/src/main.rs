@@ -1,10 +1,21 @@
-use anyhow::Result;
+mod aliases;
+use anyhow::{Context as _, Result, ensure};
 use clap::{Arg, ArgAction, Command};
 use sophy_model::*;
 use std::{io::Write, path::PathBuf};
 fn command() -> Command {
     let mut cmd = Command::new("sophy")
         .version(env!("CARGO_PKG_VERSION"))
+        .about("Summaries of Phylogenies · trace and tree analysis")
+        .subcommand(
+            Command::new("completion")
+                .about("Print shell completions")
+                .arg(
+                    Arg::new("shell")
+                        .required(true)
+                        .value_parser(clap::value_parser!(clap_complete::Shell)),
+                ),
+        )
         .subcommand_required(true);
     for name in Action::names().into_iter().chain(["tui".into()]) {
         let mut sub = Command::new(name.clone())
@@ -27,6 +38,19 @@ fn command() -> Command {
                 Arg::new("format")
                     .long("format")
                     .value_parser(Format::names()),
+            )
+            .arg(
+                Arg::new("chain-burnin")
+                    .long("chain-burnin")
+                    .action(ArgAction::Append)
+                    .value_name("ID:percent|samples|states:N")
+                    .help("Override burn-in per chain, numbered from 1"),
+            )
+            .arg(
+                Arg::new("progress")
+                    .long("progress")
+                    .action(ArgAction::SetTrue)
+                    .help("Send JSON progress to stderr"),
             )
             .arg(Arg::new("column").long("column").action(ArgAction::Append))
             .arg(Arg::new("output").short('o').long("output"))
@@ -67,11 +91,20 @@ fn command() -> Command {
     cmd
 }
 fn start() -> Result<()> {
-    let matches = command().get_matches();
+    let matches = command().get_matches_from(aliases::normalize(std::env::args_os().collect()));
     let (name, m) = matches.subcommand().unwrap();
+    if name == "completion" {
+        clap_complete::generate(
+            *m.get_one::<clap_complete::Shell>("shell").unwrap(),
+            &mut command(),
+            "sophy",
+            &mut std::io::stdout(),
+        );
+        return Ok(());
+    }
     let arg = |k: &str| m.get_one::<String>(k).map(String::as_str);
     let mut r: Request = if let Some(path) = arg("config") {
-        serde_json::from_reader(std::fs::File::open(path)?)?
+        Request::read_config(std::fs::File::open(path)?).context("invalid config")?
     } else {
         Request::default()
     };
@@ -114,6 +147,15 @@ fn start() -> Result<()> {
     if let Some(x) = arg("burnin-states") {
         r.burnin = Some(Burnin::States(x.parse()?))
     }
+    if let Some(v) = m.get_many::<String>("chain-burnin") {
+        let mut ids = std::collections::BTreeSet::new();
+        for x in v {
+            let (id, b) = x.split_once(':').context("expected ID:UNIT:VALUE")?;
+            let id = id.parse()?;
+            ensure!(ids.insert(id), "duplicate chain burn-in override");
+            r.chain_burnin.insert(id, b.parse()?);
+        }
+    }
     if tui {
         return sophy_tui::run(r, arg("save-config"));
     }
@@ -129,20 +171,67 @@ fn start() -> Result<()> {
             );
         }
     }
+    sophy_service::validate(&r).context("invalid request")?;
     if let Some(p) = arg("save-config") {
         atomic(p.as_ref(), |w| Ok(serde_json::to_writer_pretty(w, &r)?))?
     }
-    let c = Context::default();
+    let mut c = Context::default();
+    if m.get_flag("progress") {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        c.progress = Some(tx);
+        std::thread::spawn(move || {
+            for event in rx {
+                if let Ok(line) = serde_json::to_string(&event) {
+                    eprintln!("{line}");
+                }
+            }
+        });
+    }
     let token = c.clone();
     ctrlc::set_handler(move || token.cancel())?;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-    sophy_service::run(&r, &c, &mut out)?;
+    let mut source = std::io::stdin().lock();
+    let task = sophy_service::run_with_input(&r, &c, &mut source, &mut out);
+    if let Err(err) = task {
+        if r.output.is_none() {
+            eprintln!("sophy: output may be partial");
+        }
+        return Err(err);
+    }
     out.flush()?;
     Ok(())
 }
 fn main() {
     if let Err(e) = start() {
         eprintln!("sophy: {e:#}");
-        std::process::exit(3)
+        let detail = format!("{e:#}");
+        let code = if detail.contains("cancelled") {
+            130
+        } else if [
+            "memory limit",
+            "temporary space",
+            "temp-dir",
+            "No space left",
+            "out of memory",
+            "budget",
+        ]
+        .iter()
+        .any(|q| detail.contains(q))
+        {
+            4
+        } else if e.is::<std::num::ParseIntError>()
+            || detail.starts_with("invalid request")
+            || detail.starts_with("invalid config")
+        {
+            2
+        } else if ["computation", "numerical", "convergence"]
+            .iter()
+            .any(|q| detail.contains(q))
+        {
+            5
+        } else {
+            3
+        };
+        std::process::exit(code)
     }
 }

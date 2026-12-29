@@ -115,7 +115,10 @@ impl Request {
     }
     pub fn validate(&self) -> Result<()> {
         ensure!(self.version == 1, "unsupported request version");
-        ensure!(!self.inputs.is_empty(), "supply one or more inputs");
+        ensure!(
+            !self.inputs.is_empty() || (self.action == Action::Annotate && self.flag("services")),
+            "supply one or more inputs"
+        );
         ensure!(
             self.thin > 0 && self.threads > 0 && self.threads <= 1024,
             "thin must be positive and threads in 1..=1024"
@@ -214,4 +217,51 @@ pub fn atomic(path: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> 
     f.as_file().sync_all()?;
     f.persist_noclobber(path)?;
     Ok(())
+}
+
+impl Request {
+    /// Version zero originally used a top-level integer percentage. Refuse ambiguous migrations.
+    pub fn read_config(input: impl std::io::Read) -> Result<Self> {
+        let mut json: serde_json::Value = serde_json::from_reader(input)?;
+        let obj = json
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("request JSON must be an object"))?;
+        if obj.get("version") == Some(&serde_json::json!(0)) {
+            if let Some(v) = obj.remove("burnin_percent") {
+                ensure!(
+                    !obj.contains_key("burnin"),
+                    "conflicting v0 burn-in settings"
+                );
+                obj.insert("burnin".into(), serde_json::json!({"percent":v}));
+            }
+            obj.insert("version".into(), 1.into());
+        }
+        let r: Self = serde_json::from_value(json)?;
+        ensure!(r.version == 1, "unsupported request version {}", r.version);
+        Ok(r)
+    }
+}
+impl std::str::FromStr for Burnin {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s.split_once(':') {
+            Some(("samples", n)) => Ok(Self::Samples(n.parse()?)),
+            Some(("states", n)) => Ok(Self::States(n.parse()?)),
+            Some(("percent", n)) => {
+                let p = n.parse()?;
+                ensure!(p <= 100, "percentage exceeds 100");
+                Ok(Self::Percent(p))
+            }
+            _ => bail!("use percent:N, samples:N or states:N"),
+        }
+    }
+}
+impl std::fmt::Display for Burnin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Percent(n) => write!(f, "percent:{n}"),
+            Self::States(n) => write!(f, "states:{n}"),
+            Self::Samples(n) => write!(f, "samples:{n}"),
+        }
+    }
 }

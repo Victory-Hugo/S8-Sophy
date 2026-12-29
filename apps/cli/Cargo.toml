@@ -13,3 +13,4 @@ sophy-service.workspace = true
 sophy-tui.workspace = true
 clap.workspace = true
 ctrlc = "3"
+clap_complete = "4"
