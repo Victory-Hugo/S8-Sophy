@@ -160,4 +160,4 @@ sophy annotate --external --topology mcc --heights ca \
 
 CLI 和 TUI 复用同一计算库与参数模型。可用 `--save-config run.json` 保存配置，在 `sophy tui --config run.json --save-config replay.json` 中查看结果，`r` 重算预览，`x` 执行并写出，`e` 保存可重放配置，`q` 退出。重放前请改用空闲输出路径，包括附加报告。
 
-`sophy annotate --services` 列出内置的 FX 拓扑和高度服务。`--version-file version.xml` 可按 XML 服务类型和类名选择允许的内置服务。未知服务名会触发错误。CCD0 和 CCD1 是独立的外部插件，Sophy 0.0.1 不动态加载它们。各原生日常入口、默认值及已知上游问题见 [参数与用例矩阵](tree-matrix.tsv) 和 [对照说明](tree-validation.md)。
+`sophy annotate --services` 列出内置的 FX 拓扑和高度服务。`--version-file version.xml` 可按 XML 服务类型和类名选择允许的内置服务。未知服务名会触发错误。用 `sophy annotate --services --include-plugins` 另列 CCD 1.1.0 注册的提供者。标为 `external-unavailable` 的服务仅用于识别，Sophy 0.0.1 不加载插件代码。通过名称、描述或类名选择时均会提示不可用。各原生日常入口、默认值及已知上游问题见 [参数与用例矩阵](tree-matrix.tsv) 和 [对照说明](tree-validation.md)。

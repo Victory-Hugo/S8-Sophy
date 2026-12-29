@@ -83,4 +83,4 @@ python3 tools/tree_ess_compare.py --sophy target/release/sophy \
 | TREE-EXT-CCD0 | CCD0 | `ccd.tools.CCD0PointEstimate` | 未装插件时选择失败，不能回退到 MCC | 需独立对照按分支频率扩展的 MAP 估计、罕见分支和未采样拓扑 |
 | TREE-EXT-CCD1 | CCD1 | `ccd.tools.CCD1PointEstimate` | 未装插件时选择失败，不能回退到 MCC | 需独立对照分裂频率估计、并列处理和目标分数 |
 
-`CCD2`、`CCD0Approx` 和 CCD 提供的 `HIPSTR` 也在该插件中。Sophy 的 HIPSTR 来源是 X 的公开方法，FX 兼容模式不将插件选择映射到 X。
+[CCD 的提供者定义](https://github.com/CompEvol/CCD/tree/f2f7b8cfff7df639e80381e7b7da28562ca03bff/src/ccd/tools)还包括 `CCD2`、`CCD0Approx` 和 CCD 提供的 `HIPSTR`。`--services --include-plugins` 显式登记全部五个提供者的名称、状态与类名，选择器另检查完整服务描述。Sophy 的 HIPSTR 来源是 X 的公开方法，FX 兼容模式不将插件选择映射到 X。

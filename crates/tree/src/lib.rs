@@ -26,6 +26,10 @@ use std::io::Write;
 
 pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
     c.check()?;
+    ensure!(
+        !r.flag("include-plugins") || r.flag("services"),
+        "--include-plugins requires --services"
+    );
     if r.flag("services") {
         let listed = options::services(r)?;
         if r.format == Format::Json {
