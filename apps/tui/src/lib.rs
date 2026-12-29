@@ -276,7 +276,11 @@ impl App {
             }
             return Ok(true);
         }
-        let live = self.watching && !self.paused && self.job.is_none();
+        // Burn-in edits start a fresh observation asynchronously. A pause
+        // arriving before its first frame must freeze that frame, never
+        // discard the key or stop the mailbox before any data is visible.
+        let live =
+            self.watching && (!self.paused || self.view.live.is_none()) && self.job.is_none();
         let worker = if live { &self.monitor } else { &self.worker };
         if let Some(update) = worker.take() {
             let job = self.job.take();
@@ -294,6 +298,7 @@ impl App {
             }
             if live && update.result.is_err() {
                 self.watching = false;
+                self.paused = false;
             }
             match update.result? {
                 Product::Result(p) => {
@@ -324,9 +329,12 @@ impl App {
                         && self.r.opt("elapsed-seconds").is_none()
                         && self.r.opt("snapshots").and_then(|s| s.parse().ok())
                             != Some(f.generation);
+                    self.paused &= self.watching;
                     self.status = format!(
                         "{} · frame {} · {time:.1} ms",
-                        if self.watching {
+                        if self.paused {
+                            "View paused"
+                        } else if self.watching {
                             "Watching"
                         } else {
                             "Snapshot"
@@ -401,6 +409,19 @@ impl App {
             return self.picker_event(event);
         }
         match event {
+            Event::Key(key)
+                if key.kind != KeyEventKind::Release
+                    && (key.code == K::Enter
+                        || key.code == K::Char('j') && key.modifiers.contains(Mod::CONTROL))
+                    && self.editing.as_ref().is_some_and(Editor::paths) =>
+            {
+                let editor = self.editing.as_mut().unwrap();
+                if key.modifiers.contains(Mod::CONTROL) {
+                    editor.path_newline()
+                } else {
+                    editor.path_enter()
+                }
+            }
             Event::Key(key) => return self.input(key),
             Event::Paste(text) => {
                 if let Some(e) = &mut self.editing {
@@ -456,6 +477,7 @@ pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
         app.error(e)
     }
     let mut dirty = true;
+    let mut drawn = Instant::now();
     loop {
         match app.receive() {
             Ok(update) => dirty |= update,
@@ -464,7 +486,12 @@ pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
                 dirty = true
             }
         }
-        if dirty {
+        // In a terminal without bracketed paste hundreds of individual
+        // characters can arrive together. Bound painting, never drop input.
+        let burst = app.editing.as_ref().is_some_and(Editor::paths)
+            && drawn.elapsed() < Duration::from_millis(16)
+            && event::poll(Duration::ZERO)?;
+        if dirty && !burst {
             terminal.draw(|f| {
                 ui::draw(f, &app);
                 if !colors {
@@ -474,14 +501,18 @@ pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
                     }
                 }
             })?;
+            drawn = Instant::now();
             dirty = false;
         }
         let busy = app.picker.as_ref().is_some_and(|p| p.waiting())
             || app.job.is_some()
-            || app.watching && !app.paused
+            || app.watching && (!app.paused || app.view.live.is_none())
             || app.inspector.due.is_some()
             || app.drag.is_some();
-        if event::poll(Duration::from_millis(if busy { 16 } else { 150 }))? {
+        let pending = app.editing.as_ref().and_then(Editor::remaining);
+        let interval = Duration::from_millis(if busy { 16 } else { 150 });
+        let wait = pending.map_or(interval, |remaining| remaining.min(interval));
+        if event::poll(wait)? {
             let e = event::read()?;
             if matches!(&e,Event::Mouse(m) if m.kind==MouseEventKind::Moved) {
                 continue;
@@ -500,6 +531,13 @@ pub fn run_colored(r: Request, save: Option<&str>, colors: bool) -> Result<()> {
                     execute!(std::io::stdout(), event::DisableMouseCapture)?;
                 }
             }
+        } else if app.editing.as_ref().and_then(Editor::remaining) == Some(Duration::ZERO) {
+            // Commit a path list only after all queued lines are consumed.
+            // This keeps pasted filenames out of the command dispatcher.
+            if let Err(error) = app.commit() {
+                app.error(error)
+            }
+            dirty = true;
         }
     }
     Ok(())

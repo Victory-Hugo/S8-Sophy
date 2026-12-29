@@ -319,6 +319,17 @@ pub struct Monitor {
     pub interval: Duration,
     pub frames: Option<u64>,
 }
+
+struct Column<'a> {
+    name: &'a str,
+    sources: Vec<(usize, usize)>,
+    history: Option<History>,
+}
+struct History {
+    axis: usize,
+    count: usize,
+    stride: Option<usize>,
+}
 fn paths(s: &str) -> Result<Vec<PathBuf>> {
     if s.starts_with('[') {
         Ok(serde_json::from_str(s)?)
@@ -476,6 +487,34 @@ impl Monitor {
         Ok(Some(self.snapshot(c)?))
     }
 
+    // Fixed intervals use the first contributing chain. A bounded curve
+    // uses the chain that reaches furthest and includes its final draw.
+    fn history(&self, selected: &[Vec<usize>], column: &Column<'_>) -> Option<History> {
+        if let Some(n) = self.curve_points {
+            let (axis, &(chain, _)) =
+                column
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|&(_, &(i, _))| {
+                        selected[i].last().map(|&j| self.chains[i].trace.states[j])
+                    })?;
+            Some(History {
+                axis,
+                count: n.min(selected[chain].len()),
+                stride: None,
+            })
+        } else {
+            let stride = self.curve?;
+            let &(chain, _) = column.sources.first()?;
+            Some(History {
+                axis: 0,
+                count: selected[chain].len() / stride,
+                stride: Some(stride),
+            })
+        }
+    }
+
     fn snapshot(&self, c: &Context) -> Result<Frame> {
         let r = &self.r;
         let selected: Vec<_> = self
@@ -485,30 +524,69 @@ impl Monitor {
             .map(|(i, ch)| ch.select(r, i + 1))
             .collect();
         let mut chains = vec![];
-        let mut names = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        // Retain first-seen column order even for partially overlapping
+        // headers. One pass avoids a full header scan for every statistic.
+        let mut columns = Vec::new();
+        let mut seen = std::collections::HashMap::new();
         for (i, (ch, ix)) in self.chains.iter().zip(&selected).enumerate() {
             let states = ch.states();
-            names.extend(ch.trace.names.iter().filter(|name| seen.insert(*name)));
+            for (col, name) in ch.trace.names.iter().enumerate() {
+                let slot = *seen.entry(name.as_str()).or_insert_with(|| {
+                    columns.push(Column {
+                        name,
+                        sources: Vec::new(),
+                        history: None,
+                    });
+                    columns.len() - 1
+                });
+                let sources = &mut columns[slot].sources;
+                if !ix.is_empty() && sources.last().is_none_or(|&(id, _)| id != i) {
+                    sources.push((i, col));
+                }
+            }
             let restart = ch.error.as_ref().is_some_and(|s| s.contains("restart:"));
             chains.push(json!({"chain":i+1,"segment":if restart{2}else{1},"status":if restart{"restarted"}else if ch.error.is_some(){"failed"}else if states.is_empty(){"waiting"}else{"ready"},
  "error":ch.error,"complete":states.len(),"retained":ix.len(),"latest":states.last(),"first":ix.first().map(|&j|states[j]),"cutoff":ix.last().map(|&j|states[j]),
  "log_updated":ch.log.as_ref().and_then(Feed::updated),"tree_updated":ch.tree.as_ref().and_then(Feed::updated),
  "tree_count":ch.trees.states.len(),"tree_latest":ch.trees.states.last(),"pairing":ch.pairing()}));
         }
-        let mut parameters = vec![];
-        for name in names {
+        // Budget the JSON display independently of the compact numeric
+        // columns. A consumer can still be rendering the previous frame.
+        // Charge before doing prefix work or allocating any large previews.
+        let mut remaining = r.memory_limit / if self.frames == Some(1) { 2 } else { 4 };
+        for column in &mut columns {
+            c.check()?;
+            column.history = self.history(&selected, column);
+            // A pair is an array of two arbitrary-precision JSON numbers,
+            // including the vector and strings. Summary objects include keys.
+            let mut bytes = 2048_u64;
+            for &(i, _) in &column.sources {
+                bytes =
+                    bytes.saturating_add(4096 + 224 * self.points.min(selected[i].len()) as u64);
+            }
+            if let Some(History { count, .. }) = column.history {
+                let entry =
+                    2048_u64.saturating_add(96_u64.saturating_mul(column.sources.len() as u64));
+                bytes = bytes.saturating_add(entry.saturating_mul(count as u64));
+            }
+            remaining=remaining.checked_sub(bytes).context(
+                "memory limit exceeded by monitor preview or history · lower preview-points or curve-points, increase curve-every, or select fewer columns"
+            )?;
+        }
+        let mut parameters = Vec::with_capacity(columns.len());
+        for Column {
+            name,
+            sources,
+            history: plan,
+        } in columns
+        {
             c.check()?;
             let mut values = vec![];
             let mut records = vec![];
             let mut axes = vec![];
-            for (i, (chain, indices)) in self.chains.iter().zip(&selected).enumerate() {
-                let Some(col) = chain.trace.names.iter().position(|x| x == name) else {
-                    continue;
-                };
-                if indices.is_empty() {
-                    continue;
-                }
+            for (i, col) in sources {
+                let chain = &self.chains[i];
+                let indices = &selected[i];
                 let x: Vec<_> = indices
                     .iter()
                     .map(|&j| chain.trace.values[col][j])
@@ -533,20 +611,13 @@ impl Monitor {
             let refs: Vec<_> = values.iter().map(Vec::as_slice).collect();
             let cross = sophy_trace::diagnostics(&refs, r.flag("common-prefix"));
             let mut history = vec![];
-            // Fixed intervals retain the original contract. A bounded display
-            // uses actual states on the chain reaching furthest, always
-            // including its final draw. Every prefix uses all selected values.
-            let axis = if self.curve_points.is_some() {
-                axes.iter().max_by_key(|a| a.last().copied())
-            } else {
-                axes.first()
-            };
-            if let Some(axis) = axis {
-                let (count, stride) = match (self.curve_points, self.curve) {
-                    (Some(n), _) => (n.min(axis.len()), None),
-                    (_, Some(step)) => (axis.len() / step, Some(step)),
-                    _ => (0, None),
-                };
+            if let Some(History {
+                axis,
+                count,
+                stride,
+            }) = plan
+            {
+                let axis = &axes[axis];
                 for pos in 1..=count {
                     let end = match stride {
                         Some(step) => pos * step,
@@ -574,9 +645,10 @@ impl Monitor {
                     history.push(json!({"state":state,"ess":ess,"diagnostics":sophy_trace::diagnostics(&prefixes,r.flag("common-prefix"))}));
                 }
             }
-            parameters.push(
-                json!({"column":name,"chains":records,"diagnostics":cross,"history":history}),
-            );
+            let mut parameter = json!({"column":name,"diagnostics":cross});
+            parameter["chains"] = Value::Array(records);
+            parameter["history"] = Value::Array(history);
+            parameters.push(parameter);
         }
         Ok(Frame {
             generation: self.generation,

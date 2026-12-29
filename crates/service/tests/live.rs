@@ -450,6 +450,78 @@ fn tre_files_and_gzip_magic_are_identified_even_when_the_header_is_split() -> Re
 }
 
 #[test]
+fn preview_and_history_limits_never_thin_statistics() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("bounded.log");
+    let mut text = "state\tx\ty\n".to_owned();
+    for i in 0..3000 {
+        text.push_str(&format!("{}\t{}\t{}\n", i, i % 47, i % 13));
+    }
+    fs::write(&path, text)?;
+    let mut r = Request {
+        action: Action::Monitor,
+        inputs: vec![path],
+        burnin: Some(Burnin::Samples(0)),
+        memory_limit: 2 << 20,
+        ..Default::default()
+    };
+    let ctx = Context::default();
+    let baseline = Monitor::new(&r)?.poll(&ctx)?.unwrap();
+    assert_eq!(baseline.parameters.len(), 2);
+    for (key, value) in [("curve-every", "1"), ("preview-points", "1000000")] {
+        r.options.insert(key.into(), value.into());
+        let err = Monitor::new(&r)?.poll(&ctx).unwrap_err();
+        assert!(err.to_string().contains("memory limit exceeded by monitor"));
+        r.options.remove(key);
+    }
+    r.options.insert("preview-points".into(), "8".into());
+    r.options.insert("curve-points".into(), "3".into());
+    let bounded = Monitor::new(&r)?.poll(&ctx)?.unwrap();
+    assert_eq!(bounded.chains, baseline.chains);
+    for (p, b) in bounded.parameters.iter().zip(&baseline.parameters) {
+        assert_eq!(p["chains"][0]["summary"], b["chains"][0]["summary"]);
+        assert_eq!(p["chains"][0]["summary"]["count"], 3000);
+        assert!(p["chains"][0]["preview"].as_array().unwrap().len() <= 8);
+        assert_eq!(p["history"][2]["ess"][0], b["chains"][0]["summary"]["ess"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn history_uses_the_furthest_chain_that_contains_each_column() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let a = dir.path().join("a.log");
+    let b = dir.path().join("b.log");
+    fs::write(&a, "state\tx\ty\n0\t1\t4\n5\t2\t6\n10\t3\t8\n")?;
+    fs::write(&b, "state\ty\tz\n0\t2\t7\n9\t4\t9\n18\t6\t11\n27\t8\t13\n")?;
+    let mut r = Request {
+        action: Action::Monitor,
+        inputs: vec![a, b],
+        burnin: Some(Burnin::Samples(0)),
+        ..Default::default()
+    };
+    r.options.insert("curve-points".into(), "2".into());
+    let ctx = Context::default();
+    let full = Monitor::new(&r)?.poll(&ctx)?.unwrap();
+    for (p, (id, end)) in full
+        .parameters
+        .iter()
+        .zip([("x", 10), ("y", 27), ("z", 27)])
+    {
+        assert_eq!(p["column"], id);
+        assert_eq!(p["history"][1]["state"], end);
+        assert_eq!(p["history"][1]["diagnostics"], p["diagnostics"]);
+    }
+    r.options.remove("curve-points");
+    r.options.insert("curve-every".into(), "2".into());
+    let fixed = Monitor::new(&r)?.poll(&ctx)?.unwrap();
+    assert_eq!(fixed.parameters[1]["history"].as_array().unwrap().len(), 1);
+    assert_eq!(fixed.parameters[1]["history"][0]["state"], 5);
+    assert_eq!(fixed.parameters[2]["history"][1]["state"], 27);
+    Ok(())
+}
+
+#[test]
 fn automatic_columns_follow_complete_numeric_fields_across_reordered_chains() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let a = tmp.path().join("first.log");

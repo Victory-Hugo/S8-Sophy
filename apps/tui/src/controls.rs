@@ -43,10 +43,10 @@ impl App {
         self.edit_error.clear();
         self.editing = Some(Editor::new(key, initial))
     }
-    fn commit(&mut self) -> Result<()> {
-        let e = self.editing.as_ref().unwrap();
+    pub(super) fn commit(&mut self) -> Result<()> {
+        let e = self.editing.as_mut().unwrap();
         let key = e.key;
-        let text = e.text.clone();
+        let text = e.submit()?;
         let mut refresh = false;
         let selected = self.selected_column();
         match key {
@@ -469,12 +469,11 @@ impl App {
             K::Char('v') => self.browse("column")?,
             K::Char('/') => self.search_input(),
             K::Char('p') if self.r.action == Monitor => {
-                ensure!(
-                    self.watching && self.view.live.is_some(),
-                    "Press r to start observation"
-                );
+                ensure!(self.watching, "Press r to start observation");
                 self.paused = !self.paused;
-                self.status = if self.paused {
+                self.status = if self.paused && self.view.live.is_none() {
+                    "Pausing after the first snapshot"
+                } else if self.paused {
                     "View paused · observation continues"
                 } else {
                     "Watching"

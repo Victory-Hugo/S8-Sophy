@@ -485,7 +485,12 @@ fn footer(f: &mut Frame, footer: Rect, hint: Rect, app: &App) {
             hint,
         )
     } else if let Some(e) = &app.editing {
-        let prefix = format!(" {} › ", e.key);
+        let n = e.preceding_lines();
+        let prefix = if n > 0 {
+            format!(" {} +{n} › ", e.key)
+        } else {
+            format!(" {} › ", e.key)
+        };
         let room = (hint.width as usize).saturating_sub(prefix.width());
         let (value, at) = e.visible(room);
         f.set_cursor_position((

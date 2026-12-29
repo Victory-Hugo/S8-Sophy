@@ -248,7 +248,9 @@ pub fn paths(text: &str) -> Result<Vec<PathBuf>> {
     } else {
         let mut paths = vec![];
         for line in text.split(['\r', '\n']).filter(|x| !x.trim().is_empty()) {
-            let mut it = line.trim().chars().peekable();
+            let line = line.trim();
+            let windows = line.as_bytes().get(1..3) == Some(b":\\") || line.starts_with(r"\\");
+            let mut it = line.chars().peekable();
             let mut tokens = vec![];
             let mut field = String::new();
             let mut quote = None;
@@ -266,6 +268,7 @@ pub fn paths(text: &str) -> Result<Vec<PathBuf>> {
                     quote = Some(c);
                     formatted = true;
                 } else if c == '\\'
+                    && !windows
                     && it
                         .peek()
                         .is_some_and(|c| matches!(c, ' ' | '\'' | '"' | '(' | ')'))
@@ -329,9 +332,19 @@ mod tests {
         assert_eq!(inputs(r#"["a.log"]["b.log"]"#), ["a.log", "b.log"]);
         assert_eq!(inputs("a.log\r\nb.log\r\n"), ["a.log", "b.log"]);
         assert_eq!(inputs("a.log b.log"), ["a.log", "b.log"]);
+        assert_eq!(inputs("   one path.log  "), ["one path.log"]);
         assert_eq!(inputs("a b.log"), ["a b.log"]);
         assert_eq!(inputs(r#"'a b.log' "c d.log""#), ["a b.log", "c d.log"]);
         assert_eq!(inputs(r"C:\Data\chain A.log"), [r"C:\Data\chain A.log"]);
+        assert_eq!(inputs(r"C:\Data\(new)\a.log"), [r"C:\Data\(new)\a.log"]);
+        assert_eq!(
+            inputs(r"\\host\share\(new)\a.log"),
+            [r"\\host\share\(new)\a.log"]
+        );
+        assert_eq!(
+            inputs(r#"["C:\\Data\\A.log"]["C:\\Data\\B.log"]"#),
+            [r"C:\Data\A.log", r"C:\Data\B.log"]
+        );
         assert_eq!(
             inputs(r"chain\ A.log chain\ B.log"),
             ["chain A.log", "chain B.log"]
