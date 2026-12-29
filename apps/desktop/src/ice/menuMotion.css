@@ -185,10 +185,14 @@ select option:disabled {
 }
 @media (prefers-reduced-motion: reduce) {
   /* The kit's 0.01 ms fallback still schedules inherited SVG colour changes. */
-  .sp-app .tool-nav [data-screen] > .sp-icon,
-  .sp-app .tracer-tabs [role="tab"],
-  .sp-app .tracer-tabs [role="tab"]::after {
-    transition-property: none;
+  .sp-app *,
+  .sp-app *::before,
+  .sp-app *::after,
+  [role="dialog"] button,
+  [role="dialog"] select {
+    transition-property: none !important;
+    transition-duration: 0s !important;
+    animation: none !important;
   }
 }
 
