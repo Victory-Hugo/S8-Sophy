@@ -183,6 +183,78 @@ fn log_layout_and_exact_spelling() -> Result<()> {
     Ok(())
 }
 #[test]
+fn column_units_follow_projection_and_reordered_inputs() -> Result<()> {
+    let dir = tempdir()?;
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let c = dir.path().join("reread");
+    fs::write(
+        &a,
+        "# source A\n# units\tsteps\tyears\tper-year\nstate\tx\ty\n0\t1\t2\n1\t2\t3\n",
+    )?;
+    fs::write(
+        &b,
+        "# source B\n# units\tsteps\tper-year\tyears\nSample\ty\tx\n0\t4\t5\n1\t6\t7\n",
+    )?;
+    let mut r = with(req(&[&a, &b]), &[("renumber", "true")]);
+    for selected in [vec![], vec!["y"], vec!["y", "x"]] {
+        r.columns = selected.iter().copied().map(str::to_owned).collect();
+        let result = execute(&r)?;
+        assert_eq!(result.matches("# units").count(), 1);
+        assert!(result.contains("# source A") && result.contains("# source B"));
+        let header = match selected.len() {
+            0 => "# units\tsteps\tyears\tper-year\nstate\tx\ty",
+            1 => "# units\tsteps\tper-year\nstate\ty",
+            _ => "# units\tsteps\tper-year\tyears\nstate\ty\tx",
+        };
+        assert!(result.contains(header), "{result}");
+        fs::write(&c, &result)?;
+        assert_eq!(execute(&req(&[&c]))?, result);
+    }
+    for metadata in [
+        "",
+        "# units\tsteps\tyears\tper-year\n",
+        "# units\tsteps\tdays\tyears\n",
+        "# units\tsteps\tper-year\tyears\textra\n",
+        "# units\tsteps\t\tyears\n",
+        "# units: years\n# units: days\n",
+    ] {
+        fs::write(&b, format!("{metadata}Sample\ty\tx\n0\t4\t5\n1\t6\t7\n"))?;
+        assert!(execute(&r).is_err(), "{metadata:?}");
+    }
+    for (p, sep) in [(&a, ": "), (&b, "=")] {
+        fs::write(
+            p,
+            format!("# units{sep}years\nstate\tx\ty\n0\t1\t2\n1\t2\t3\n"),
+        )?;
+    }
+    let result = execute(&r)?;
+    assert!(result.starts_with("# units: years\nstate\ty\tx\n"));
+    assert_eq!(result.matches("units").count(), 1);
+    Ok(())
+}
+
+#[test]
+fn tabs_inside_quoted_states_are_not_column_separators() -> Result<()> {
+    let dir = tempdir()?;
+    let input = dir.path().join("in");
+    let output = dir.path().join("out");
+    fs::write(&input, "state\tp\n\"\t7\"\t1\n\"8\t\"\t2\n")?;
+    for renumber in [false, true] {
+        let mut r = req(&[&input]);
+        if renumber {
+            r = with(r, &[("renumber", "true")]);
+        }
+        fs::write(&output, execute(&r)?)?;
+        let t = load(&output, &Context::default())?;
+        assert_eq!(t.rows[0].state, if renumber { 0 } else { 7 });
+        assert_eq!(t.rows[1].state, if renumber { 1 } else { 8 });
+        assert_eq!(t.rows[0].values[1], "1");
+        assert_eq!(t.rows[1].values[1], "2");
+    }
+    Ok(())
+}
+#[test]
 fn profile_specific_stepping_and_scaling() -> Result<()> {
     let dir = tempdir()?;
     let p = dir.path().join("timing");
