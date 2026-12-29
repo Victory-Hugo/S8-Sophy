@@ -100,7 +100,6 @@ impl App {
             }
             if task.format == Format::Json
                 && (task.action == Action::Demography || task.opt("panel").is_some())
-                && task.opt("column-batch").is_none()
                 && sophy_service::specs(task.action)
                     .iter()
                     .any(|f| f.name == "preview-width")
