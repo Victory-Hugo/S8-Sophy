@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, FolderOpen, List, ListFilter, Maximize, Ungroup } from "lucide-react"
 import { chooseFiles } from "@/lib/hooks"
 import { change, get, retry, update, useApp } from "@/lib/store"
@@ -198,7 +198,14 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
   const parameter = w.selected[0] ?? ""
   const [expanded, setExpanded] = useState<Plot>()
   const [compact, setCompact] = useState(false)
+  const [highlight, setHighlight] = useState<number>()
   const view = useMemo(() => snapshot(data, parameter, w.logs), [data, parameter, w.logs])
+  useEffect(() => setHighlight(undefined), [view])
+  function linkChain(target: EventTarget) {
+    const row =
+      target instanceof Element ? target.closest<HTMLElement>(".ice-trace-row, tr[data-chain]") : null
+    setHighlight(row ? Number(row.dataset.slotId ?? row.dataset.chain) : undefined)
+  }
   const enabled = w.logs.filter((s) => s.enabled)
   const burn = burnSummary(
     view
@@ -244,7 +251,7 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
         : "No results"
   const blank = <p className="ice-empty sp-muted">{hint}</p>
   const traces = view ? <TracePlot snapshot={view} measure={measure} /> : empty
-  const density = view ? <DensityPlot snapshot={view} /> : blank
+  const density = view ? <DensityPlot snapshot={view} highlight={highlight} /> : blank
   return (
     <section className="sp-page ice-trace" id="trace" aria-labelledby="traceHeading" data-dark={dark}>
       <Header
@@ -257,7 +264,15 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
       <div className="sp-analysis" id="analysis" data-detail={w.detail ? "open" : "closed"}>
         <TraceParameters compact={compact} toggle={setCompact} />
         <Grip pane="params" />
-        <section className="sp-board" aria-label="Posterior analysis" aria-busy={busy}>
+        <section
+          className="sp-board"
+          aria-label="Posterior analysis"
+          aria-busy={busy}
+          onPointerOver={(e) => linkChain(e.target)}
+          onPointerLeave={() => setHighlight(undefined)}
+          onFocus={(e) => linkChain(e.target)}
+          onBlur={() => setHighlight(undefined)}
+        >
           <div className="sp-topplots">
             <article className="sp-card sp-chart sp-traces" id="chart-traces">
               <div className="sp-row sp-between sp-chart-head">

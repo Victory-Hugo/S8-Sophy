@@ -8,7 +8,7 @@ import { spawn, execFileSync } from "node:child_process"
 import { createInterface } from "node:readline"
 import { createHash } from "node:crypto"
 import { join, relative, resolve, sep } from "node:path"
-import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises"
 
 const project = fileURLToPath(new URL("../../../", import.meta.url))
 const dir = fileURLToPath(new URL("../", import.meta.url))
@@ -32,8 +32,15 @@ const step = (x) => {
   check.tests.push(x)
 }
 console.log(path("report.json"))
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM })
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" })
+const profile = await mkdtemp(join(folder, "chromium-"))
+const launch = () =>
+  chromium.launchPersistentContext(profile, {
+    executablePath: process.env.CHROMIUM,
+    viewport: { width: 1440, height: 900 },
+    colorScheme: "dark",
+  })
+let browser = await launch()
+let page = browser.pages()[0]
 const worker = spawn(exe, ["worker", "--stdio"], { cwd: project, stdio: ["pipe", "pipe", "inherit"] })
 const lines = createInterface({ input: worker.stdout })[Symbol.asyncIterator]()
 const send = async (request) => {
@@ -71,53 +78,56 @@ function withhold(op) {
   gate = { op, pending, intercept }
   return { release, held }
 }
-await page.exposeFunction("realWorker", async (request) => {
-  const call = last.then(() => send(request))
-  last = call.catch(() => {})
-  const reply = await call
-  if (request.op === "page" && !request.channel && reply?.data?.[0]?.workspace) {
-    if (request.index === 0) {
-      latestId = request.id
-      latest = [...reply.data]
-    } else if (request.id === latestId) latest.push(...reply.data)
-  }
-  if (gate && request.op === gate.op && !request.channel) {
-    const job = gate
-    gate = undefined
-    job.intercept()
-    await job.pending
-  }
-  return reply
-})
-await page.addInitScript(() => {
-  window.__TAURI_INTERNALS__ = {
-    invoke: async (cmd, params) => {
-      if (cmd === "rpc") return window.realWorker(params.request)
-      if (cmd === "plugin:event|listen") return 1
-      if (cmd === "plugin:event|unlisten") return
-      throw Error("Unexpected native invocation " + cmd)
-    },
-    transformCallback() {
-      return 1
-    },
-    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-  }
-})
-await page.route("**/*", async (route) => {
-  const url = new URL(route.request().url())
-  if (url.origin !== "https://sophy.test") return route.abort()
-  const path = resolve(dist, "." + (url.pathname === "/" ? "/index.html" : url.pathname))
-  if (!path.startsWith(dist + sep)) return route.abort()
-  await route.fulfill({ path })
-})
-page.on("pageerror", (e) => {
-  console.log(e)
-  check.faults.push(e.message)
-})
-page.on("console", (x) => {
-  if (x.type() === "error" || x.type() === "warning") console.log(x.type(), x.text().slice(0, 225))
-})
-page.setDefaultTimeout(12000)
+async function attach() {
+  await page.exposeFunction("realWorker", async (request) => {
+    const call = last.then(() => send(request))
+    last = call.catch(() => {})
+    const reply = await call
+    if (request.op === "page" && !request.channel && reply?.data?.[0]?.workspace) {
+      if (request.index === 0) {
+        latestId = request.id
+        latest = [...reply.data]
+      } else if (request.id === latestId) latest.push(...reply.data)
+    }
+    if (gate && request.op === gate.op && !request.channel) {
+      const job = gate
+      gate = undefined
+      job.intercept()
+      await job.pending
+    }
+    return reply
+  })
+  await page.addInitScript(() => {
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (cmd, params) => {
+        if (cmd === "rpc") return window.realWorker(params.request)
+        if (cmd === "plugin:event|listen") return 1
+        if (cmd === "plugin:event|unlisten") return
+        throw Error("Unexpected native invocation " + cmd)
+      },
+      transformCallback() {
+        return 1
+      },
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    }
+  })
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url())
+    if (url.origin !== "https://sophy.test") return route.abort()
+    const path = resolve(dist, "." + (url.pathname === "/" ? "/index.html" : url.pathname))
+    if (!path.startsWith(dist + sep)) return route.abort()
+    await route.fulfill({ path })
+  })
+  page.on("pageerror", (e) => {
+    console.log(e)
+    check.faults.push(e.message)
+  })
+  page.on("console", (x) => {
+    if (x.type() === "error" || x.type() === "warning") console.log(x.type(), x.text().slice(0, 225))
+  })
+  page.setDefaultTimeout(12000)
+}
+await attach()
 const wait = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 12000 })
 const shot = async (name) => {
   const bytes = await page.screenshot({ path: join(folder, name + ".png"), animations: "disabled" })
@@ -185,6 +195,55 @@ const draw = async () =>
 const burn = (percent) => page.selectOption("#burn", String(percent))
 const detail = () => page.locator("#detail").click()
 const attr = (selector, key) => page.locator(selector).first().getAttribute(key)
+const panels = ["params", "side", "density"]
+const grip = (pane) => page.locator("[data-split=" + pane + "]")
+const sizes = () => Promise.all(panels.map(async (p) => Number(await grip(p).getAttribute("aria-valuenow"))))
+async function exerciseDivider(pane) {
+  const element = grip(pane)
+  await element.focus()
+  const size = async () => Number(await element.getAttribute("aria-valuenow"))
+  const initial = await size()
+  const min = Number(await element.getAttribute("aria-valuemin"))
+  const max = Number(await element.getAttribute("aria-valuemax"))
+  const horizontal = pane === "density"
+  const grow = pane === "side" ? "ArrowLeft" : horizontal ? "ArrowDown" : "ArrowRight"
+  await element.press("Home")
+  await draw()
+  assert.equal(await size(), min)
+  await element.press("Shift+" + grow)
+  await draw()
+  assert.equal(await size(), min + 32)
+  await element.press("End")
+  await draw()
+  assert.equal(await size(), max)
+  await element.press("Enter")
+  await draw()
+  assert.equal(await size(), initial)
+  async function drag(cancel) {
+    const bounds = await element.boundingBox()
+    const x = bounds.x + bounds.width / 2,
+      y = bounds.y + bounds.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + (horizontal ? 0 : pane === "side" ? -20 : 20), y + (horizontal ? 20 : 0), {
+      steps: 4,
+    })
+    await draw()
+    assert.equal(await size(), Math.min(initial + 20, max))
+    if (cancel) await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await draw()
+  }
+  await drag(true)
+  assert.equal(await size(), initial)
+  await drag(false)
+  await element.dblclick()
+  await draw()
+  assert.equal(await size(), initial)
+  await element.press(grow)
+  await draw()
+  assert.equal(await size(), initial + 8)
+}
 const generate = (index, n = 1200) => {
   const names = [
     "rootHeight",
@@ -275,6 +334,11 @@ try {
   await detail()
   await page.waitForTimeout(440)
   await shot("detail")
+  await page.locator("#rows tr[data-chain='2']").hover()
+  await page.locator("#density g[data-slot-id='2'][data-highlight=true]").waitFor()
+  await page.locator(".ice-trace-row[data-slot-id='3'] svg").focus()
+  await page.locator("#density g[data-slot-id='3'][data-highlight=true]").waitFor()
+  await page.mouse.move(2, 2)
   const summaryFits = () =>
     page
       .locator(".sp-summary")
@@ -288,6 +352,23 @@ try {
   await page.waitForTimeout(210)
   await shot("light")
   step("four chains, both themes, detail")
+  await page.emulateMedia({ colorScheme: "dark" })
+  assert.equal(await attr(".sp-app", "data-theme"), "light")
+  await appearance("system")
+  await wait(
+    (expected) =>
+      getComputedStyle(document.querySelector(".ice-trace-row[data-slot-id='2'] .sp-dot")).backgroundColor ===
+      expected,
+    color,
+  )
+  await page.emulateMedia({ colorScheme: "light" })
+  await wait(
+    (expected) =>
+      getComputedStyle(document.querySelector(".ice-trace-row[data-slot-id='2'] .sp-dot")).backgroundColor !==
+      expected,
+    color,
+  )
+  step("manual appearance and live operating system theme changes")
   await page.selectOption("#chain", "c2")
   await ready("rootHeight")
   assert.equal(await attr("#rhatValue", "data-value"), "Unavailable")
@@ -376,6 +457,155 @@ try {
   await page.locator(".sp-param[data-column=posterior]").waitFor()
   assert.equal(await page.locator(".sp-param").count(), 1)
   step("asynchronous column cancellation and retry")
+
+  await page.locator("#find").clear()
+  await detail()
+  await page.waitForTimeout(440)
+  const original = await sizes()
+  for (const pane of panels) await exerciseDivider(pane)
+  const saved = await sizes()
+  assert.deepEqual(
+    saved,
+    original.map((n) => n + 8),
+  )
+  await click("View settings")
+  await page.getByLabel("Translucent panels").uncheck()
+  await page.getByLabel("Reduce motion").check()
+  await click("Close settings")
+  assert.equal(await attr(".sp-app", "data-motion"), "off")
+  assert.equal(await attr(".sp-app", "data-glass"), "off")
+  assert.equal(await page.locator("#more").evaluate((el) => getComputedStyle(el).transitionDuration), "0s")
+  assert.equal(await page.locator("#params").evaluate((el) => getComputedStyle(el).backdropFilter), "none")
+  await ready("rootHeight", 4)
+  await shot("opaque")
+  step("three dividers with limits, keyboard increments, dragging, Esc cancellation and double-click reset")
+  await browser.close()
+  browser = await launch()
+  page = browser.pages()[0]
+  await attach()
+  await openLogs(paths)
+  await ready("rootHeight", 4)
+  assert.equal(await attr(".sp-app", "data-motion"), "off")
+  assert.equal(await attr(".sp-app", "data-glass"), "off")
+  assert.equal(await attr(".sp-app", "data-theme"), "dark")
+  assert.deepEqual(await sizes(), saved)
+  assert.ok(await page.evaluate(() => !JSON.stringify(localStorage).includes("run-0.log")))
+  await click("View settings")
+  await click("Reset layout")
+  await draw()
+  assert.deepEqual(await sizes(), original)
+  await page.getByLabel("Translucent panels").check()
+  await page.getByLabel("Reduce motion").uncheck()
+  await click("Close settings")
+  step("browser restart preserves only preferences and layout, full reset restores the original sizes")
+
+  const cdp = await page.context().newCDPSession(page)
+  // Playwright's regular screenshot restores the original context metrics,
+  // which could dispatch a resize back to 100% in the middle of this test.
+  const scaledShot = async (name, ratio) => {
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png" })
+    const bytes = Buffer.from(data, "base64")
+    await writeFile(join(folder, name + ".png"), bytes)
+    const viewport = await page.evaluate(() => ({
+      width: innerWidth,
+      height: innerHeight,
+      ratio: devicePixelRatio,
+    }))
+    assert.equal(viewport.ratio, ratio)
+    check.screens.push({ name, sha256: hash(bytes), viewport })
+  }
+  const summary = latest[0].workspace.summary
+  check.scale = []
+  let previousWidth = 0
+  for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {
+    const response = previousWidth ? withhold("page") : undefined
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor,
+      mobile: false,
+    })
+    await wait((d) => devicePixelRatio === d, deviceScaleFactor)
+    if (response) {
+      await response.held
+      response.release()
+    } else await page.waitForTimeout(600)
+    await ready("rootHeight", 4)
+    const width = latest[0].workspace.width
+    assert.ok(width > previousWidth, "higher DPR requests a wider bounded trace preview")
+    assert.deepEqual(latest[0].workspace.summary, summary, "scientific values must not depend on display DPI")
+    previousWidth = width
+    check.scale.push({ deviceScaleFactor, width })
+    await scaledShot("dpr-" + deviceScaleFactor, deviceScaleFactor)
+  }
+  for (const deviceScaleFactor of [1.25, 1.5, 2]) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: Math.round(1440 / deviceScaleFactor),
+      height: Math.round(900 / deviceScaleFactor),
+      deviceScaleFactor,
+      mobile: false,
+    })
+    await page.waitForTimeout(800)
+    await ready("rootHeight", 4)
+    assert.ok(
+      await page.evaluate(() => {
+        const workspace = document.querySelector("#trace")
+        const controls = workspace.querySelector(".sp-actions")
+        const plot = workspace.querySelector("#chart-traces")
+        return (
+          workspace.scrollWidth <= workspace.clientWidth + 1 &&
+          controls.getBoundingClientRect().bottom <= plot.getBoundingClientRect().top
+        )
+      }),
+    )
+    await scaledShot("scale-" + deviceScaleFactor, deviceScaleFactor)
+  }
+  await cdp.send("Emulation.clearDeviceMetricsOverride")
+  await cdp.detach()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.waitForTimeout(900)
+  await ready("rootHeight", 4)
+  step("100, 125, 150 and 200 percent pixel density with identical unrounded Rust estimates")
+
+  await click("Toggle properties")
+  await page.getByRole("button", { name: "Override chain burn-in", exact: true }).nth(1).click()
+  await page.locator(".override select[aria-label='Burn-in unit']").selectOption("samples")
+  await page.locator(".override [data-testid='chain-burn-in']").fill("47")
+  await click("Close properties")
+  await ready("rootHeight", 4)
+  assert.equal(await page.locator("#burn-value").textContent(), "Per chain")
+  assert.equal(latest[1].removed, 47)
+  assert.equal(await attr(".ice-trace-row[data-slot-id='2'] .ice-boundary", "data-state"), "470000")
+  await burn(20)
+  await ready("rootHeight", 4)
+  assert.ok(latest.every((row) => row.removed === 240))
+  step("per-chain burn-in boundaries and explicit reset to a common percentage")
+
+  const longColumn = "parameter_" + "length_".repeat(42)
+  const longName = await log(
+    "long-" + "file-".repeat(25) + ".log",
+    "state\t" + longColumn + "\n0\t1\n1\t2\n2\t3\n",
+  )
+  await openLogs([longName])
+  await ready(longColumn)
+  await page.setViewportSize({ width: 640, height: 768 })
+  await draw()
+  assert.ok(
+    await page.evaluate(() => {
+      const content = document.querySelector("#trace")
+      const heading = document.querySelector("#traceHeading")
+      const actions = document.querySelector("#trace .sp-actions")
+      const plot = document.querySelector("#chart-traces")
+      return (
+        content.scrollWidth <= content.clientWidth + 1 &&
+        heading.title.length > 250 &&
+        actions.getBoundingClientRect().bottom <= plot.getBoundingClientRect().top
+      )
+    }),
+  )
+  await shot("long-names")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  step("long paths and parameter labels at 640 pixels")
 
   const origin = (1n << 87n) + 13n
   const large = await log(
@@ -476,4 +706,5 @@ try {
   await writeFile(join(folder, "report.json"), JSON.stringify(check, null, 2))
   await browser.close()
   worker.stdin.end()
+  await rm(profile, { recursive: true, force: true, maxRetries: 3 })
 }

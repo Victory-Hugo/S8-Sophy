@@ -35,14 +35,47 @@ export function useBox() {
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     window.addEventListener("resize", measure)
-    measure()
+    // Moving between monitors can change the pixel ratio without changing
+    // the CSS content box. Re-arm the query at the new display density.
+    let resolution: MediaQueryList | undefined
+    function watchDisplay() {
+      resolution?.removeEventListener("change", watchDisplay)
+      resolution = window.matchMedia("(resolution: " + (window.devicePixelRatio || 1) + "dppx)")
+      resolution.addEventListener("change", watchDisplay)
+      measure()
+    }
+    watchDisplay()
+    const stopRatioCheck = observeRatio(watchDisplay)
     return () => {
       cancelAnimationFrame(frame)
+      stopRatioCheck()
       observer.disconnect()
+      resolution?.removeEventListener("change", watchDisplay)
       window.removeEventListener("resize", measure)
     }
   }, [])
   return { element, ...box }
+}
+
+// Some embedded Chromium versions update devicePixelRatio without firing a
+// resolution media-query or resize event. Keep one lightweight fallback per
+// mounted workspace, without reading layout until the ratio actually changes.
+const displays = new Set<() => void>()
+let displayCheck: ReturnType<typeof setInterval> | undefined
+function observeRatio(measure: () => void) {
+  displays.add(measure)
+  if (displays.size === 1) {
+    let current = window.devicePixelRatio
+    displayCheck = setInterval(() => {
+      if (document.hidden || window.devicePixelRatio === current) return
+      current = window.devicePixelRatio
+      for (const remeasure of displays) remeasure()
+    }, 750)
+  }
+  return () => {
+    displays.delete(measure)
+    if (!displays.size) clearInterval(displayCheck)
+  }
 }
 
 interface Dot {
@@ -50,6 +83,7 @@ interface Dot {
   y: number
   text: string
   color: string
+  slot?: number
 }
 
 // Never interpolate over a missing interval. Show coordinates of actual
@@ -450,6 +484,7 @@ function densityMap(snapshot: Snapshot, width: number, height: number) {
       x: px(a),
       y: py(b),
       color,
+      slot,
       text: "Chain " + slot + " · " + a + " · Density " + b,
     }))
     points.push(...dots)
@@ -468,11 +503,12 @@ function densityMap(snapshot: Snapshot, width: number, height: number) {
 }
 
 const noPoints: Dot[] = []
-export function DensityPlot({ snapshot }: { snapshot: Snapshot }) {
+export function DensityPlot({ snapshot, highlight }: { snapshot: Snapshot; highlight?: number }) {
   const { element, width, height } = useBox()
   const { unit, summary, chains } = snapshot
   const map = useMemo(() => densityMap(snapshot, width, height), [snapshot, width, height])
   const { active, events } = useProbe(map?.points ?? noPoints)
+  const focus = active?.slot ?? highlight
   const missing = chains.filter((c) => !c.workspace.density.length)
   const reason = missing
     .map((c) => "Chain " + c.slot + " · " + (c.workspace.density_reason || "Density unavailable"))
@@ -497,7 +533,7 @@ export function DensityPlot({ snapshot }: { snapshot: Snapshot }) {
           )
         })}
         {curves.map(({ d, color, from, to, slot, method }) => (
-          <g key={slot} data-slot-id={slot}>
+          <g key={slot} data-slot-id={slot} data-highlight={focus == null ? undefined : focus === slot}>
             <title>{"Chain " + slot + " · " + method}</title>
             <path
               d={d + "L" + to + "," + bottom + "L" + from + "," + bottom + "Z"}
@@ -508,7 +544,7 @@ export function DensityPlot({ snapshot }: { snapshot: Snapshot }) {
               d={d}
               stroke={color}
               strokeDasharray={chainDash(slot)}
-              strokeWidth={1.95}
+              strokeWidth={focus === slot ? 2.4 : 1.95}
               fill="none"
               strokeLinejoin="round"
             />
@@ -562,7 +598,7 @@ export function DensityPlot({ snapshot }: { snapshot: Snapshot }) {
         </text>
       </>
     )
-  }, [map, summary, width, height, unit])
+  }, [map, summary, width, height, unit, focus])
   return (
     <div className="ice-density-plot" ref={element}>
       {map ? (
