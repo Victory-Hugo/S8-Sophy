@@ -403,3 +403,60 @@
     min-height: 985px;
   }
 }
+.sp-app .tracer-trace-controls,
+.sp-app .tracer-range {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+  font-size: 12px;
+}
+.sp-app .tracer-trace-controls label,
+.sp-app .tracer-trace-controls .ice-text-button,
+.sp-app .tracer-range label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sp-app .tracer-trace-controls [type="checkbox"] {
+  accent-color: var(--sp-accent);
+}
+.sp-app .tracer-trace-controls .sp-icon {
+  width: 14px;
+  height: 14px;
+}
+.sp-app .ice-trace .tracer-range input.sp-field {
+  width: min(18ch, 25vw);
+}
+.sp-app .tracer-trace-controls .sp-hint {
+  font-size: 12px;
+  margin-left: auto;
+}
+.sp-app .ice-trace-scroll svg {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+.sp-app .tracer-brush {
+  pointer-events: none;
+  position: absolute;
+  inset-block: 0;
+  background: var(--sp-selected);
+  border-inline: 1px solid var(--sp-accent);
+}
+.sp-app .tracer-overlay-legend {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+.sp-app .ice-trace-scroll[data-overlay="true"] {
+  top: 26px;
+}
+.sp-app .ice-trace-scroll[data-overlay="true"] .ice-axis {
+  bottom: 0;
+}
+.sp-app .ice-trace[data-tab="trace"] .sp-analysis[data-detail="open"] {
+  min-height: calc(444px + var(--sp-detail-height));
+}

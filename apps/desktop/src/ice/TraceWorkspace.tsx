@@ -11,6 +11,7 @@ import { burnSummary, parameterName, snapshot } from "./traceModel"
 import { TraceSplitter, useTraceSizes } from "./TraceLayout"
 import "./trace.css"
 import "./traceTable.css"
+import { TraceTools } from "./TraceZoom"
 import { TraceCompare } from "./TraceCompare"
 import { TraceTabs, TracePager } from "./TraceTabs"
 import { TracePanels } from "./TracePanels"
@@ -238,7 +239,8 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
       target instanceof Element
         ? target.closest<HTMLElement>(".ice-trace-row, tr[data-chain], .tracer-legend [data-slot-id]")
         : null
-    setHighlight(row ? Number(row.dataset.slotId ?? row.dataset.chain) : undefined)
+    const slot = row?.dataset.slotId ?? row?.dataset.chain
+    setHighlight(slot ? Number(slot) : undefined)
   }
   const burn = burnSummary(
     view
@@ -401,6 +403,7 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
         >
           <TraceTabs tab={tab} />
           <TracePager page={page} />
+          {trace && <TraceTools snapshot={view} />}
           <section id="tracer-panel" role="tabpanel" aria-labelledby={"tracer-tab-" + tab}>
             {compare ? (
               compareReady ? (
@@ -427,7 +430,11 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
                           <article key={page.names[i]} className="sp-card sp-chart">
                             <h2>{page.names[i]}</h2>
                             <div className="sp-plot ice-trace-plot">
-                              <TracePlot snapshot={v} measure={i === 0 && !exporting ? measure : undefined} />
+                              <TracePlot
+                                snapshot={v}
+                                group={i}
+                                measure={i === 0 && !exporting ? measure : undefined}
+                              />
                             </div>
                           </article>
                         ),

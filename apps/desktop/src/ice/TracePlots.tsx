@@ -9,6 +9,10 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react"
+import { useApp } from "@/lib/store"
+import { useTracerUI } from "./TraceLayout"
+import { useTraceBrush } from "./TraceZoom"
+import { drawingBudget } from "./traceZoom"
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
 import { chainTitle, exact, essLabel, type Chain, type Snapshot } from "./traceModel"
 
@@ -18,23 +22,17 @@ export function useBox() {
   useLayoutEffect(() => {
     const node = element.current
     if (!node) return
-    let frame = 0
-    function measure() {
-      if (frame) return
-      frame = requestAnimationFrame(() => {
-        frame = 0
-        const width = node!.clientWidth,
-          height = node!.clientHeight,
-          dpr = window.devicePixelRatio || 1
-        if (width && height)
-          setBox((v) =>
-            v.width === width && v.height === height && v.dpr === dpr ? v : { width, height, dpr },
-          )
-      })
+    function measure(width = node!.clientWidth, height = node!.clientHeight) {
+      const dpr = window.devicePixelRatio || 1
+      if (width && height)
+        setBox((v) =>
+          v.width === width && v.height === height && v.dpr === dpr ? v : { width, height, dpr },
+        )
     }
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(([entry]) =>
+      measure(Math.round(entry.contentRect.width), Math.round(entry.contentRect.height)),
+    )
     observer.observe(node)
-    window.addEventListener("resize", measure)
     // Moving between monitors can change the pixel ratio without changing
     // the CSS content box. Re-arm the query at the new display density.
     let resolution: MediaQueryList | undefined
@@ -47,11 +45,9 @@ export function useBox() {
     watchDisplay()
     const stopRatioCheck = observeRatio(watchDisplay)
     return () => {
-      cancelAnimationFrame(frame)
       stopRatioCheck()
       observer.disconnect()
       resolution?.removeEventListener("change", watchDisplay)
-      window.removeEventListener("resize", measure)
     }
   }, [])
   return { element, ...box }
@@ -91,6 +87,7 @@ interface Dot {
 function useProbe(points: Dot[]) {
   const [cursor, setCursor] = useState<number>()
   const active = cursor == null ? undefined : points[cursor]
+  const bins = useMemo(() => new Map<number, number[]>(), [points])
   useEffect(() => setCursor(undefined), [points])
   function onPointerMove(e: PointerEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -98,15 +95,26 @@ function useProbe(points: Dot[]) {
       y = e.clientY - rect.top
     let best = Infinity,
       index: number | undefined
-    for (let i = 0; i < points.length; i++) {
-      const p = points[i],
-        dx = x - p.x,
-        dy = y - p.y
-      if (Math.abs(dx) > 18) continue
-      const distance = dx * dx + dy * dy * 0.06
-      if (distance < best) {
-        best = distance
-        index = i
+    // Index by horizontal pixel band only on first hover. Work per move
+    // then depends on the hit area, not on every point in every chain.
+    if (!bins.size) {
+      for (let i=0; i<points.length; i++) {
+        const key=Math.floor(points[i].x/18)
+        const group=bins.get(key)
+        if (group) group.push(i)
+        else bins.set(key,[i])
+      }
+    }
+    const hit=Math.floor(x/18)
+    for(let group=hit-1;group<=hit+1;group++) {
+      for (const i of bins.get(group)??[]) {
+        const p=points[i],dx=x-p.x,dy=y-p.y
+        if (Math.abs(dx)>18) continue
+        const distance=dx*dx+dy*dy*.06
+        if(distance<best) {
+          best=distance
+          index=i
+        }
       }
     }
     setCursor(index)
@@ -165,16 +173,16 @@ function xLabels(ticks: Tick[], left: number, width: number, container: number) 
   })
 }
 
-function chainScale(snapshot: Snapshot) {
+function chainScale(snapshot: Snapshot, showBurn: boolean, overlay: boolean) {
   const bounds = extent()
   for (const { workspace } of snapshot.chains) {
-    for (const group of [workspace.burnin_segments, workspace.segments]) {
+    for (const group of showBurn ? [workspace.burnin_segments, workspace.segments] : [workspace.segments]) {
       for (const segment of group) for (const [, value] of segment) bounds.include(value)
     }
   }
   const range = bounds.domain()
   if (!range) return
-  const y = valueAxis(range, 2)
+  const y = valueAxis(range, overlay ? 5 : 2)
   if (snapshot.labels.length) {
     y.ticks = [...new Set(range)].map((v) => ({
       at: y.position(v),
@@ -187,6 +195,8 @@ function chainScale(snapshot: Snapshot) {
 
 interface RowProps {
   chain: Chain
+  overlay?: Chain[]
+  showBurn: boolean
   left: number
   span: number
   width: number
@@ -198,8 +208,68 @@ interface RowProps {
   compact: boolean
 }
 
+function mapLines(
+  snapshot: Chain[],
+  x: RowProps["x"],
+  y: RowProps["y"],
+  left: number,
+  span: number,
+  height: number,
+  labels: string[],
+  showBurn: boolean,
+) {
+  const px = (state: string) => left + x.position(state) * span
+  const py = (v: number) => height - 9 - (y?.position(v) ?? 0.5) * (height - 18)
+  const limit = (v: number) => Math.max(left, Math.min(left + span, v))
+  const points: Dot[] = []
+  const layers = snapshot.map((chain) => {
+    const { slot, workspace: view } = chain
+    const color = chainColor(slot)
+    const segments: { d: string; burn: boolean; from: number; to: number; single?: Dot }[] = []
+    for (const burn of [true, false]) {
+      if (burn && !showBurn) continue
+      for (const data of burn ? view.burnin_segments : view.segments) {
+        if (!data.length) continue
+        const dots = data.map(([state, value]) => ({
+          x: px(state),
+          y: py(value),
+          color,
+          slot,
+          text:
+            (snapshot.length > 1 ? "Chain " + slot + " · " : "") +
+            (burn ? "Burn-in · " : "") +
+            "State " +
+            state +
+            " · " +
+            (labels[value] ?? String(value)),
+        }))
+        points.push(...dots)
+        segments.push({
+          d: path(dots),
+          burn,
+          from: dots[0].x,
+          to: dots[dots.length - 1].x,
+          single: dots.length === 1 ? dots[0] : undefined,
+        })
+      }
+    }
+    const threshold =
+      showBurn && chain.removed > 0 && view.first_retained_state !== null
+        ? px(view.first_retained_state)
+        : undefined
+    const boundary =
+      threshold != null && threshold >= left && threshold <= left + span ? threshold : undefined
+    const start = limit(px(view.raw_first_state))
+    const end = limit(threshold ?? px(view.raw_last_state))
+    return { slot, color, segments, start, end, boundary, view, removed: chain.removed }
+  })
+  return { layers, points }
+}
+
 const TraceRow = memo(function TraceRow({
   chain,
+  overlay,
+  showBurn,
   left,
   span,
   width,
@@ -214,50 +284,21 @@ const TraceRow = memo(function TraceRow({
   const color = chainColor(slot)
   const id = useId().replace(/[^a-z0-9]/gi, "")
   const base = height - 9
-  const mapping = useMemo(() => {
-    const px = (s: string) => left + x.position(s) * span
-    const py = (v: number) => base - (y?.position(v) ?? 0.5) * (height - 18)
-    const segments: { d: string; burn: boolean; from: number; to: number; single?: Dot }[] = []
-    const points: Dot[] = []
-    for (const burn of [true, false]) {
-      for (const data of burn ? view.burnin_segments : view.segments) {
-        if (!data.length) continue
-        const dots = data.map(([state, value]) => ({
-          x: px(state),
-          y: py(value),
-          color,
-          text: (burn ? "Burn-in · " : "") + "State " + state + " · " + (labels[value] ?? String(value)),
-        }))
-        points.push(...dots)
-        segments.push({
-          d: path(dots),
-          burn,
-          from: dots[0].x,
-          to: dots[dots.length - 1].x,
-          single: dots.length === 1 ? dots[0] : undefined,
-        })
-      }
-    }
-    return { segments, points, px }
-  }, [left, x, span, base, y, height, color, view, labels])
+  const mapping = useMemo(
+    () => mapLines(overlay ?? [chain], x, y, left, span, height, labels, showBurn),
+    [overlay, chain, x, y, left, span, height, labels, showBurn],
+  )
   const { active, events } = useProbe(mapping.points)
-  const boundary =
-    chain.removed > 0 && view.first_retained_state !== null
-      ? mapping.px(view.first_retained_state)
-      : undefined
-  const start = mapping.px(view.raw_first_state)
-  const end = boundary ?? mapping.px(view.raw_last_state)
   const marks = useMemo(
     () => (
       <>
-        <defs>
-          <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity=".14" />
-            <stop offset="100%" stopColor={color} stopOpacity=".01" />
-          </linearGradient>
-        </defs>
-        {chain.removed > 0 && !view.restarts && (
-          <rect className="ice-burn" x={start} width={Math.max(0, end - start)} y={0} height={height} />
+        {!overlay && (
+          <defs>
+            <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity=".14" />
+              <stop offset="100%" stopColor={color} stopOpacity=".01" />
+            </linearGradient>
+          </defs>
         )}
         {x.ticks.map((t) => (
           <line
@@ -278,70 +319,77 @@ const TraceRow = memo(function TraceRow({
             </text>
           </g>
         ))}
-        {boundary != null && (
-          <line
-            data-state={view.first_retained_state}
-            x1={boundary}
-            x2={boundary}
-            y1={0}
-            y2={height}
-            className="ice-boundary"
-          />
-        )}
-        {mapping.segments.map(({ d, burn, single, from, to }, i) => (
-          <g key={i} data-burn={burn}>
-            {burn && !!view.restarts && (
-              <rect className="ice-burn" x={from} y={0} width={Math.max(1, to - from)} height={height} />
+        {mapping.layers.map(({ slot, color, segments, start, end, boundary, view, removed }) => (
+          <g key={slot} data-trace-chain={slot}>
+            {showBurn && removed > 0 && !view.restarts && end > start && (
+              <rect
+                className="ice-burn"
+                x={start}
+                width={end - start}
+                y={0}
+                height={height}
+                style={{ opacity: 0.058 / mapping.layers.length }}
+              />
             )}
-            {single ? (
-              <circle cx={single.x} cy={single.y} fill={color} r={2.4} />
-            ) : (
-              <>
-                <path
-                  d={d + "L" + to + "," + base + "L" + from + "," + base + "Z"}
-                  fill={"url(#" + id + ")"}
-                />
-                <path
-                  d={d}
-                  stroke={color}
-                  strokeDasharray={chainDash(slot)}
-                  strokeWidth={1.18}
-                  fill="none"
-                  strokeLinejoin="round"
-                />
-              </>
+            {boundary != null && (
+              <line
+                data-state={view.first_retained_state}
+                x1={boundary}
+                x2={boundary}
+                y1={0}
+                y2={height}
+                className="ice-boundary"
+              />
             )}
+            {segments.map(({ d, burn, single, from, to }, i) => (
+              <g key={i} data-burn={burn}>
+                {burn && !!view.restarts && (
+                  <rect className="ice-burn" x={from} y={0} width={Math.max(1, to - from)} height={height} />
+                )}
+                {single ? (
+                  <circle cx={single.x} cy={single.y} fill={color} r={2.4} />
+                ) : (
+                  <>
+                    {!overlay && (
+                      <path
+                        d={d + "L" + to + "," + base + "L" + from + "," + base + "Z"}
+                        fill={"url(#" + id + ")"}
+                      />
+                    )}
+                    <path
+                      d={d}
+                      stroke={color}
+                      strokeDasharray={chainDash(slot)}
+                      strokeWidth={1.18}
+                      fill="none"
+                      strokeLinejoin="round"
+                    />
+                  </>
+                )}
+              </g>
+            ))}
           </g>
         ))}
       </>
     ),
-    [
-      id,
-      color,
-      chain.removed,
-      view,
-      x,
-      y,
-      left,
-      span,
-      height,
-      base,
-      labels,
-      boundary,
-      mapping,
-      start,
-      end,
-      slot,
-    ],
+    [overlay, id, color, x, y, left, span, height, base, labels, mapping, showBurn],
   )
   return (
-    <div className="ice-trace-row" data-slot-id={slot} style={{ height, top: row * height }}>
+    <div
+      className="ice-trace-row"
+      data-slot-id={overlay ? undefined : slot}
+      data-overlay={!!overlay}
+      style={{ height, top: row * height }}
+    >
       <svg
         {...events}
         width={width}
         height={height}
         role="img"
-        aria-label={chainTitle(chain) + ". Use the left and right arrows to inspect plotted samples."}
+        aria-label={
+          (overlay ? "Overlaid chains" : chainTitle(chain)) +
+          ". Use the left and right arrows to inspect plotted samples."
+        }
       >
         {marks}
         {active && (
@@ -349,31 +397,33 @@ const TraceRow = memo(function TraceRow({
             cx={active.x}
             cy={active.y}
             r={3.5}
-            fill={color}
+            fill={active.color}
             stroke="var(--sp-paper)"
             strokeWidth={1.5}
           />
         )}
       </svg>
-      <div className="ice-chain" title={chainTitle(chain)} data-compact={compact}>
-        <strong>
-          <span className="sp-dot" style={{ backgroundColor: color }} />
-          {compact ? "C" : "Chain "}
-          {slot}
-        </strong>
-        <span
-          className="sp-muted"
-          title={chain.workspace.ess_reason || chain.workspace.ess_method + " · " + exact(chain.ess)}
-        >
-          ESS {essLabel(chain.ess)}
-        </span>
-        {(view.restarts > 0 || view.gaps > 0 || chain.warnings?.length > 0) && (
-          <span className="sp-warning">! Check</span>
-        )}
-      </div>
-      {!view.segments.length && (
+      {!overlay && (
+        <div className="ice-chain" title={chainTitle(chain)} data-compact={compact}>
+          <strong>
+            <span className="sp-dot" style={{ backgroundColor: color }} />
+            {compact ? "C" : "Chain "}
+            {slot}
+          </strong>
+          <span
+            className="sp-muted"
+            title={chain.workspace.ess_reason || chain.workspace.ess_method + " · " + exact(chain.ess)}
+          >
+            ESS {essLabel(chain.ess)}
+          </span>
+          {(view.restarts > 0 || view.gaps > 0 || chain.warnings?.length > 0) && (
+            <span className="sp-warning">! Check</span>
+          )}
+        </div>
+      )}
+      {!mapping.points.length && (
         <span className="ice-empty-line" style={{ left }}>
-          {view.ess_reason || "No retained values"}
+          {view.ess_reason || "No values in this state range"}
         </span>
       )}
       {active && <Probe point={active} width={width} />}
@@ -381,27 +431,48 @@ const TraceRow = memo(function TraceRow({
   )
 })
 
-export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure?: (w: number) => void }) {
+export const TracePlot = memo(function TracePlot({
+  snapshot,
+  measure,
+  group = 0,
+}: {
+  snapshot: Snapshot
+  measure?: (width: number) => void
+  group?: number
+}) {
   const { element, width, height, dpr } = useBox()
-  const [scroll, setScroll] = useState(0)
-  const { chains, stateMin, stateMax } = snapshot
-  const y = useMemo(() => chainScale(snapshot), [snapshot])
+  const { chains } = snapshot
+  const overlay = useTracerUI((s) => s.overlay) && chains.length > 1
+  const showBurn = useTracerUI((s) => s.showBurn)
+  const range = useApp((s) => s.w.tracerRange)
+  const [stateMin, stateMax] = range ?? [snapshot.stateMin, snapshot.stateMax]
+  const scrollKey = "lanes-" + group
+  const [scroll, setScroll] = useState(() => lanePositions.get(scrollKey) ?? 0)
+  const y = useMemo(() => chainScale(snapshot, showBurn, overlay), [snapshot, showBurn, overlay])
   const tickChars = Math.max(
     1,
     ...(y?.ticks.map((t) => (snapshot.labels.length ? Math.min(t.label.length, 9) : t.label.length)) ?? []),
   )
   const compact = width < 380
-  const left = (compact ? 62 : 84) + tickChars * 7 + 12
+  const left = (overlay ? 0 : compact ? 62 : 84) + tickChars * 7 + 12
   const span = Math.max(1, width - left - 17)
   const x = useMemo(() => stateAxis(stateMin, stateMax, span), [stateMin, stateMax, span])
-  // Four lanes fit even with the details open at the compact desktop height.
-  const rowHeight = Math.max(chains.length <= 4 ? 66 : 84, height / chains.length)
-  const first = Math.max(0, Math.min(chains.length - 1, Math.floor(scroll / rowHeight) - 1))
-  const last = Math.min(chains.length, Math.ceil((scroll + height) / rowHeight) + 1)
-  const budget = Math.max(4, Math.min(2048, Math.round(span * dpr)))
+  const brush = useTraceBrush([stateMin, stateMax], left, span)
+  const count = overlay ? 1 : chains.length
+  const rowHeight = Math.max(count <= 4 ? 66 : 78, height / count)
+  const first = Math.max(0, Math.min(count - 1, Math.floor(scroll / rowHeight) - 1))
+  const last = Math.min(count, Math.ceil((scroll + height) / rowHeight) + 1)
+  const budget = drawingBudget(width, dpr)
+  useLayoutEffect(() => {
+    const node = element.current
+    if (!node || !width || !height) return
+    const y = overlay ? 0 : (lanePositions.get(scrollKey) ?? 0)
+    if (y) node.scrollTop = y
+    setScroll(node.scrollTop)
+  }, [!!width, !!height, overlay, scrollKey, element])
   useEffect(() => {
     if (!measure || width <= 0 || height <= 0) return
-    const timer = setTimeout(() => measure(budget), 210)
+    const timer = setTimeout(() => measure(budget), 35)
     return () => clearTimeout(timer)
   }, [width > 0, height > 0, budget, measure])
   return (
@@ -409,12 +480,18 @@ export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure?:
       <div
         className="ice-trace-scroll"
         ref={element}
-        onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
+        data-overlay={overlay}
+        {...brush.events}
+        onScroll={(e) => {
+          const value = e.currentTarget.scrollTop
+          if (!overlay) lanePositions.set(scrollKey, value)
+          setScroll(value)
+        }}
         role="region"
-        aria-label="Traces by chain"
-        tabIndex={rowHeight * chains.length > height + 1 ? 0 : undefined}
+        aria-label={overlay ? "Overlaid chains" : "Traces by chain"}
+        tabIndex={rowHeight * count > height + 1 ? 0 : undefined}
       >
-        <div style={{ height: rowHeight * chains.length, position: "relative" }}>
+        <div style={{ height: rowHeight * count, position: "relative" }}>
           {width > 0 &&
             height > 0 &&
             chains
@@ -422,14 +499,26 @@ export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure?:
               .map((chain, i) => (
                 <TraceRow
                   key={chain.slot}
-                  {...{ chain, width, left, span, x, y, compact }}
+                  {...{ chain, width, left, span, x, y, compact, showBurn }}
+                  overlay={overlay ? chains : undefined}
                   labels={snapshot.labels}
                   row={first + i}
                   height={rowHeight}
                 />
               ))}
+          <div ref={brush.overlay} className="tracer-brush" hidden />
         </div>
       </div>
+      {overlay && (
+        <div className="tracer-legend tracer-overlay-legend">
+          {chains.map((c) => (
+            <span key={c.slot} data-slot-id={c.slot} title={chainTitle(c)}>
+              <span className="sp-dot" style={{ backgroundColor: chainColor(c.slot) }} />
+              Chain {c.slot}
+            </span>
+          ))}
+        </div>
+      )}
       <svg
         className="ice-axis"
         width={width}
@@ -454,7 +543,8 @@ export function TracePlot({ snapshot, measure }: { snapshot: Snapshot; measure?:
       </svg>
     </>
   )
-}
+})
+const lanePositions = new Map<string, number>()
 
 function densityMap(snapshot: Snapshot, width: number, height: number) {
   const xBounds = extent(),
@@ -504,7 +594,13 @@ function densityMap(snapshot: Snapshot, width: number, height: number) {
 }
 
 const noPoints: Dot[] = []
-export function DensityPlot({ snapshot, highlight }: { snapshot: Snapshot; highlight?: number }) {
+export const DensityPlot = memo(function DensityPlot({
+  snapshot,
+  highlight,
+}: {
+  snapshot: Snapshot
+  highlight?: number
+}) {
   const { element, width, height } = useBox()
   const { unit, summary, chains } = snapshot
   const map = useMemo(() => densityMap(snapshot, width, height), [snapshot, width, height])
@@ -639,4 +735,4 @@ export function DensityPlot({ snapshot, highlight }: { snapshot: Snapshot; highl
       )}
     </div>
   )
-}
+})
