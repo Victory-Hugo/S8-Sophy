@@ -147,7 +147,7 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
                 label: { show: false },
               },
         symbol: symbols[(s.traceIndex ?? 0) % symbols.length],
-        symbolSize: s.kind === "scatter" ? 5 : 4,
+        symbolSize: s.kind === "scatter" ? (s.data.length < 100 ? 8 : 5) : 4,
         lineStyle: {
           width: 1.6,
           type: s.dashed

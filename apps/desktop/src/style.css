@@ -586,6 +586,10 @@ td:is([data-field="clade"], [data-field="children"], [data-field="taxon"], [data
   color: var(--brand);
   background: var(--tint);
 }
+.subtools input[type="search"] {
+  flex: 1;
+  min-width: 140px;
+}
 .chart {
   flex: 1;
   min-height: 170px;

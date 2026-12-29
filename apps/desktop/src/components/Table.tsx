@@ -21,6 +21,12 @@ function compare(a: unknown, b: unknown) {
   if (typeof a === "number" && typeof b === "number") return a - b
   return display(a, false).localeCompare(display(b, false), "en", { numeric: true })
 }
+// Follow fixed column paths so a diagnostic history can expose fields for
+// sorting without expanding or altering its underlying Rust record.
+function value(row: Row, key: string): unknown {
+  if (!key.includes(".")) return row[key]
+  return key.split(".").reduce<unknown>((obj, name) => (isRow(obj) ? obj[name] : undefined), row)
+}
 function cell(value: unknown, compact: boolean, field: string) {
   if (["clade", "children"].includes(field) && Array.isArray(value) && value.length > 12) {
     return compact
@@ -76,7 +82,7 @@ export function DataTable({ data, labels, name = "Result", limit = 80, onSelect,
   const fields = Object.keys(labels)
   const sorted = useMemo(() => {
     if (!sort.key) return data
-    return [...data].sort((a, b) => compare(a[sort.key], b[sort.key]) * (sort.reverse ? -1 : 1))
+    return [...data].sort((a, b) => compare(value(a, sort.key), value(b, sort.key)) * (sort.reverse ? -1 : 1))
   }, [sort, data])
   const pages = Math.ceil(sorted.length / limit)
   const page = Math.min(offset, Math.max(0, pages - 1))
@@ -120,11 +126,14 @@ export function DataTable({ data, labels, name = "Result", limit = 80, onSelect,
                     {rowControl(row)}
                   </td>
                 )}
-                {fields.map((key) => (
-                  <td key={key} data-field={key} title={cell(row[key], false, key)}>
-                    {cell(row[key], true, key)}
-                  </td>
-                ))}
+                {fields.map((key) => {
+                  const item = value(row, key)
+                  return (
+                    <td key={key} data-field={key} title={cell(item, false, key)}>
+                      {cell(item, true, key)}
+                    </td>
+                  )
+                })}
                 <td>
                   <button aria-label={"Inspect " + name + " row " + (i + 1)}>
                     <ChevronRight size={14} />

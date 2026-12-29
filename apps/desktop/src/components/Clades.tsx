@@ -160,6 +160,7 @@ export function TreeSummary({ data, dark, id }: Props) {
           .map((item) => ({ name: "Node " + item.id, value: [item.mean, item.support] })),
         traceIndex: i,
         colorGroup: i,
+        chainContrast: true,
         unit: "Posterior support",
       }))
       .filter((s) => s.data.length)

@@ -92,7 +92,16 @@ function Estimates({ data, dark, id, reset }: Props) {
     acf: ["Lag pairs", { lag: "Lag", pairs: "Pairs", covariance: "Covariance", correlation: "Correlation" }],
     diagnostic_series: [
       "Diagnostic history",
-      { state: "State", cutoff: "Cutoffs", ess: "ESS", diagnostics: "Diagnostics" },
+      {
+        state: "State",
+        cutoff: "Cutoffs",
+        ess: "ESS",
+        "diagnostics.rhat": "R̂",
+        "diagnostics.ess_bulk": "Bulk ESS",
+        "diagnostics.ess_tail": "Tail ESS",
+        "diagnostics.mcse_mean": "Mean MCSE",
+        "diagnostics.reason": "Status",
+      },
     ],
     frequencies: [
       "Category counts",
