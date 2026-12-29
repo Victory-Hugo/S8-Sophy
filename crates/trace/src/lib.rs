@@ -281,6 +281,11 @@ pub const SPECS: &[Spec] = &[
         "Limit preview to at most 500 points per layer",
     ),
     Spec::new(
+        "full-points",
+        "",
+        "Disable ESS-based preview sampling on Tracer scatter plots",
+    ),
+    Spec::new(
         "sample",
         "N",
         "Maximum points per layer in preview only, at least 4",
@@ -375,6 +380,10 @@ fn validate(r: &Request) -> Result<()> {
     ensure!(
         r.opt("panel").is_none_or(|p| panel::NAMES.contains(&p)),
         "unknown panel"
+    );
+    ensure!(
+        !r.flag("full-points") || !r.flag("sample-only"),
+        "choose full-points or sample-only"
     );
     ensure!(
         !r.flag("hide-burnin") || !r.flag("display-burnin"),

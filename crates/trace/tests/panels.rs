@@ -263,3 +263,111 @@ fn repeat_vector_exports_across_randomized_hash_tables() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cross_chain_panels_pair_original_states_and_indices() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let first = d.path().join("first.log");
+    let next = d.path().join("second.log");
+    write(
+        &first,
+        "state\tlevel\tvalue\n0\ta\t1.0\n10\ta\t2.0\n20\tb\t3.0\n30\ta\t4.0\n40\tb\t5.0\n50\ta\t6.0\n60\ta\t7.0\n",
+    )?;
+    write(
+        &next,
+        "state\tvalue\tlevel\n10\t12.0\tz\n30\t14.0\tw\n50\tNA\tz\n70\t18.0\tz\n",
+    )?;
+    let mut r = Request {
+        action: Action::Trace,
+        inputs: vec![first, next],
+        burnin: Some(Burnin::Samples(0)),
+        columns: vec!["value".into()],
+        threads: 1,
+        ..Request::default()
+    };
+    set(&mut r, "panel", "joint");
+    let samples = panel(&mut r, d.path(), "joint")?;
+    assert_eq!(samples.len(), 2);
+    assert_eq!(samples[0][3], "scatter");
+    assert_eq!(&samples[0][6..8], ["2", "12"]);
+    assert_eq!(&samples[1][6..8], ["4", "14"]);
+    assert_eq!(samples[0][11], "10");
+    assert_eq!(samples[1][11], "30");
+    assert_eq!(samples[0][10], "1");
+    assert_eq!(samples[0].last().unwrap(), "0");
+    assert_eq!(samples[1][10], "3");
+    assert_eq!(samples[1].last().unwrap(), "1");
+    r.columns = vec!["level".into()];
+    let levels = panel(&mut r, d.path(), "bubble-across")?;
+    assert_eq!(levels.len(), 2);
+    assert_eq!(&levels[0][8..10], ["a", "z"]);
+    assert_eq!(levels[0][13], "2");
+    assert_eq!(levels[1][13], "1");
+    r.columns = vec!["value".into()];
+    set(&mut r, "panel", "correlation");
+    set(&mut r, "show-points", "true");
+    set(&mut r, "pdf", d.path().join("across.pdf").to_str().unwrap());
+    let matrix = panel(&mut r, d.path(), "matrix-across")?;
+    assert_eq!(matrix.len(), 4);
+    assert_eq!(matrix[1][13], "2");
+    assert!((matrix[1][17].parse::<f64>()? - 1.).abs() < 1e-14);
+    assert_eq!(matrix[0][13], "7");
+    assert_eq!(matrix[3][13], "3");
+    r.options.clear();
+    set(&mut r, "panel", "joint");
+    r.chain_burnin.insert(1, Burnin::Samples(6));
+    assert!(
+        run(&r)
+            .unwrap_err()
+            .to_string()
+            .contains("no jointly observed states")
+    );
+    Ok(())
+}
+
+#[test]
+fn scatter_ess_display_never_changes_exported_pairs() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let mut r = command(d.path(), &["alpha", "beta"])?;
+    r.compat = Compat::Tracer;
+    set(&mut r, "panel", "scatter");
+    let reduced = run(&r)?;
+    let preview = reduced[0]["preview"][0]["points"].as_array().unwrap();
+    let size = (reduced[0]["ess"]
+        .as_f64()
+        .unwrap()
+        .min(reduced[1]["ess"].as_f64().unwrap()) as usize)
+        .clamp(20, 39);
+    assert_eq!(preview.len(), size);
+    set(&mut r, "full-points", "true");
+    let full = run(&r)?;
+    let all = full[0]["preview"][0]["points"].as_array().unwrap();
+    assert_eq!(all.len(), 39);
+    for (index, p) in preview.iter().enumerate() {
+        assert_eq!(p, &all[index * (39 / size)]);
+    }
+    assert_eq!(reduced[0]["mean"], full[0]["mean"]);
+    let all = panel(&mut r, d.path(), "all")?;
+    r.options.remove("full-points");
+    assert_eq!(all, panel(&mut r, d.path(), "sampled")?);
+    Ok(())
+}
+
+#[test]
+fn tracer_joint_diagonal_uses_release_normalization() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let mut r = command(d.path(), &["alpha", "beta"])?;
+    set(&mut r, "panel", "correlation");
+    r.compat = Compat::Tracer;
+    let table = panel(&mut r, d.path(), "tracer-scale")?;
+    for row in &table {
+        let n = row[13].parse::<f64>()?;
+        let coefficient = row[17].parse::<f64>()?;
+        assert!((coefficient - (n - 1.) / n).abs() < 1e-12);
+    }
+    r.compat = Compat::Sophy;
+    for row in panel(&mut r, d.path(), "sophy-scale")? {
+        assert!((row[17].parse::<f64>()? - 1.).abs() < 1e-12);
+    }
+    Ok(())
+}

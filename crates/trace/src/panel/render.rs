@@ -666,14 +666,11 @@ fn marks(
                     "#152433"
                 };
                 write!(out, r#"<g fill="{ink}">"#).unwrap();
-                if r.flag("show-points")
-                    && d.x != d.y
-                    && let Some(frame) = l.source
-                {
-                    let cx = &frame.columns[d.x as usize];
-                    let cy = &frame.columns[d.y as usize];
-                    let extent = |c: &crate::data::Column| {
-                        c.data[frame.start..]
+                if r.flag("show-points") && d.x != d.y {
+                    let cx = l.source[d.x as usize];
+                    let cy = l.source[d.y as usize];
+                    let extent = |s: super::Series<'_>| {
+                        s.c.data[s.f.start..]
                             .iter()
                             .copied()
                             .filter(|z| z.is_finite())
@@ -683,8 +680,8 @@ fn marks(
                     };
                     let (x1, x2) = extent(cx);
                     let (y1, y2) = extent(cy);
-                    for (&a, &b) in cx.data[frame.start..].iter().zip(&cy.data[frame.start..]) {
-                        if a.is_finite() && b.is_finite() && x2 > x1 && y2 > y1 {
+                    for (_, _, a, b) in cx.pairs(cy) {
+                        if x2 > x1 && y2 > y1 {
                             let u = x + ((a - x1) / (x2 - x1) - 0.5) * cell_w * 0.8;
                             let t = y - 7. - ((b - y1) / (y2 - y1) - 0.5) * cell_h * 0.55;
                             write!(
@@ -871,7 +868,8 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
             let color = &colors[i];
             let mut estimated = l.data.len() as u64;
             if r.flag("show-points") && l.kind == "correlation" {
-                estimated = estimated.saturating_mul(l.source.map_or(1, |f| f.rows()) as u64);
+                estimated = estimated
+                    .saturating_mul(l.source.iter().map(|v| v.f.rows()).max().unwrap_or(1) as u64);
             }
             ensure!(
                 (svg.len() as u64).saturating_add(estimated.saturating_mul(36))

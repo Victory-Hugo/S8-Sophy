@@ -122,7 +122,7 @@ UP-TRACER-JOINT-POINTS	tracer	Joint-Marginal / Draw as points	317428c64bd6f59f0d
 UP-TRACER-JOINT-ALPHA	tracer	Joint-Marginal / Use translucency	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java	预览与绘图显示设置，完整配对行仍可导出
 UP-TRACER-JOINT-SETUP	tracer	Joint-Marginal / Setup	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java	预览与绘图显示设置，完整配对行仍可导出
 UP-TRACER-JOINT-VIOLIN	tracer	Joint-Marginal / grouped violin	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/DiscreteContinuousJointDensityPanel.java	各类别条件分布
-UP-TRACER-JOINT-MATRIX	tracer	Joint-Marginal / correlation grid 	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/GridJointDensityPanel.java	Pearson 相关与每格配对数
+UP-TRACER-JOINT-MATRIX	tracer	Joint-Marginal / correlation grid 	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/GridJointDensityPanel.java	Tracer 以 (n−1)/n 缩放每格 Pearson 相关，逐格记录配对数
 UP-TRACER-JOINT-POINT-MATRIX	tracer	Joint-Marginal / correlation grid --show-points	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/GridJointDensityPanel.java	逐格叠加散点
 UP-TRACER-TRACE-STATES	tracer	Trace / state axis	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/RawTracePanel.java	以 i128 保存状态，预览大整数轴记录原点
 UP-TRACER-TRACE-BURN	tracer	Trace / Show Burn-in	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/RawTracePanel.java	隐藏仅影响绘图，调整烧入后样本数改变
@@ -206,3 +206,6 @@ UP-TRACER-TEMPORAL-PDF	tracer	Analysis / Temporal Analysis / Export PDF	317428c6
 UP-TRACER-EXTENDED	tracer	Analysis / Extended Bayesian Skyline Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/AnalysisMenuFactory.java:60-103	发行包含类或处理方法，主窗口各选择状态与独立时间窗均无此菜单命令，不列为可调用功能
 UP-TRACER-ADD-EXTENDED	tracer	Analysis / Add Extended Bayesian Skyline Reconstruction	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/AnalysisMenuFactory.java:60-103	发行包含类或处理方法，主窗口各选择状态与独立时间窗均无此菜单命令，不列为可调用功能
 UP-TRACER-TRAIT	tracer	Analysis / Trait Through Time	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/application/AnalysisMenuFactory.java:60-103	发行包含类或处理方法，主窗口各选择状态与独立时间窗均无此菜单命令，不列为可调用功能
+UP-TRACER-JOINT-ACROSS	tracer	Joint-Marginal / one parameter in two files	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java:152-188	以原始状态配对并保留两份原始行号
+UP-TRACER-JOINT-GRID-ACROSS	tracer	Joint-Marginal / multiple parameters and files	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/GridJointDensityPanel.java:135-219	按文件和参数标记交叉矩阵，逐格用共同原始状态计算
+UP-TRACER-JOINT-ALL	tracer	Joint-Marginal / uncheck Sample only	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/ContinuousJointDensityPanel.java:205-235	关闭 ESS 显示抽样，仍受终端预览宽度限制，精确导出不变

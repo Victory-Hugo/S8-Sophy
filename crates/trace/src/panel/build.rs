@@ -1,5 +1,5 @@
 //! Construct numerical graph data without doing any rendering.
-use super::{Bounds, Column, Context, Data, Datum, Frame, Layer, Request, Value};
+use super::{Bounds, Column, Context, Data, Datum, Frame, Layer, Request, Series, Value};
 use crate::{
     data::Kind,
     density,
@@ -191,10 +191,15 @@ fn categorical<'a>(chain: usize, name: &str, v: &Value) -> Result<Layer<'a>> {
     Ok(l)
 }
 
-fn matrix<'a>(f: &'a Frame, ctx: &Context, limit: u64) -> Result<Layer<'a>> {
-    let n = f.columns.len();
+fn matrix<'a>(
+    sources: &[Series<'a>],
+    ctx: &Context,
+    limit: u64,
+    tracer: bool,
+) -> Result<Layer<'a>> {
+    let n = sources.len();
     ensure!(
-        n >= 2 && f.columns.iter().all(|c| !c.categorical()),
+        n >= 2 && sources.iter().all(|v| !v.c.categorical()),
         "correlation matrix requires at least two numeric columns"
     );
     ensure!(
@@ -202,25 +207,47 @@ fn matrix<'a>(f: &'a Frame, ctx: &Context, limit: u64) -> Result<Layer<'a>> {
         "correlation matrix exceeds memory limit"
     );
     let mut data = vec![Datum::default(); n * n];
-    for (i, x) in f.columns.iter().enumerate() {
+    for (i, x) in sources.iter().enumerate() {
         ctx.check()?;
-        for (j, y) in f.columns[..=i].iter().enumerate() {
-            // Online pairwise-complete Pearson correlation, preserving row identity.
+        for (j, y) in sources[..=i].iter().enumerate() {
             let (mut a, mut b, mut xx, mut xy, mut yy) = (0., 0., 0., 0., 0.);
             let mut count = 0usize;
-            for (&u, &v) in x.data[f.start..].iter().zip(&y.data[f.start..]) {
-                if !u.is_finite() || !v.is_finite() {
-                    continue;
-                }
+            for (_, _, u, v) in x.pairs(*y) {
                 count += 1;
-                let (dx, dy) = (u - a, v - b);
-                a += dx / count as f64;
-                b += dy / count as f64;
-                xx += dx * (u - a);
-                xy += dx * (v - b);
-                yy += dy * (v - b);
+                if count.is_multiple_of(8192) {
+                    ctx.check()?;
+                }
+                if tracer {
+                    a += u;
+                    b += v;
+                } else {
+                    // Pairwise-complete Pearson correlation, preserving sample order.
+                    let (dx, dy) = (u - a, v - b);
+                    a += dx / count as f64;
+                    b += dy / count as f64;
+                    xx += dx * (u - a);
+                    xy += dx * (v - b);
+                    yy += dy * (v - b);
+                }
             }
-            let value = xy / xx.sqrt() / yy.sqrt();
+            let value = if tracer {
+                // Tracer 1.7.2 divides the covariance by n, but both marginal
+                // standard deviations by n-1. Even a diagonal is (n-1)/n.
+                let n = count as f64;
+                a /= n;
+                b /= n;
+                for (i, _, u, v) in x.pairs(*y) {
+                    if i.is_multiple_of(8192) {
+                        ctx.check()?;
+                    }
+                    xx += (u - a) * (u - a);
+                    xy += (u - a) * (v - b);
+                    yy += (v - b) * (v - b);
+                }
+                (xy / n) / ((xx / (n - 1.)).sqrt() * (yy / (n - 1.)).sqrt())
+            } else {
+                xy / xx.sqrt() / yy.sqrt()
+            };
             let weight = value.is_finite().then_some(value.clamp(-1., 1.));
             for (row, col) in [(i, j), (j, i)] {
                 data[row * n + col] = Datum {
@@ -233,28 +260,38 @@ fn matrix<'a>(f: &'a Frame, ctx: &Context, limit: u64) -> Result<Layer<'a>> {
             }
         }
     }
-    let mut l = Layer::new(f.chain, "correlation", "correlation", data);
-    l.source = Some(f);
-    l.x_labels = f.columns.iter().map(|c| c.name.clone()).collect();
+    let first = sources[0].f.chain;
+    let across = sources.iter().any(|v| v.f.chain != first);
+    let mut l = Layer::new(
+        if across { 0 } else { first },
+        "correlation",
+        "correlation",
+        data,
+    );
+    if across {
+        l.label = "Between-chain correlation".into();
+    }
+    if tracer {
+        l.unit = "Tracer scaled correlation".into();
+    }
+    l.source = sources.to_vec();
+    l.x_labels = sources.iter().map(|v| v.label(across)).collect();
     l.y_labels = l.x_labels.clone();
     Ok(l)
 }
-fn bubble<'a>(f: &'a Frame, x: &Column, y: &Column, limit: u64) -> Result<Layer<'a>> {
+fn bubble<'a>(x: Series<'a>, y: Series<'a>, limit: u64) -> Result<Layer<'a>> {
     ensure!(
-        discrete(x) && discrete(y),
+        discrete(x.c) && discrete(y.c),
         "bubble needs two discrete parameters"
     );
-    let levels = |c: &Column| {
-        c.data[f.start..]
-            .iter()
-            .filter(|v| v.is_finite())
-            .map(|&x| x as i64)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
-    };
-    let a = levels(x);
-    let b = levels(y);
+    let mut xs = BTreeSet::new();
+    let mut ys = BTreeSet::new();
+    for (_, _, u, v) in x.pairs(y) {
+        xs.insert(u as i64);
+        ys.insert(v as i64);
+    }
+    let a = xs.into_iter().collect::<Vec<_>>();
+    let b = ys.into_iter().collect::<Vec<_>>();
     let cells = (a.len() as u128) * (b.len() as u128);
     ensure!(
         cells > 0 && cells * (size_of::<Datum>() + 8) as u128 <= limit as u128,
@@ -264,18 +301,16 @@ fn bubble<'a>(f: &'a Frame, x: &Column, y: &Column, limit: u64) -> Result<Layer<
     let mut row = vec![0; a.len()];
     let mut col = vec![0; b.len()];
     let mut total = 0;
-    for (u, v) in x.data[f.start..].iter().zip(&y.data[f.start..]) {
-        if u.is_finite() && v.is_finite() {
-            let i = a.binary_search(&(*u as i64)).unwrap();
-            let j = b.binary_search(&(*v as i64)).unwrap();
-            table[i * b.len() + j] += 1;
-            row[i] += 1;
-            col[j] += 1;
-            total += 1;
-        }
+    for (_, _, u, v) in x.pairs(y) {
+        let i = a.binary_search(&(u as i64)).unwrap();
+        let j = b.binary_search(&(v as i64)).unwrap();
+        table[i * b.len() + j] += 1;
+        row[i] += 1;
+        col[j] += 1;
+        total += 1;
     }
-    ensure!(total > 0, "no jointly observed rows");
-    let mut points = vec![];
+    ensure!(total > 0, "no jointly observed states");
+    let mut points = Vec::with_capacity(cells as usize);
     for (i, &r) in row.iter().enumerate() {
         for (j, &c) in col.iter().enumerate() {
             let count = table[i * b.len() + j];
@@ -292,14 +327,19 @@ fn bubble<'a>(f: &'a Frame, x: &Column, y: &Column, limit: u64) -> Result<Layer<
             });
         }
     }
+    let across = x.f.chain != y.f.chain;
     let mut l = Layer::new(
-        f.chain,
-        &format!("{} × {}", x.name, y.name),
+        x.f.chain,
+        &format!("{} × {}", x.label(across), y.label(across)),
         "bubble",
         points,
     );
-    l.x_labels = a.iter().map(|&key| x.label(key as f64)).collect();
-    l.y_labels = b.iter().map(|&key| y.label(key as f64)).collect();
+    if across {
+        l.label = l.parameter.clone();
+    }
+    l.source = vec![x, y];
+    l.x_labels = a.iter().map(|&key| x.c.label(key as f64)).collect();
+    l.y_labels = b.iter().map(|&key| y.c.label(key as f64)).collect();
     l.total = total;
     Ok(l)
 }
@@ -307,20 +347,21 @@ fn bubble<'a>(f: &'a Frame, x: &Column, y: &Column, limit: u64) -> Result<Layer<
 fn joint<'a>(
     r: &Request,
     ctx: &Context,
-    f: &'a Frame,
+    sources: &[Series<'a>],
     panel: &str,
     layers: &mut Vec<Layer<'a>>,
     limit: u64,
 ) -> Result<()> {
-    if panel == "correlation" || (panel == "joint" && f.columns.len() > 2) {
-        layers.push(matrix(f, ctx, limit)?);
+    if panel == "correlation" || (panel == "joint" && sources.len() > 2) {
+        layers.push(matrix(sources, ctx, limit, r.compat == Compat::Tracer)?);
         return Ok(());
     }
-    let [x, y] = f.columns.as_slice() else {
-        bail!("select exactly two columns for {panel}")
+    let &[x, y] = sources else {
+        bail!("select two columns or one column from two chains for {panel}")
     };
+    let across = x.f.chain != y.f.chain;
     let style = if panel == "joint" {
-        match (discrete(x), discrete(y)) {
+        match (discrete(x.c), discrete(y.c)) {
             (false, false) => "scatter",
             (true, true) => "bubble",
             _ => "group",
@@ -329,61 +370,69 @@ fn joint<'a>(
         panel
     };
     match style {
-        "bubble" => layers.push(bubble(f, x, y, limit)?),
+        "bubble" => layers.push(bubble(x, y, limit)?),
         "group" => {
-            let (c, v) = if discrete(x) { (x, y) } else { (y, x) };
+            let (c, v) = if discrete(x.c) { (x, y) } else { (y, x) };
             ensure!(
-                discrete(c) && !v.categorical(),
+                discrete(c.c) && !v.c.categorical(),
                 "group needs a discrete and a numeric column"
             );
             let mut groups = BTreeMap::new();
-            for (&level, &value) in c.data[f.start..].iter().zip(&v.data[f.start..]) {
-                if level.is_finite() && value.is_finite() {
-                    groups
-                        .entry(level as i64)
-                        .or_insert_with(Vec::new)
-                        .push(value);
-                }
+            let mut remaining = limit;
+            for (_, _, level, value) in c.pairs(v) {
+                let g = groups.entry(level as i64).or_insert_with(Vec::new);
+                remaining = remaining
+                    .checked_sub(if g.is_empty() { 144 } else { 16 })
+                    .context("grouped samples exceed memory limit")?;
+                g.push(value);
             }
-            let mut remaining = limit
-                .checked_sub(
-                    (f.rows() as u64).saturating_mul(16)
-                        + (groups.len() as u64).saturating_mul(128),
-                )
-                .context("grouped samples exceed memory limit")?;
             let mut charged = layers.len();
             for (key, values) in groups {
                 ctx.check()?;
-                let label = c.label(key as f64);
+                let label = c.c.label(key as f64);
                 let mut layer = distribution(
                     r,
-                    f.chain,
-                    &v.name,
+                    v.f.chain,
+                    &v.c.name,
                     r.opt("group-style").unwrap_or("box"),
                     &values,
                     layers.len(),
                     remaining,
                 )?;
-                layer.label = format!("{} · {} | {} = {}", f.chain, v.name, c.name, label);
+                layer.label = format!("{} | {} = {}", v.label(true), c.label(across), label);
                 layer.group = Some(label);
+                layer.source = vec![c, v];
                 layers.push(layer);
                 charge(layers, &mut charged, &mut remaining)?;
             }
         }
         "scatter" => {
             ensure!(
-                !x.categorical() && !y.categorical(),
+                !x.c.categorical() && !y.c.categorical(),
                 "scatter requires numeric columns"
             );
             let mut l = Layer::new(
-                f.chain,
-                &format!("{} × {}", x.name, y.name),
+                x.f.chain,
+                &format!("{} × {}", x.label(across), y.label(across)),
                 "scatter",
                 vec![],
             );
-            l.data = Data::Paired { f, x, y };
-            l.total = l.data.iter().count();
-            ensure!(l.total > 0, "no jointly observed rows");
+            if across {
+                l.label = l.parameter.clone();
+            }
+            let count = x.pairs(y).count();
+            ensure!(count > 0, "no jointly observed states");
+            l.data = Data::Paired { x, y, count };
+            l.total = count;
+            l.source = vec![x, y];
+            if (r.compat == Compat::Tracer || r.flag("sample-only"))
+                && !r.flag("full-points")
+                && !discrete(x.c)
+                && !discrete(y.c)
+            {
+                let requested = x.ess.zip(y.ess).map_or(20, |(u, v)| u.min(v) as usize);
+                l.preview_count = Some(requested.clamp(20, 500).min(count));
+            }
             layers.push(l);
         }
         _ => bail!("unknown joint chart"),
@@ -455,13 +504,38 @@ pub(super) fn layers<'a>(
         .saturating_sub(crate::report::output_bytes(rows));
     let mut charged = 0;
     let multi = rows.len() > 1;
+    let is_joint = matches!(
+        panel,
+        "joint" | "bubble" | "scatter" | "group" | "correlation"
+    );
+    let sources = if is_joint {
+        frames
+            .iter()
+            .flat_map(|f| f.columns.iter().map(move |c| (f, c)))
+            .zip(rows)
+            .map(|((f, c), row)| Series {
+                f,
+                c,
+                ess: row["ess"].as_f64(),
+            })
+            .collect::<Vec<_>>()
+    } else {
+        vec![]
+    };
+    let across = is_joint
+        && !r.flag("independent")
+        && frames.len() > 1
+        && (matches!(panel, "joint" | "correlation") || sources.len() == 2);
     for f in frames {
         ctx.check()?;
-        if matches!(
-            panel,
-            "joint" | "bubble" | "scatter" | "group" | "correlation"
-        ) {
-            joint(r, ctx, f, panel, &mut layers, remaining)?;
+        if is_joint {
+            if across {
+                joint(r, ctx, &sources, panel, &mut layers, remaining)?;
+                break;
+            }
+            let end = index + f.columns.len();
+            joint(r, ctx, &sources[index..end], panel, &mut layers, remaining)?;
+            index = end;
         } else {
             for c in &f.columns {
                 let v = &rows[index];
