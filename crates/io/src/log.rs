@@ -4,7 +4,8 @@ use sophy_model::{Context, reader};
 use std::{collections::HashSet, io::BufRead, path::Path};
 
 /// Absolute record position in the decompressed stream. Rows start at 0, lines
-/// and restart segments at 1. A changed interval starts a new segment.
+/// and restart segments at 1. Irregular positive intervals in verified Delphy logs are flagged
+/// separately because the writer can cross a checkpoint between two steps.
 #[derive(Clone, Copy, Debug)]
 pub struct LogRecord<'a> {
     pub index: usize,
@@ -13,6 +14,7 @@ pub struct LogRecord<'a> {
     pub offset: u64,
     pub line: usize,
     pub segment: usize,
+    pub interval_changed: bool,
 }
 
 #[derive(Default, Debug)]
@@ -22,12 +24,14 @@ pub(crate) struct Clock {
     pub step: Option<i128>,
 }
 impl Clock {
-    pub(crate) fn advance(&mut self, state: i128) -> Result<()> {
+    pub(crate) fn advance(&mut self, state: i128, allow_irregular: bool) -> Result<bool> {
+        let mut changed = false;
         if let Some(last) = self.last {
             let delta = state
                 .checked_sub(last)
                 .context("state difference overflow")?;
-            if delta <= 0 || self.step.is_some_and(|x| x != delta) {
+            changed = delta > 0 && self.step.is_some_and(|x| x != delta);
+            if delta <= 0 || (changed && !allow_irregular) {
                 self.segment += 1;
                 self.step = None;
             } else {
@@ -37,7 +41,7 @@ impl Clock {
             self.segment = 1;
         }
         self.last = Some(state);
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -212,8 +216,22 @@ pub struct LogDecoder {
     sep: Delimiter,
     clock: Clock,
     trailing_tab: bool,
+    delphy: bool,
+    limit: Option<u64>,
 }
 impl LogDecoder {
+    pub fn with_limit(bytes: u64) -> Self {
+        Self {
+            limit: Some(bytes),
+            ..Self::default()
+        }
+    }
+    pub fn is_delphy(&self) -> bool {
+        self.delphy
+    }
+    pub(crate) fn delimiter(&self) -> Delimiter {
+        self.sep
+    }
     pub fn offset(&self) -> u64 {
         self.offset
     }
@@ -226,11 +244,15 @@ impl LogDecoder {
     pub fn pending_bytes(&self) -> usize {
         self.pending.len()
     }
-    fn line(
+    pub(crate) fn line(
         &mut self,
         raw: &[u8],
         f: &mut impl FnMut(&[String], LogRecord<'_>) -> Result<()>,
     ) -> Result<()> {
+        ensure!(
+            self.limit.is_none_or(|limit| raw.len() as u64 <= limit),
+            "log line exceeds memory budget"
+        );
         let offset = self.offset;
         self.offset += raw.len() as u64;
         self.line += 1;
@@ -271,6 +293,7 @@ impl LogDecoder {
                     );
                     self.names.push((*v).to_owned());
                 }
+                self.delphy = crate::delphy::is_header(&self.names);
                 return Ok(());
             }
             if self.trailing_tab && cells.len() == self.names.len() + 1 && cells.last() == Some(&"")
@@ -287,7 +310,18 @@ impl LogDecoder {
                 return Ok(());
             }
             let state = parse_state(cells[0])?;
-            self.clock.advance(state)?;
+            let interval_changed = self.clock.advance(state, self.delphy)?;
+            if !raw.ends_with(b"\n")
+                && let Some(cell) = cells.last()
+            {
+                let v = cell.trim();
+                if let Some((base, exp)) = v.rsplit_once(['e', 'E']) {
+                    ensure!(
+                        !(matches!(exp, "" | "+" | "-") && base.parse::<f64>().is_ok()),
+                        "truncated exponent"
+                    );
+                }
+            }
             f(
                 &self.names,
                 LogRecord {
@@ -297,6 +331,7 @@ impl LogDecoder {
                     offset,
                     line: self.line,
                     segment: self.clock.segment,
+                    interval_changed,
                 },
             )?;
             self.count += 1;
@@ -313,6 +348,11 @@ impl LogDecoder {
     ) -> Result<()> {
         while let Some(i) = bytes.iter().position(|x| *x == b'\n') {
             let (line, tail) = bytes.split_at(i + 1);
+            ensure!(
+                self.limit
+                    .is_none_or(|limit| (line.len() + self.pending.len()) as u64 <= limit),
+                "log line exceeds memory budget"
+            );
             if self.pending.is_empty() {
                 self.line(line, &mut f)?
             } else {
@@ -324,6 +364,11 @@ impl LogDecoder {
             }
             bytes = tail;
         }
+        ensure!(
+            self.limit
+                .is_none_or(|limit| (bytes.len() + self.pending.len()) as u64 <= limit),
+            "log line exceeds memory budget"
+        );
         self.pending.extend_from_slice(bytes);
         Ok(())
     }
@@ -448,6 +493,28 @@ mod tests {
                 Ok(())
             })?;
             assert_eq!(d.offset(), text.len() as u64);
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod delphy_tests {
+    use super::*;
+    #[test]
+    fn adjacent_deltas_and_restart() -> Result<()> {
+        for head in ["Sample", "state"] {
+            let text = format!(
+                "{head}\tnumMuts\tlikelihood_really_logG\t\n0\t1\t-0.1\t\n125100\t2\t-0.2\t\n208500\t3\t-0.4\t\n0\t1\t-0.1\t\n"
+            );
+            let mut d = LogDecoder::default();
+            let mut data = vec![];
+            d.push(text.as_bytes(), |names, row| {
+                assert_eq!(names.len(), 3);
+                data.push((row.segment, row.interval_changed));
+                Ok(())
+            })?;
+            assert!(d.is_delphy());
+            assert_eq!(data, [(1, false), (1, false), (1, true), (2, false)]);
         }
         Ok(())
     }
