@@ -24,6 +24,10 @@ const meta = {status:'FAIL', platform:os.platform(), release:os.release(), arch:
     desktop_sha256:hash(read(desktop)), cli_sha256:hash(read(cli)), checks:{},screens:{}}
 const t0 = Date.now()
 const data = path.join(profile,'webdata')
+// Only the test coordinator supplies a fourth argument. Its sandbox contains
+// a newly generated key and pinned host for one Linux loopback session.
+const remote = process.argv[4] ? path.resolve(process.argv[4]) : null
+const sshConfig=path.join(profile,'ssh.config')
 let child, browser, page
 
 async function screenshot(name) {
@@ -49,7 +53,7 @@ async function run() {
   meta.commands = commands
   const start = Date.now()
   child = spawn(desktop,[],{windowsHide:true,stdio:'ignore',env:{
-    ...process.env,WEBVIEW2_USER_DATA_FOLDER:data,
+    ...process.env,WEBVIEW2_USER_DATA_FOLDER:data, SOPHY_SSH_CONFIG:sshConfig,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-background-networking --no-first-run'}})
   child.on('error',e=>{ console.error('WebView2 launch error',e.code) })
   let endpoint
@@ -121,6 +125,66 @@ async function run() {
   assert.equal(r.data[0].median,3)
   assert.deepEqual(r.data[0].hpd95,[1,3])
   meta.fx={median:r.data[0].median,hpd95:r.data[0].hpd95}
+  if (remote) {
+    // Test with an invalid destination first. No old executable can try a
+    // real connection if the dedicated configuration is not supported.
+    await assert.rejects(rpc({op:'connect',host:'-probe',executable:'sophy'}), /SOPHY_SSH_CONFIG/)
+    for (const name of ['identity','known_hosts']) {
+      const file=path.join(profile,name)
+      fs.writeFileSync(file,read(path.join(remote,name)),{flag:'wx'})
+    }
+    // Protect just the new disposable test key, even if the temp directory
+    // inherits extra read permissions. No system or user SSH settings change.
+    const ps=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
+    const protect=spawnSync(ps,['-NoProfile','-NonInteractive','-Command', [
+      "$ErrorActionPreference='Stop'",
+      "$path=$env:SOPHY_TEST_KEY",
+      "$me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User",
+      "$acl=Get-Acl -LiteralPath $path",
+      "$acl.SetAccessRuleProtection($true,$false)",
+      "$acl.SetOwner($me)",
+      "$acl.SetAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me,'FullControl','Allow'))",
+      "Set-Acl -LiteralPath $path -AclObject $acl"
+    ].join(';')],{env:{...process.env,SOPHY_TEST_KEY:path.join(profile,'identity')},windowsHide:true,timeout:8000})
+    assert.equal(protect.status,0,'failed to make test identity owner-only')
+    const template=read(path.join(remote,'config.in')).toString()
+    assert.ok(template.includes('127.0.0.1') && template.includes('SOPHY_TEMP_PATH'))
+    const config=template.replaceAll('C:/SOPHY_TEMP_PATH',profile.split(path.sep).join('/'))
+    fs.writeFileSync(sshConfig,config,{flag:'wx'})
+    const nav=label=>page.getByRole('navigation').getByRole('button',{name:label,exact:true}).click()
+    await nav('Settings')
+    await page.getByPlaceholder('Alias or user@host').fill('sophy-test@isolated')
+    await page.getByLabel('Server executable').fill('sophy')
+    await btn('Connect via SSH')
+    await page.getByRole('button',{name:'Disconnect',exact:true}).waitFor({timeout:18000})
+    await btn('Add files')
+    await page.getByLabel('File paths').fill('remote.log')
+    await btn('Import')
+    await field('count',18)
+    await page.getByLabel('Burn-in unit',{exact:true}).selectOption('states')
+    await page.getByTestId('burn-in').fill('9007199254741993')
+    await field('count',19)
+    await field('first_state','9007199254741993')
+    await field('mean','10.125')
+    await page.locator('[data-testid=plot] canvas').first().waitFor()
+    await screenshot('remote-traces')
+    await nav('Combine')
+    await field('first_state','9007199254741993')
+    await btn('Export')
+    await page.getByLabel('Primary output',{exact:true}).fill('remote-output.log')
+    await btn('Write files')
+    await page.getByRole('dialog').getByText('Export complete',{exact:true}).waitFor()
+    await btn('Done')
+    await nav('Settings')
+    await btn('Disconnect')
+    await page.getByRole('button',{name:'Connect via SSH'}).waitFor()
+    await nav('Traces')
+    await field('count',20)
+    assert.equal(await page.locator('.source').count(),2)
+    assert.ok(!fs.existsSync('remote-output.log'))
+    meta.remote={connected:true, first_state:'9007199254741993', count:19,
+      mean:10.125, local_workspace_restored:true, disconnected:true}
+  }
   meta.status='PASS'
 }
 
