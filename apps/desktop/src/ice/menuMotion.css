@@ -1,0 +1,147 @@
+/* A transparent trigger still supplies the text and paper for its native
+   popup. Pair opaque colours on both levels, including portalled dialogs. */
+select,
+select :is(option, optgroup) {
+  color-scheme: inherit;
+  color: var(--ink);
+  background-color: var(--surface);
+}
+.sp-app .tool-page .tool-editor select {
+  background-color: var(--surface);
+}
+select:enabled:hover {
+  border-color: var(--muted);
+}
+select:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -1px;
+}
+select option:checked {
+  color: var(--brand);
+  background-color: var(--tint);
+}
+select option:enabled:hover {
+  color: var(--ink);
+  background-color: var(--hover);
+}
+select option:enabled:is(:active, :focus-visible) {
+  color: var(--on-brand);
+  background-color: var(--brand);
+}
+select:disabled,
+select :is(option, optgroup):disabled {
+  color: var(--muted);
+  background-color: var(--surface);
+  cursor: not-allowed;
+}
+select:disabled:not(.sp-pick select, .tracer-advanced select),
+select :is(option, optgroup):disabled {
+  opacity: 1;
+}
+select option:disabled {
+  font-style: italic;
+}
+select:disabled,
+select option:disabled {
+  -webkit-text-fill-color: currentColor;
+}
+
+/* In supporting WebViews use the select's built-in, anchored picker. Keep
+   list boxes and high-contrast OS controls on their platform appearance. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  @media (forced-colors: none) {
+    select:not([multiple], [size]),
+    select:not([multiple], [size])::picker(select) {
+      appearance: base-select;
+    }
+    select:not([multiple], [size]) {
+      align-items: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    select::picker(select) {
+      color: var(--ink);
+      background-color: var(--surface);
+      border: 1px solid var(--edge);
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgb(3 28 35 / 16%);
+      padding: 3px;
+      max-inline-size: min(36rem, 96vw);
+      max-block-size: min(22rem, 48vh);
+      overflow: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      text-align: left;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    select:not([multiple], [size]) option {
+      gap: 7px;
+      padding: 5px 9px;
+      border-radius: 4px;
+      line-height: 1.4;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    select:not([multiple], [size]) option:enabled {
+      cursor: pointer;
+    }
+    select option:focus-visible {
+      outline: 1px solid currentColor;
+      outline-offset: -3px;
+    }
+  }
+}
+@media (forced-colors: active) {
+  select option:enabled:is(:checked, :hover, :focus-visible) {
+    color: HighlightText;
+    background-color: Highlight;
+  }
+  select:disabled,
+  select :is(option, optgroup):disabled {
+    color: GrayText;
+    background-color: Canvas;
+  }
+}
+
+/* Animate the stable heading on entry, never a chart or a result subtree.
+   Replacing parameter text leaves the heading mounted. Tab and tool cues
+   react only to selection, so changing the palette cannot restart them. */
+@keyframes sophy-heading-in {
+  from {
+    opacity: 0.76;
+    transform: translateX(-5px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sp-app[data-motion="on"][data-screen-active] .sp-work :is(.sp-page-head h1, #welcome, .settings > h2) {
+    animation: sophy-heading-in 145ms var(--sp-ease);
+  }
+  .sp-app[data-motion="on"] .tool-nav [data-screen] > .sp-icon {
+    transition: transform 140ms var(--sp-ease);
+  }
+  .sp-app[data-motion="on"] .tool-nav [aria-current="page"] > .sp-icon {
+    transform: scale(1.09);
+  }
+  .sp-app[data-motion="on"] .ice-trace[data-tab] .tracer-tabs [role="tab"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: var(--sp-accent);
+    pointer-events: none;
+    opacity: 0;
+    transform: scaleX(0.25);
+    transition:
+      transform 145ms var(--sp-ease),
+      opacity 90ms ease-out;
+  }
+  .sp-app[data-motion="on"] .ice-trace[data-tab] .tracer-tabs [role="tab"][aria-selected="true"] {
+    box-shadow: none;
+  }
+  .sp-app[data-motion="on"] .ice-trace[data-tab] .tracer-tabs [aria-selected="true"]::after {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
