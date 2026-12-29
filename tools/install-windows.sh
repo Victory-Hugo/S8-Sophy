@@ -7,8 +7,8 @@ output=${1:-bin}
 [[ ! -L "$output" ]] || exit 2
 mkdir -p "$output"
 triple=x86_64-pc-windows-gnu
-cli=target/$triple/release/sophy.exe
-desktop=apps/desktop/src-tauri/target/$triple/release/sophy-desktop.exe
+cli=${SOPHY_CLI_TARGET:-target}/$triple/release/sophy.exe
+desktop=${SOPHY_DESKTOP_TARGET:-apps/desktop/src-tauri/target}/$triple/release/sophy-desktop.exe
 loader_sha=86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5
 loader=
 for path in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/webview2-com-sys-0.39.1/x64/WebView2Loader.dll; do
