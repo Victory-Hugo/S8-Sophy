@@ -254,3 +254,57 @@ fn external_search_recomputes_only_exact_target_draws() {
         }
     }
 }
+
+#[test]
+fn exact_spill_matches_single_batch_for_every_mode() {
+    let d = TempDir::new().unwrap();
+    let temp = TempDir::new().unwrap();
+    let first = "((A[&x=1.0]:[&r=0.25]1,B:1)[&v={1.0,2.0},cat='a b'][&state=true]:[&rate=4.0]2,(C:2,D:2):1);";
+    let rotated =
+        "((D:1,C:1):3,(B:2,A[&x=3.0]:[&r=0.5]2)[&v={3.0,2.0},cat='c'][&state=false]:[&rate=6.0]2);";
+    let different = "((A[&x=0.3]:[&r=0.75]2,C:2):2,(B:3,D:3):1);";
+    for compat in [Compat::Beastx, Compat::Beast2, Compat::Sophy] {
+        for mode in ["fixed-topology", "external", "ordinary"] {
+            let mut data = format!("{first}{rotated}");
+            if mode != "fixed-topology" {
+                data.push_str(different);
+            }
+            let mut r = fixture(&d, &data, compat);
+            r.temp_dir = temp.path().to_owned();
+            r.options.insert("heights".into(), "ca".into());
+            if mode != "ordinary" {
+                r.options.insert(mode.into(), "true".into());
+            }
+            for format in [Format::Native, Format::Json, Format::Tsv] {
+                r.format = format;
+                r.options.remove("low-memory");
+                r.threads = 1;
+                let expected = run(&r);
+                r.options.insert("low-memory".into(), "true".into());
+                r.threads = 3;
+                assert_eq!(run(&r), expected);
+                assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn spill_fails_before_partial_output_and_removes_private_files() {
+    let d = TempDir::new().unwrap();
+    let temp = TempDir::new().unwrap();
+    let text = "((A[&description='long annotation field']:1,B:1):1,C:2);".repeat(100);
+    let mut r = fixture(&d, &text, Compat::Sophy);
+    r.temp_dir = temp.path().to_owned();
+    r.options.insert("fixed-topology".into(), "true".into());
+    r.options.insert("low-memory".into(), "true".into());
+    for limit in [0, 6000] {
+        r.temp_limit = limit;
+        let mut result = vec![];
+        let err = sophy_tree::run(&r, &Context::default(), &mut result).unwrap_err();
+        let reason = format!("{err:#}");
+        assert!(reason.contains("--temp-limit"), "{reason}");
+        assert!(result.is_empty());
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+}

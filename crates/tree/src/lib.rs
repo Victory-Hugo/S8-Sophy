@@ -9,6 +9,7 @@ mod matching;
 mod metrics;
 mod options;
 mod selection;
+mod spool;
 mod storage;
 mod topology;
 mod traits;
