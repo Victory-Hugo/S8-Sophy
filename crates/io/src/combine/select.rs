@@ -52,6 +52,24 @@ pub(super) struct Position {
     pub offset: u64,
     pub segment: usize,
 }
+
+/// Consecutive matches of two integer grids are spaced by their least
+/// common multiple, even when the requested period is not a multiple of the
+/// input interval. Divide before multiplication to avoid false overflows.
+fn kept_interval(raw: i128, period: Option<i128>, stride: usize) -> Result<i128> {
+    let factor = if let Some(period) = period {
+        let (mut a, mut b) = (raw, period);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        period / a
+    } else {
+        stride as i128
+    };
+    raw.checked_mul(factor)
+        .context("retained interval overflow")
+}
+
 impl<'a, 'b> Selection<'a, 'b> {
     pub fn new(
         opt: &'a Options<'a>,
@@ -197,7 +215,9 @@ impl<'a, 'b> Selection<'a, 'b> {
                     across.fx_period = Some(period);
                     period
                 } else {
-                    self.opt.resample.unwrap_or(delta)
+                    self.opt
+                        .resample
+                        .unwrap_or(kept_interval(delta, None, self.opt.r.thin)?)
                 };
                 across.fx_interval = Some(step);
             }
@@ -245,15 +265,20 @@ impl<'a, 'b> Selection<'a, 'b> {
                     state
                         .checked_sub(prev)
                         .context("state difference overflow")?
-                } else if x {
+                } else if x && self.opt.every.unwrap_or(self.opt.r.thin) == 1 {
                     self.opt
                         .resample
                         .or(across.x_step)
                         .context("X cannot infer a sample interval; use --renumber")?
+                } else if let Some(raw) = across.observed_step {
+                    kept_interval(
+                        raw,
+                        self.opt.resample,
+                        self.opt.every.unwrap_or(self.opt.r.thin),
+                    )?
                 } else {
                     self.opt
                         .resample
-                        .or(across.observed_step)
                         .context("single-sample chains require --renumber")?
                 };
                 last.checked_add(delta).context("output state overflow")?
