@@ -1,0 +1,379 @@
+// Development only. Runs against the unchanged Tracer v1.7.2 release JAR.
+// Package access allows invoking the same protected import used by TracerApp.
+package tracer.application;
+
+import dr.inference.trace.*;
+import tracer.traces.TracePanel;
+import java.awt.*;
+import java.awt.datatransfer.DataFlavor;
+import java.io.*;
+import java.lang.reflect.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.time.*;
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.function.Predicate;
+import javax.swing.*;
+
+class TraceDriver {
+    static TracerFrame frame;
+    static Path output;
+    static long startup;
+    static BufferedWriter audit;
+    static final long started=System.nanoTime();
+
+    static <T> T edt(Callable<T> method) throws Exception {
+        if (SwingUtilities.isEventDispatchThread()) return method.call();
+        FutureTask<T> task=new FutureTask<>(method);
+        SwingUtilities.invokeAndWait(task);
+        return task.get();
+    }
+    static void flushUI() throws Exception {
+        edt(()->{Toolkit.getDefaultToolkit().sync();return null;});
+    }
+    static String name(Class<?> type) throws Exception {
+        return Paths.get(type.getProtectionDomain().getCodeSource().getLocation().toURI()).getFileName().toString();
+    }
+    static void start() throws Exception {
+        TracerApp.main(new String[0]);
+        frame=edt(()->{
+            for (Frame window:Frame.getFrames()) {
+                if(window.isShowing() && window instanceof TracerFrame) return (TracerFrame)window;
+            }
+            throw new IOException("empty Tracer window not visible");
+        });
+        flushUI();
+        startup=System.nanoTime()-started;
+        System.out.printf(Locale.ROOT,"TRACER_READY\tversion=1.7.2\tclass=%s\tjar=%s\tdistribution=%s\tcorrelation=%s\tjava=%s\tstartup_ns=%d%n",
+            frame.getClass().getName(),name(TracerApp.class),name(TraceDistribution.class),name(TraceCorrelation.class),System.getProperty("java.version"),startup);
+        System.out.flush();
+    }
+    static void save(TraceList t,Path path) throws Exception {
+        try(BufferedWriter w=Files.newBufferedWriter(path,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW)){
+            w.write("column\ttype\tcount\tmean\tmcse\tsd\tvariance\tmedian\thpd95_low\thpd95_high\thpd50_low\thpd50_high\tact\tess\tgeometric_mean\tmin\tmax\tq1\tq3\tcpd95_low\tcpd95_high\n");
+            for(int i=0;i<t.getTraceCount();i++){
+                TraceCorrelation s=t.getCorrelationStatistics(i);
+                if(s==null)throw new IOException("unfinished parameter "+i);
+                double[] v={s.getMean(),s.getStdErrorOfMean(),s.getStdError(),s.getVariance(),s.getMedian(),
+                  s.getLowerHPD(),s.getUpperHPD(),s.getHpdLowerCustom(),s.getHpdUpperCustom(),s.getACT(),s.getESS(),
+                  s.hasGeometricMean()?s.getGeometricMean():Double.NaN,s.getMinimum(),s.getMaximum(),s.getQ1(),s.getQ3(),
+                  s.getLowerCPD(),s.getUpperCPD()};
+                w.write(t.getTraceName(i)+"\t"+s.getTraceType()+"\t"+s.getSize());
+                for(double x:v)w.write("\t"+Double.toString(x));
+                w.newLine();
+            }
+        }
+    }
+    static void bench(File input,long burn,Path target) throws Exception {
+        // Use the same release methods in the order of the file and analysis
+        // workers. Explicit burn-in must precede analyseTrace: the stock GUI
+        // otherwise rounds down from lastState/10 and schedules extra work.
+        long start=System.nanoTime();
+        LogFileTraces t=new LogFileTraces(input.getName(),input);
+        t.loadTraces();
+        long loaded=System.nanoTime();
+        long implicit=t.getBurnIn();
+        t.setBurnIn(burn);
+        for(int i=0;i<t.getTraceCount();i++)t.analyseTrace(i);
+        long complete=System.nanoTime();
+        save(t,target);
+        long closed=System.nanoTime();
+        System.out.printf(Locale.ROOT,
+            "TRACER_RESULT\tcolumns=%d\tcount=%d\tstep=%d\tburn_states=%d\tburn_samples=%d\tdefault_burn_states=%d\tmax_state=%d\tparse_ns=%d\tready_ns=%d\tclosed_ns=%d%n",
+            t.getTraceCount(),t.getStateCount(),t.getStepSize(),t.getBurnIn(),t.getBurninStateCount(),implicit,t.getMaxState(),loaded-start,complete-start,closed-start);
+        System.out.flush();
+    }
+    static Object field(Object o,String name) throws Exception {
+        Field f=o.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(o);
+    }
+    static synchronized void log(Object...fields) throws IOException {
+        for(int i=0;i<fields.length;i++){
+            if(i>0)audit.write("\t");
+            audit.write(String.valueOf(fields[i]).replace('\n',' ').replace('\r',' ').replace('\t',' '));
+        }
+        audit.newLine();
+        audit.flush();
+    }
+    static void walk(Component c,List<Component> dst) {
+        dst.add(c);
+        if(c instanceof Container) for(Component nested:((Container)c).getComponents())walk(nested,dst);
+    }
+    static List<Component> children(Component c) {
+        List<Component> dst=new ArrayList<>();
+        walk(c,dst);
+        return dst;
+    }
+    static void inspect(String phase,Component root)throws Exception{
+        edt(()->{
+            for(Component c:children(root)){
+                if(!c.isShowing())continue;
+                if(c instanceof AbstractButton){
+                    AbstractButton b=(AbstractButton)c;
+                    if(b.getText()!=null||b.getToolTipText()!=null)log(phase,"button",b.getText(),b.isEnabled(),b.isSelected(),b.getToolTipText());
+                }else if(c instanceof JComboBox){
+                    JComboBox<?> box=(JComboBox<?>)c;
+                    List<String> options=new ArrayList<>();
+                    for(int i=0;i<box.getItemCount();i++)options.add(String.valueOf(box.getItemAt(i)));
+                    log(phase,"combo",box.getSelectedItem(),box.isEnabled(),box.getSelectedIndex(),String.join("|",options));
+                }else if(c instanceof JTextField){
+                    JTextField text=(JTextField)c;
+                    log(phase,"text",text.getText(),text.isEnabled(),text.isEditable(),text.getToolTipText());
+                }else if(c instanceof JTabbedPane){
+                    JTabbedPane tabs=(JTabbedPane)c;
+                    for(int i=0;i<tabs.getTabCount();i++)log(phase,"tab",tabs.getTitleAt(i),tabs.isEnabledAt(i),i==tabs.getSelectedIndex(),i);
+                }
+            }
+            return null;
+        });
+    }
+    static void menuState(String phase)throws Exception{
+        edt(()->{
+            JMenuBar bar=frame.getJMenuBar();
+            for(int i=0;i<bar.getMenuCount();i++){
+                JMenu m=bar.getMenu(i);
+                for(int j=0;j<m.getItemCount();j++){
+                    JMenuItem item=m.getItem(j);
+                    if(item!=null)log(phase,"menu",m.getText()+"/"+item.getText(),item.isEnabled(),item.getAccelerator(),item.getActionCommand());
+                }
+            }
+            return null;
+        });
+        inspect(phase,frame);
+    }
+    static void waitUntil(String description,Callable<Boolean> ready,long timeoutMs)throws Exception {
+        long end=System.nanoTime()+timeoutMs*1000000L;
+        while(!edt(ready)){
+            if(System.nanoTime()>=end)throw new IOException("timeout: "+description);
+            Thread.sleep(10);
+        }
+    }
+    static boolean ready(TraceList t) {
+        if(t==null||t.getTraceCount()==0)return false;
+        for(int i=0;i<t.getTraceCount();i++)if(t.getCorrelationStatistics(i)==null)return false;
+        return true;
+    }
+    static void selected(int...indices)throws Exception{
+        edt(()->{
+            JTable t=(JTable)field(frame,"statisticTable");
+            t.getSelectionModel().setValueIsAdjusting(true);t.clearSelection();
+            for(int i:indices)t.addRowSelectionInterval(i,i);
+            t.getSelectionModel().setValueIsAdjusting(false);
+            return null;
+        });
+        flushUI();
+    }
+    static void exportPanel(int id,String prefix)throws Exception{
+        TracePanel p=(TracePanel)field(frame,"tracePanel");
+        String tab=edt(()->{
+           JTabbedPane tabs=(JTabbedPane)field(p,"tabbedPane");
+           tabs.setSelectedIndex(id);
+           return tabs.getTitleAt(id);
+        });
+        flushUI();
+        inspect(prefix+"."+tab,p);
+        try{
+            String table=edt(p::getExportDataTableText);
+            Files.writeString(output.resolve(prefix+"-"+id+".tsv"),table);
+            String copied=edt(()->{
+                frame.doCopy();
+                return (String)Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
+            });
+            log(prefix,"export",tab,true,table.length(),"copyMatches="+table.equals(copied));
+        }catch(Exception e){log(prefix,"export",tab,false,e.getClass().getName(),e.getCause());}
+    }
+    static void action(String key,Action action,Path target)throws Exception{
+        SwingUtilities.invokeLater(()->action.actionPerformed(new java.awt.event.ActionEvent(frame,0,key)));
+        waitUntil(key,()->{
+           for(Window w:Window.getWindows()){
+              if(w instanceof FileDialog && w.isShowing()){
+                 FileDialog d=(FileDialog)w;
+                 d.setDirectory(target.getParent().toString());
+                 d.setFile(target.getFileName().toString());
+                 d.setVisible(false);
+                 return true;
+              }
+           }
+           return false;
+        },5000);
+        flushUI();
+        waitUntil("write "+key,()->Files.exists(target)&&Files.size(target)>0,5000);
+        log("single","file",key,true,Files.size(target),target.getFileName());
+    }
+    static void dialog(String key,Action action,boolean confirm)throws Exception{
+        if(!action.isEnabled()){log("dialog","disabled",key,false,"","");return;}
+        SwingUtilities.invokeLater(()->action.actionPerformed(new java.awt.event.ActionEvent(frame,0,key)));
+        try{
+          waitUntil(key,()->{
+            for(Window w:Window.getWindows()) if(w instanceof Dialog&&w.isShowing()){
+                Dialog d=(Dialog)w;
+                if("temporal".equals(key)){
+                   String[] preset={"Sophy reference","100","0.0","8.0"};
+                   int n=0;
+                   for(Component c:children(d))if(c instanceof JTextField && c.isShowing())((JTextField)c).setText(preset[n++]);
+                }
+                if("demographic".equals(key)||"skyline".equals(key)){
+                    for(Component c:children(d))if(c instanceof JComboBox && c.isShowing()){
+                       JComboBox<?> combo=(JComboBox<?>)c;
+                       if(combo.getItemCount()>0&&Set.of("Constant Population","Stepwise (Constant)").contains(combo.getItemAt(0).toString())){
+                           for(int i=0;i<combo.getItemCount();i++){
+                               combo.setSelectedIndex(i);inspect(key+"."+i,d);
+                           }
+                           combo.setSelectedIndex(0);break;
+                       }
+                    }
+                }
+                inspect(key,d);
+                log("dialog","open",key,true,d.getTitle(),confirm?"confirm":"cancel");
+                String[] labels=confirm?new String[]{"OK","Create","Continue"}:new String[]{"Cancel","Close","OK"};
+                for(String s:labels)for(Component child:children(d)){
+                   if(child instanceof JButton&&s.equals(((JButton)child).getText())&&child.isEnabled()){
+                     ((JButton)child).doClick(0);return true;
+                   }
+                }
+                d.dispose();return true;
+            }
+            return false;
+          },3000);
+        }catch(IOException ex){log("dialog","open",key,false,ex.toString(),"");}
+        flushUI();
+    }
+    static void openFile(File input)throws Exception{
+        SwingUtilities.invokeLater(frame::doImport);
+        waitUntil("file picker",()->{
+            for(Window w:Window.getWindows()) if(w.isShowing()) for(Component c:children(w)){
+              if(c instanceof JFileChooser){
+                JFileChooser chooser=(JFileChooser)c;
+                chooser.setSelectedFiles(new File[]{input});
+                chooser.approveSelection();return true;
+              }
+            }
+            return false;
+        },5000);
+    }
+    @SuppressWarnings("unchecked")
+    static List<LogFileTraces> files() throws Exception{return (List<LogFileTraces>)field(frame,"traceLists");}
+    static void gui(File input,long burn,Path dir)throws Exception{
+        output=dir.toAbsolutePath();
+        Files.createDirectories(output);
+        audit=Files.newBufferedWriter(output.resolve("ui.tsv"),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
+        log("phase","kind","name","enabled","value","details");
+        menuState("empty");
+        log("help","URL","Help",true,jam.framework.Application.getHelpURLString(),"local inspection; no network");
+        log("help","URL","Website",true,jam.framework.Application.getWebsiteURLString(),"local inspection; no network");
+        edt(()->{
+            jam.framework.Application.getApplication().doAbout();
+            for(Frame f:Frame.getFrames())if(f instanceof jam.framework.AboutBox&&f.isShowing()){
+                log("help","about",f.getTitle(),true,jam.framework.Application.getAboutString().contains("v1.7.2"),"");
+                f.dispose();
+            }
+            return null;
+        });
+        dialog("preferences",jam.framework.Application.getApplication().getPreferencesAction(),false);
+        long start=System.nanoTime();
+        openFile(input);
+        waitUntil("all statistics",()->!files().isEmpty()&&ready(files().get(0)),120000);
+        LogFileTraces t=edt(()->files().get(0));
+        long stop=System.nanoTime();
+        log("single","import",input.getName(),true,t.getBurnIn(),"elapsed_ns="+(stop-start));
+        save(t,output.resolve("default.tsv"));
+        edt(()->{frame.setBurnIn(0,burn);return null;});
+        waitUntil("explicit burn-in",()->ready(t)&&t.getBurnIn()==burn,30000);
+        save(t,output.resolve("explicit.tsv"));
+        selected(0);
+        menuState("single");
+        exportPanel(0,"single");
+        exportPanel(1,"single");
+        for (String setting:new String[]{"Histogram","Violin","Box and whisker","KDE"}){
+            edt(()->{
+              for(Component c:children(frame)) if(c instanceof JComboBox && c.isShowing()){
+                JComboBox<?> combo=(JComboBox<?>)c;
+                if(combo.getItemCount()==4&&"KDE".equals(String.valueOf(combo.getItemAt(0)))){
+                    for(int j=0;j<4;j++)if(setting.equals(combo.getItemAt(j).toString())){combo.setSelectedIndex(j);break;}
+                }
+              }
+              return null;
+            });
+            exportPanel(1,setting.replace(' ','-'));
+        }
+        exportPanel(3,"single");
+        for(String setting:new String[]{"Show Burn-in","Sample only","Draw line plot"}){
+            edt(()->{
+               for(Component c:children(frame))if(c instanceof JCheckBox&&c.isShowing()&&setting.equals(((JCheckBox)c).getText()))((JCheckBox)c).doClick(0);
+               return null;
+            });
+            exportPanel(3,setting.replace(' ','-'));
+        }
+        action("table",frame.getExportDataTableAction(),output.resolve("table.tsv"));
+        action("raw",frame.getExportRawDataAction(),output.resolve("raw.tsv"));
+        action("pdf",frame.getExportPDFAction(),output.resolve("chart.pdf"));
+        if(t.getTraceCount()>1){
+           selected(0,1);menuState("paired");
+           for(int i=0;i<4;i++)exportPanel(i,"paired");
+        }
+        if(t.getTraceCount()>2){
+           selected(0,1,2);exportPanel(2,"matrix");
+        }
+        int discrete=t.getTraceIndex("integer"), category=t.getTraceIndex("category");
+        if(discrete>=0&&category>=0){
+           selected(category);exportPanel(0,"category");exportPanel(1,"category");
+           selected(discrete,category);exportPanel(2,"discrete");
+           selected(0,category);exportPanel(2,"grouped");
+           selected(discrete);
+           for(String button:new String[]{"realButton","temporalButton","realButton","integerButton","categoricalButton"}){
+               edt(()->{((JButton)field(frame,button)).doClick(0);return null;});
+               log("type","change",button,true,t.getTrace(discrete).getTraceType(),discrete);
+           }
+           selected(0);
+           edt(()->{frame.getReloadAction().actionPerformed(new java.awt.event.ActionEvent(frame,0,"reload"));return null;});
+           waitUntil("reload",()->files().size()==1&&files().get(0)!=t&&ready(files().get(0)),30000);
+           edt(()->{frame.setBurnIn(0,burn);return null;});
+           waitUntil("reload burn-in",()->ready(files().get(0)),30000);
+           save(edt(()->files().get(0)),output.resolve("reloaded.tsv"));
+        }
+        selected(0);
+        dialog("demographic",frame.getDemographicAction(),false);
+        dialog("skyline",frame.getBayesianSkylineAction(),false);
+        dialog("skyride",frame.getGMRFSkyrideAction(),false);
+        dialog("skygrid",frame.getSkyGridAction(),false);
+        dialog("lineages",frame.getLineagesThroughTimeAction(),false);
+        dialog("conditional",frame.getConditionalPosteriorDistAction(),false);
+        dialog("temporal",frame.getCreateTemporalAnalysisAction(),true);
+        waitUntil("temporal action",()->frame.getAddDemographicAction().isEnabled(),3000);
+        menuState("temporal");
+        dialog("addDemographic",frame.getAddDemographicAction(),false);
+        dialog("addSkyline",frame.getAddBayesianSkylineAction(),false);
+        dialog("addDensity",frame.getAddTimeDensityAction(),false);
+        openFile(input);
+        waitUntil("multiple traces",()->files().size()==2&&ready(files().get(1))&&ready((TraceList)field(frame,"combinedTraces")),30000);
+        edt(()->{((JTable)field(frame,"traceTable")).setRowSelectionInterval(0,1);return null;});
+        menuState("multiple");
+        selected(0);exportPanel(0,"multiple");exportPanel(3,"multiple");
+        edt(()->{((JTable)field(frame,"traceTable")).setRowSelectionInterval(2,2);return null;});
+        menuState("combined");
+        save((TraceList)field(frame,"combinedTraces"),output.resolve("combined.tsv"));
+        edt(()->{
+            ((JTable)field(frame,"traceTable")).setRowSelectionInterval(1,1);
+            frame.getRemoveTraceAction().actionPerformed(new java.awt.event.ActionEvent(frame,0,"remove"));return null;
+        });
+        waitUntil("remove",()->files().size()==1,5000);
+        menuState("removed");
+        audit.close();
+    }
+    public static void main(String[] args){
+        try{
+            if(args.length!=4)throw new IllegalArgumentException("bench|gui input.log burnInStates output.tsv|dir");
+            start();
+            File f=new File(args[1]).getAbsoluteFile();
+            long burn=Long.parseLong(args[2]);Path target=Paths.get(args[3]);
+            if("bench".equals(args[0]))bench(f,burn,target);
+            else if("gui".equals(args[0]))gui(f,burn,target);
+            else throw new IllegalArgumentException("unknown mode");
+            System.exit(0);
+        }catch(Throwable error){error.printStackTrace();System.exit(1);}
+    }
+}
