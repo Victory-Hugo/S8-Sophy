@@ -12,6 +12,10 @@ import tempfile
 import time
 
 
+class Rejected(Exception):
+    """The analysis backend returned a structured request failure."""
+
+
 class Native:
     def __init__(self, exe, folder):
         self.exe = exe.resolve()
@@ -74,6 +78,17 @@ class Native:
 
     def eval(self,expr,*args):
         return self.js('return ('+expr+');',*args)
+
+    def rpc(self, request):
+        """Cross the real native bridge via the webview's own invoke API."""
+        msg=self.do('/execute/async', dict(script="""
+          const [request, done] = arguments;
+          window.__TAURI_INTERNALS__.invoke('rpc', { request }).then(
+            v=>done({ok:true,result:v}),
+            e=>done({ok:false,error:String(e)})
+          );""", args=[request]))
+        if not msg['ok']: raise Rejected(msg['error'])
+        return msg['result']
 
     def wait(self, expr, timeout=12):
         deadline=time.monotonic()+timeout
