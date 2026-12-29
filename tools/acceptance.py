@@ -29,6 +29,7 @@ CORE=Path('target/release/examples/replay')
 KIT=Path('references/kit/Sophy-v0.0.1')
 PY='python3'
 GUARD=['bash','tools/guard.sh']
+GUI_WORKLOADS=(('raw',740),('index',740),('raw',0),('index',0),('single',0),('segments',0))
 KEYS=('CARGO_TARGET_DIR','SOPHY_CLI_TARGET','SOPHY_DESKTOP_TARGET','RUSTC_WRAPPER',
       'RUSTC_WORKSPACE_WRAPPER','CARGO_ENCODED_RUSTFLAGS','CARGO_BUILD_TARGET','RUSTC_BOOTSTRAP',
       'VITE_DEV_SERVER_URL','CARGO_PROFILE_RELEASE_LTO','CARGO_PROFILE_RELEASE_DEBUG')
@@ -180,6 +181,15 @@ def stage_list(a):
     test('gallery',450,'interface_gallery',*(['--windows'] if a.windows else []))
     run('fixed-generator',1200,'rustc','--edition','2024','-O','tools/fixed_workload.rs','-o','scratch/fixed_workload')
     run('floor-generator',1050,'rustc','--edition','2024','-O','tools/io_floor.rs','-o','scratch/io_floor')
+    # These are loaded-window timings, separate from the nine CLI/core benchmarks.
+    # Pair each supported input with the upstream window on the same machine.
+    for index,(axis,burn) in enumerate(GUI_WORKLOADS):
+        for app in (('after','tracer') if index%2==0 else ('tracer','after')):
+            if app=='tracer' and axis=='segments':
+                continue
+            name=f'ui-{app}-{axis}-{burn}'
+            run(name,2400,'bash','tools/desktop-test.sh','tools/ui_performance.py','--app',app,
+                '--desktop',DESK,'--cli',CLI,'--axis',axis,'--burn',burn,'--out',E/'ui-timing'/(name+'.json'))
     test('precheck',2000,'evidence','--precheck')
     run('bench',11264,'xvfb-run','-a',PY,'-u','tools/benchmark.py','--exe',CLI,'--out',E/'bench')
     test('threads',5400,'thread_scale','--out',E/'threads','--bench',E/'bench')

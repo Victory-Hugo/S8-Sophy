@@ -14,7 +14,7 @@ import statistics
 from collections import Counter,defaultdict
 from types import SimpleNamespace
 
-from acceptance import CLI,DESK,CORE,E,LOGS,ORACLE,REPORT,check_candidate,read,require,stage_list
+from acceptance import CLI,DESK,CORE,E,LOGS,ORACLE,REPORT,GUI_WORKLOADS,check_candidate,read,require,stage_list
 from check_release import snapshot
 from measure import save,sha
 from entry_evidence import LIMITS
@@ -381,6 +381,36 @@ def publication_checks(engine):
     return dict(summary=ref(base/'summary.json'),**metrics)
 
 
+def interface_timings(desktop,cli):
+    from ui_performance_report import summarise
+    from ui_performance_compare import pooled,selection
+    base=E/'ui-timing'
+    paths=sorted(base.glob('ui-*.json'))
+    series=summarise(paths)
+    names=[f'ui-after-{axis}-{burn}' for axis,burn in GUI_WORKLOADS]
+    controls=[name.replace('ui-after-','ui-tracer-') for name in names if 'segments' not in name]
+    require({p.stem for p in paths}==set(names+controls),'missing native input comparison')
+    for p in paths:
+        doc=read(p)
+        source=doc['input']
+        key='-'.join([source['axis'],str(source['retained']),doc['app']])
+        require(p.stem=='ui-'+doc['app']+'-'+source['axis']+'-'+str(source['removed_per_file']),
+                'wrong timing record')
+        for tool,digest in doc['drivers_sha256'].items():
+            ref(Path('tools')/tool,digest)
+        if doc['app']=='after':
+            require(doc['client']['desktop_sha256']==desktop and doc['client']['cli_sha256']==cli
+                    and doc['drag']['during_drag_commands']==[] and doc['drag']['before_release_opens']==0
+                    and all(series[key][phase]['opens']==0 for phase in ('trace','estimates')),
+                    'cached parameter selection or drag reopened a log')
+        else:
+            ref('references/releases/lib/tracer.jar',doc['client']['tracer_sha256'])
+        if doc['status']=='measured':
+            for phase in ('estimates','trace'):
+                series[key][phase]['ready']=selection(doc[phase]['events'])
+    return dict(records=[ref(p) for p in paths],summary=pooled(base,names),series=series)
+
+
 def gui_checks(env):
     from interface_gallery import build
     gallery=REPORT/'INTERFACES.html'
@@ -462,7 +492,7 @@ def gui_checks(env):
             and peer['cancelled'] and peer['server']['unchanged'] and int(peer['first_state'])==9007199254741993
             and peer['retained']==19,'SSH interoperability')
     return dict(kit_files=kit['members'],kit_interactions=len(kit['preview']['checks']),browser=browser,
-        publication=publication_checks(linux),gallery=ref(gallery),
+        publication=publication_checks(linux),gallery=ref(gallery),timings=interface_timings(desk,linux),
         interaction=ref(E/'desktop-interaction/summary.json'),recording=movie,
         navigation=actions['navigation'],screens=ice['screens'],resizes=len(ice['resizes']),
         trace_fields=sum(d['fields'] for d in ice['comparisons']),case_checks=cases['verified_cases'],
@@ -994,6 +1024,7 @@ def desktop_rows(head,report,stages,gui):
                 labels.append(driver)
                 interactive[driver]=[gui['browser'][driver]['tests'][n-1] for n in indices]
         if i==15:labels.append('publication')
+        if i==20:labels.extend(k for k in stages if k.startswith(('ui-after-','ui-tracer-')))
         if i in (17,21,23) and 'windows' in stages:labels+=['windows-real','windows-motion']
         if i in (18,21) and 'windows' in stages:labels+=['windows-build','windows-precision','windows']
         if i==21:labels.extend(k for k in stages if k.startswith('apple-'))
@@ -1099,6 +1130,32 @@ def report_text(d,head,command):
         '原版对照使用固定回归输入，真实数据的全量校验与原版发行包对照分别统计。','',
         '四个执行入口逐案检查的结果见 `evidence/parity.json`。']
     lines.extend(f"- {n} 例 {scope}" for scope,n in d['interface_scopes'].items())
+    ui=desk['timings']
+    overall=ui['summary']
+    lines+=['','### 载入后交互','',
+        f"本候选在 Linux 原生窗口中测试 {overall['count']:,} 次已缓存参数切换。"
+        f"按下到高亮 P95 为 {overall['highlight_ms']['p95']:.3f} 毫秒，"
+        f"{overall['highlights_at_or_over_16_ms']} 次达到或超过 16 毫秒。"
+        f"高亮与结果均就绪的 P95 为 {overall['ready_ms']['p95']:.3f} 毫秒，"
+        f"{overall['ready_under_50_ms']:,} 次低于 50 毫秒。"
+        f"标签页和工具切换 P95 分别为 {overall['tabs']['page_ms']['p95']:.3f} 和 "
+        f"{overall['tools']['page_ms']['p95']:.3f} 毫秒。",'',
+        '| 时间轴 | 保留数 | 软件 | 主机 CPU % | Estimates 就绪 P95 ms | Trace 就绪 P95 ms | 标签 P95 ms | 拖选变化/秒 |',
+        '|---|---:|---|---:|---:|---:|---:|---:|']
+    axes={'raw':'原始七链','index':'七链等距副本','single':'131 列单链','segments':'单链拆成七段'}
+    for key,row in ui['series'].items():
+        axis,count,app=key.split('-')
+        name='Sophy' if app=='after' else 'Tracer 1.7.2'
+        prefix=f"| {axes[axis]} | {int(count):,} | {name} | {row['cpu_percent'][1]:.2f} | "
+        if 'rejected' in row:
+            lines.append(prefix+'状态不等距，拒绝读取 | — | — | — |')
+        else:
+            lines.append(prefix+f"{row['estimates']['ready']['ready_ms']['p95']:.3f} | "
+                         f"{row['trace']['ready']['ready_ms']['p95']:.3f} | "
+                         f"{row['tabs']['page_ms'][1]:.3f} | {row['visible_changes_s']:.2f} |")
+    lines+=['','按 X11 实际输入与屏幕像素变化计时。等距副本只改变状态列。单链拆段仅测试绘制负载，'
+            '各段不作为独立链解释。各组负载、内存、文件读取及原始事件见 `evidence/ui-timing`。'
+            '计时不含物理显示器刷新。','', '### 图形、终端和监控']
     s=desk['scale']
     publication=desk['publication']
     lines+=['',f"出版预览和交互视图共导出 {publication['svgPdfPairs']} 对 SVG 与 PDF，"
