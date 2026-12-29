@@ -32,3 +32,12 @@ export function palette(count: number) {
     )
   })
 }
+
+// Default interactive chain comparisons need high hue contrast even when
+// overlaid. Pick blue/vermilion on paper, sky blue/orange on dark surfaces.
+// The Rust publication palette and explicit grouping retain the given order.
+export function chainPalette(count: number, dark: boolean) {
+  if (count > anchors.length) return palette(count)
+  const order = dark ? [1, 4, 2, 5, 3, 6, 10, 7, 9, 0, 8] : [0, 5, 2, 4, 8, 7, 10, 1, 9, 6, 3]
+  return order.slice(0, count).map((i) => anchors[i])
+}

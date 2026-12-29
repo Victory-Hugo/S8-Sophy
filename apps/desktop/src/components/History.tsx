@@ -10,10 +10,11 @@ function label(row: Row) {
 }
 function curves(data: Row[], center: string, intervals: boolean) {
   const series: Series[] = []
+  const chainContrast = new Set(data.map((h) => h.chain)).size > 1
   for (const [i, h] of data.entries()) {
     const points = rows(h.points)
     const curve = (field: string) => points.map((point) => [point.time, point[field]])
-    series.push({ name: label(h), data: curve(center), colorGroup: i })
+    series.push({ name: label(h), data: curve(center), colorGroup: i, chainContrast, traceIndex: i })
     if (intervals) {
       for (const field of ["lower", "upper"])
         series.push({

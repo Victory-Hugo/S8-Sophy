@@ -3,7 +3,8 @@ import { actions, type Action, type Catalog, type Spec, type Task } from "../src
 import { translator } from "../src/lib/i18n"
 import { display } from "../src/lib/format"
 import { inputSpecs, outputSpecs, setField } from "../src/lib/options"
-import { palette } from "../src/lib/palette"
+import { chainPalette, palette } from "../src/lib/palette"
+import { layers } from "../src/lib/series"
 import { openProject } from "../src/lib/project"
 import { readRequest, taskJson } from "../src/lib/request"
 import {
@@ -234,5 +235,20 @@ describe("presentation", () => {
     expect(palette(2)).toEqual(["#0072b2", "#56b4e9"])
     expect(palette(7)[6]).toBe("#8ecae6")
     expect(palette(21).filter((_, i) => i % 2 === 0)).toEqual(palette(11))
+  })
+  it("separates overlaid chains by color and line style by default", () => {
+    const metadata = [
+      { chain: 1, column: "x" },
+      { chain: 2, column: "x" },
+    ]
+    const rows = [{ layers: metadata, preview: [{ label: "1 · x" }, { label: "2 · x" }] }]
+    const automatic = layers(rows)
+    expect(automatic.map((s) => [s.chainContrast, s.colorGroup, s.traceIndex])).toEqual([
+      [true, 0, 0],
+      [true, 1, 1],
+    ])
+    expect(chainPalette(2, false)).toEqual(["#0072b2", "#d55e00"])
+    expect(chainPalette(2, true)).toEqual(["#56b4e9", "#e69f00"])
+    expect(layers(rows, "trace").map((s) => s.colorGroup)).toEqual([0, 0])
   })
 })
