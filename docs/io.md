@@ -102,3 +102,10 @@ python3 tools/io_compare.py --scope gui
 ```
 
 对照脚本使用项目 `references/` 中已固定的原版发行包和 JDK，图形操作在独立 Xvfb 实例内进行。省略筛选执行全部用例。每次写入新目录，记录二进制摘要、原始参数、标准流摘要、来源映射、独立解析检查和原版回读。单例 JSON 中的 `sophy_argv` 可用于重放，标准输入来源另见 `sophy_stdin`。取消、帮助、拒绝损坏输入和原版缺陷各用对应断言，不作为普通的数值一致案例。
+
+在有既有本地输出的开发机上，还可以执行下面的匿名核查。它只读取约定数据根下已存在的 `chain.log` 和 `chain.trees`，不执行采样。每对按原始字节截止点生成项目内隔离副本，先验证已提交的树语句。若仅缺少 End，只给临时静态副本补写。原始副本还用于核对监控配对。读回逐列比较数值，逐棵比较后代集合、枝长、节点与边注释。报告使用链编号、计数、截止点和摘要值，不保留样本名、用户路径或原始数据。
+
+```sh
+cargo build -p sophy-io --example audit_inputs --locked --offline --release
+python3 tools/io_audit.py
+```

@@ -497,3 +497,20 @@ fn trailing_log_tabs_never_create_a_phantom_column_or_erase_missing_data() -> Re
     );
     Ok(())
 }
+
+#[test]
+fn rounding_is_per_chain_never_on_the_pool() -> Result<()> {
+    for (compat, retained) in [
+        (Compat::Beastx, 26),
+        (Compat::Beast2, 28),
+        (Compat::Sophy, 28),
+    ] {
+        let mut r = req(&[&fixture("burn15.log"), &fixture("burn15.log")]);
+        r.compat = compat;
+        r.burnin = Some(Burnin::Percent(10));
+        let merged = execute(&r)?;
+        assert_eq!(table(&merged).len() - 1, retained);
+        assert_ne!(retained, 27);
+    }
+    Ok(())
+}

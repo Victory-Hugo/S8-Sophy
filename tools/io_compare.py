@@ -66,6 +66,8 @@ def fixtures(folder):
     numeric="state\tclock.rate\tskyline.popSize1\ttreeModel.rootHeight\tuntouched\tsource_id\n"
     numeric+="".join(f"{i*1000}\t1.250E-3\t-4.0\t2.0\t1.23E-4\t{i}\n" for i in range(1,8))
     (folder/"source.log").write_text("# synthetic decimal control\n"+numeric)
+    (folder/"exponent.log").write_text("state\tclock.rate\tx\n0\t1.0e-3\t0\n1000\t1.0E+3\t1\n")
+    (folder/"other15.log").write_text("state\tx\n"+"".join(f"{i*1000}\t{i+1000}.0\n" for i in range(15)))
     (folder/"single.log").write_text("state\tx\n0\t12.0\n")
     (folder/"empty.log").write_text("state\tx\n")
     (folder/"repeat.log").write_text("state\tx\n0\t12.0\n1000\t13.0\n1000\t14.0\n")
@@ -204,6 +206,10 @@ def run_case(case,exe,inputs,folder,releases,record):
             require(ref.returncode!=0 or b"Exception" in text or b"Error:" in text,"original did not flag bad arguments")
         if case.expect=="empty" and reference.exists() and reference.stat().st_size:
             require(not (read_trees if tree else read_log)(reference.read_bytes()),"reference unexpectedly retained input")
+        if case.tag=="unsafe-exponent":
+            bad=reference.read_bytes()
+            require(b"5E-1e-3" in bad and b"5E-1E+3" in bad,"X exponent defect no longer reproduced")
+            record["reference_anomaly"]="Legacy X scaling emitted adjacent exponents. Sophy rejects malformed output."
         if case.expect=="missing-particle":
             require(b"particle" in text.lower() and b"Exception" in text,"missing particle not reported")
         record.update(checked="recorded original outcome and verified Sophy rejection without committed data or mapping")
@@ -218,6 +224,10 @@ def run_case(case,exe,inputs,folder,releases,record):
     if case.expect!="translate-defect" and case.expect!="particle":
         require(b"Exception" not in text,"reference reported an exception")
     record.update(check_membership(case,[originals[name] for name in case.inputs],left,right,mapping.read_bytes(),tree))
+    if case.tag=="per-file-round":
+        # Two 15-row chains. Removing 10% once on all 30 would retain 27.
+        require(record["retained"]==(26 if case.source=="X" else 28),"rounded pooled sample count")
+        record["pooled_counterexample"]=27
     if case.expect=="translate-defect":
         record["reference_anomaly"]="Original raw line combiner reused the first translation on the second shard. Sophy matched each source tree."
     else:require(left==right,"correct retained semantics but native byte stream differs")

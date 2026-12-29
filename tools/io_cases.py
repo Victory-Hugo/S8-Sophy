@@ -114,4 +114,11 @@ for m in ("X","FX"):
     case(m,"tree-single","-trees" if m=="X" else "","--trees",("one.trees",))
     case(m,"tree-empty","-trees -burninPercent 100" if m=="X" else "-b 100",
          "--trees --burnin-percent 100",TREES,expect="empty")
+for m in ("X","FX"):
+    case(m,"per-file-round","-burninPercent 10" if m=="X" else "-b 10",
+         "--burnin-percent 10",("burn15.log","other15.log"))
+    case(m,"single-pair",inputs=("single.log","single.log"),expect="incompatible")
+case("X","unsafe-exponent","-scale 2","--scale 2",("exponent.log",),expect="incompatible")
+case("X","scale-zero","-scale 0","--scale 0",expect="incompatible")
+case("FX","every-zero","-includeEvery 0","--include-every 0",expect="incompatible")
 assert len({c.code for c in CASES})==len(CASES)

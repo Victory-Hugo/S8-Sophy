@@ -1,10 +1,12 @@
 //! Streaming rooted Newick and NEXUS. Each decoded tree is an independent,
 //! flat postorder arena. Child indices are smaller than parent indices.
 mod lexer;
+mod packed;
 mod parallel;
 use anyhow::{Context as _, Result, bail, ensure};
 pub(crate) use lexer::StatementLimit;
 use lexer::{Cursor, Statements};
+pub use packed::{PackedNode, PackedTree, visit_packed};
 pub use parallel::{visit_parallel, visit_topologies};
 use sophy_model::{Context, reader};
 use std::{collections::HashMap, io::BufRead, path::Path, sync::Arc};
@@ -300,7 +302,16 @@ pub(crate) enum Token {
 pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
     rec: Record<'_>,
     taxa: &mut Taxa,
+    token: impl FnMut(usize, usize, Token) -> Result<()>,
+) -> Result<Tree> {
+    decode_into::<BUILD, ATTRS, false>(rec, taxa, token, &mut packed::Arena::default())
+}
+
+fn decode_into<const BUILD: bool, const ATTRS: bool, const PACK: bool>(
+    rec: Record<'_>,
+    taxa: &mut Taxa,
     mut token: impl FnMut(usize, usize, Token) -> Result<()>,
+    arena: &mut packed::Arena,
 ) -> Result<Tree> {
     let mut c = Cursor {
         s: rec.raw,
@@ -321,6 +332,7 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
     loop {
         let mut node = Node::default();
         if !close {
+            let prefix = arena.prefix.len();
             c.spaces();
             while c.peek() == Some(b'[') {
                 let pos = c.pos;
@@ -330,8 +342,13 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                     "unrooted tree is unsupported"
                 );
                 token(pos, c.pos, Token::Comment)?;
-                if BUILD && ATTRS && !comment.eq_ignore_ascii_case("[&R]") {
-                    pending.push(comment.to_owned())
+                if ATTRS && !comment.eq_ignore_ascii_case("[&R]") {
+                    if BUILD {
+                        pending.push(comment.to_owned())
+                    }
+                    if PACK {
+                        arena.prefix.push((pos, c.pos))
+                    }
                 }
                 c.spaces();
             }
@@ -340,9 +357,14 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 if BUILD {
                     stack.push((roots.len(), std::mem::take(&mut pending)));
                 }
+                if PACK {
+                    arena.open(prefix)
+                }
                 continue;
             }
-            node.node_attrs = std::mem::take(&mut pending);
+            if BUILD {
+                node.node_attrs = std::mem::take(&mut pending);
+            }
             let start = c.pos;
             let quoted = matches!(c.peek(), Some(b'\'' | b'"'));
             let t = c.word()?;
@@ -350,11 +372,17 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
             if BUILD {
                 node.label = taxa.names[id].clone();
             }
+            if PACK {
+                arena.leaf(id, prefix)
+            }
             token(start, c.pos, Token::Leaf(id))?;
             leaves += 1;
         } else {
             ensure!(depth > 0, "unexpected ')'");
             depth -= 1;
+            if PACK {
+                arena.close()
+            }
             if BUILD {
                 let (start, comments) = stack.pop().context("unexpected ')'")?;
                 node.node_attrs = comments;
@@ -366,6 +394,8 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 let text = c.word()?;
                 if BUILD && ATTRS {
                     node.label = text.into_owned();
+                } else if PACK && ATTRS {
+                    arena.label(text.into_owned());
                 }
             }
         }
@@ -376,8 +406,13 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
             token(start, c.pos, Token::Comment)?;
             if BUILD && ATTRS {
                 node.node_attrs.push(comment.to_owned())
+            } else if PACK && ATTRS {
+                arena.attrs.push((start, c.pos))
             }
             c.spaces();
+        }
+        if PACK {
+            arena.begin_edge()
         }
         if c.take(b':') {
             c.spaces();
@@ -387,6 +422,8 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 token(start, c.pos, Token::Comment)?;
                 if BUILD && ATTRS {
                     node.edge_attrs.push(comment.to_owned())
+                } else if PACK && ATTRS {
+                    arena.attrs.push((start, c.pos))
                 }
                 c.spaces();
             }
@@ -408,9 +445,14 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 token(start, c.pos, Token::Comment)?;
                 if BUILD && ATTRS {
                     node.edge_attrs.push(comment.to_owned())
+                } else if PACK && ATTRS {
+                    arena.attrs.push((start, c.pos))
                 }
                 c.spaces();
             }
+        }
+        if PACK {
+            arena.finish(node.length)
         }
         if BUILD {
             roots.push(nodes.len());
