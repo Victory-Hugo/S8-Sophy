@@ -292,6 +292,67 @@ fn profile_specific_stepping_and_scaling() -> Result<()> {
     Ok(())
 }
 #[test]
+fn thinned_chains_join_on_the_retained_grid() -> Result<()> {
+    let dir = tempdir()?;
+    let a = dir.path().join("chain-a");
+    let b = dir.path().join("chain-b");
+    let out = dir.path().join("out");
+    let input = "state\tx\n0\t0\n6\t1\n12\t2\n18\t3\n24\t4\n30\t5\n36\t6\n";
+    for path in [&a, &b] {
+        fs::write(path, input)?;
+    }
+    for (profile, thin, options, step, positions) in [
+        (Compat::Sophy, 2, vec![], 12, vec![0, 2, 4, 6]),
+        (
+            Compat::Sophy,
+            2,
+            vec![("thin-offset", "1")],
+            12,
+            vec![1, 3, 5],
+        ),
+        (
+            Compat::Sophy,
+            1,
+            vec![("include-every", "3")],
+            18,
+            vec![0, 3, 6],
+        ),
+        (Compat::Sophy, 1, vec![("resample", "9")], 18, vec![0, 3, 6]),
+        (
+            Compat::Sophy,
+            1,
+            vec![("resample", "4"), ("resample-start", "2")],
+            12,
+            vec![1, 3, 5],
+        ),
+        (Compat::Beastx, 2, vec![], 12, vec![0, 2, 4, 6]),
+        (Compat::Beast2, 2, vec![], 12, vec![0, 2, 4, 6]),
+    ] {
+        let mut r = with(req(&[&a, &b]), &options);
+        r.compat = profile;
+        r.thin = thin;
+        fs::write(&out, execute(&r)?)?;
+        let rows = load(&out, &Context::default())?.rows;
+        assert_eq!(rows.len(), 2 * positions.len());
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row.state, i as i128 * step);
+            assert_eq!(row.values[1], positions[i % positions.len()].to_string());
+        }
+    }
+    for path in [&a, &b] {
+        fs::write(path, format!("state\tx\n0\t0\n{}\t1\n", i128::MAX))?;
+    }
+    let mut r = req(&[&a, &b]);
+    r.thin = 2;
+    let error = execute(&r).unwrap_err();
+    assert!(format!("{error:#}").contains("retained interval overflow"));
+    assert_eq!(
+        execute(&with(r, &[("renumber", "true")]))?,
+        "state\tx\n0\t0\n1\t0\n"
+    );
+    Ok(())
+}
+#[test]
 fn invalid_and_no_clobber() -> Result<()> {
     let dir = tempdir()?;
     let p = dir.path().join("bad.log");
