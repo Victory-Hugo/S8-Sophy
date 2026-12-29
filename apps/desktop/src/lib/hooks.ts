@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { getCurrentWebview } from "@tauri-apps/api/webview"
 import { open } from "@tauri-apps/plugin-dialog"
-import { engine, type Task } from "./engine"
+import type { ColumnJob, Task } from "./engine"
+import { readColumns } from "./columns"
 import { addFiles, change, failure, get, run, stop, update, useApp } from "./store"
 import { action, columnTask, makeTask, needsInterval, type Kind } from "./workspace"
 
@@ -88,48 +89,80 @@ export function usePreview() {
 }
 
 const pageSize = 100
+const noNames: string[] = []
+
 export function useColumns(search: string, offset: number, autoSelect = true) {
   const reload = useApp((s) => s.reload)
-  const [result, setResult] = useState({
-    names: [] as string[],
-    total: 0,
-    delphy: false,
-    error: "",
-    query: "",
-  })
+  const host = useApp((s) => s.host)
+  const blocked = useApp((s) => s.modal === "connection" || !!s.manual)
+  const [attempt, setAttempt] = useState(0)
+  const [last, setLast] = useState<{ token: symbol; job?: ColumnJob }>()
+  const release = useRef<() => void>(() => {})
   const task = useTask()
-  const key = task?.inputs.length ? JSON.stringify(columnTask(task)) : ""
-  const query = JSON.stringify([key, offset, search, reload])
-  useEffect(() => {
-    let old = false
-    if (!key) {
-      setResult({ names: [], total: 0, delphy: false, error: "", query })
-      return
-    }
+  const key = !blocked && task?.inputs.length ? JSON.stringify(columnTask(task)) : ""
+  // A -> B -> A still requires a fresh A. Include the backend session even
+  // when the project references identical paths on two machines.
+  const token = useMemo(() => Symbol(), [key, offset, search, host, reload, attempt, autoSelect])
+  useLayoutEffect(() => {
+    if (!key) return
+    let abort: (() => void) | undefined
     const timer = setTimeout(
       () => {
-        if (get().modal === "connection") return
-        engine
-          .columns(JSON.parse(key), offset, pageSize, search)
-          .then((res) => {
-            if (old) return
-            setResult({ ...res, error: "", query })
-            if (autoSelect && res.names.length && !get().w.selected.length && !search && offset === 0)
-              change({ selected: [res.names[0]] })
-          })
-          .catch((err) => {
-            if (old) return
-            setResult({ names: [], total: 0, delphy: false, error: String(err), query })
-            if (autoSelect && get().w.screen !== "Monitor") failure(err)
-          })
+        if (get().modal === "connection" || get().host !== host) return
+        abort = readColumns({ task: JSON.parse(key), offset, limit: pageSize, search }, (job) => {
+          const s = get()
+          if (s.modal === "connection" || s.manual || s.reload !== reload || s.host !== host) return
+          if (
+            job.status !== "running" &&
+            (!s.catalog || JSON.stringify(columnTask(makeTask(s.w, s.catalog))) !== key)
+          )
+            return
+          setLast({ token, job })
+          if (
+            job.status === "ready" &&
+            autoSelect &&
+            !search &&
+            !offset &&
+            !s.w.selected.length &&
+            job.result?.names.length
+          )
+            change({ selected: [job.result.names[0]] })
+          if (job.status === "failed" && autoSelect && !search && !offset && s.w.screen !== "Monitor")
+            failure(job.error || "Column query failed")
+        })
       },
       search ? 160 : 0,
     )
-    return () => {
-      old = true
+    const stopRead = () => {
       clearTimeout(timer)
+      abort?.()
     }
-  }, [key, offset, search, reload, autoSelect, query])
-  const loading = result.query !== query
-  return { ...result, names: loading ? [] : result.names, pageSize, loading }
+    release.current = () => {
+      stopRead()
+      setLast({ token })
+    }
+    return stopRead
+  }, [token, key, offset, search, host, reload, autoSelect])
+  const current = last?.token === token ? last : undefined
+  const job = current?.job
+  const status = !key ? "idle" : !current ? "waiting" : (job?.status ?? "cancelled")
+  const page = status === "ready" ? job?.result : null
+  const error = status === "failed" ? job?.error || "Column query failed" : ""
+  return {
+    token,
+    status,
+    names: page?.names ?? noNames,
+    total: page?.total ?? 0,
+    delphy: page?.delphy ?? false,
+    pageSize,
+    loading: status === "waiting" || status === "running",
+    progress: job?.progress,
+    elapsed: job?.elapsed_ms ?? 0,
+    error,
+    cancel: () => release.current(),
+    retry: () => {
+      if (error && error === get().error) update({ error: "" })
+      setAttempt((n) => n + 1)
+    },
+  }
 }

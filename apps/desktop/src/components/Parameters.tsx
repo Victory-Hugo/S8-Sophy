@@ -4,6 +4,7 @@ import { Input } from "./ui/input"
 import { change, useApp } from "@/lib/store"
 import { action, amendOption } from "@/lib/workspace"
 import { useColumns } from "@/lib/hooks"
+import { ColumnStatus } from "./ColumnStatus"
 import { t } from "@/lib/i18n"
 import { number } from "@/lib/format"
 import { IconButton, Stepper } from "./Common"
@@ -11,20 +12,23 @@ import { IconButton, Stepper } from "./Common"
 export function Parameters() {
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
-  const { names, total, pageSize, delphy, loading } = useColumns(search, offset)
-  const queued = useRef<{ search: string; offset: number; multiple: boolean } | null>(null)
+  const query = useColumns(search, offset)
+  const { names, total, pageSize, delphy, loading, token, status } = query
+  const queued = useRef<{ token: symbol; multiple: boolean } | null>(null)
   const w = useApp((s) => s.w)
   const tag = w.options[action(w)]?.tag
   const all = w.screen === "Estimates" && w.useAll
   const selected = all || tag ? [] : w.selected
   const [manual, setManual] = useState("")
   useEffect(() => {
+    if (status === "ready" && offset > 0 && offset >= total) setOffset(0)
+  }, [status, offset, total])
+  useEffect(() => {
     if (loading || !queued.current) return
     const pending = queued.current
     queued.current = null
-    if (pending.search === search && pending.offset === offset && names.length)
-      choose(names[0], pending.multiple)
-  }, [loading, names, search, offset])
+    if (pending.token === token && names.length) choose(names[0], pending.multiple)
+  }, [loading, names, token])
   function select(columns: string[]) {
     if (!columns.length) return
     change({
@@ -44,7 +48,7 @@ export function Parameters() {
     const index = list.findIndex((button) => button === e.target)
     if (e.key === "Enter" && (index >= 0 || e.target instanceof HTMLInputElement)) {
       e.preventDefault()
-      if (loading) queued.current = { search, offset, multiple: e.shiftKey }
+      if (loading) queued.current = { token, multiple: e.shiftKey }
       else if (names.length) choose(names[Math.max(index, 0)], e.shiftKey)
       return
     }
@@ -106,8 +110,8 @@ export function Parameters() {
             </button>
           </div>
         ))}
-        {loading && <p className="hint">Reading log header…</p>}
-        {!loading && names.length === 0 && search && <p className="hint">No matching parameters</p>}
+        <ColumnStatus query={query} />
+        {status === "ready" && names.length === 0 && search && <p className="hint">No matching parameters</p>}
         {!loading && names.length === 0 && !search && (
           <form
             className="manual-columns"

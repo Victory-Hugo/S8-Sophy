@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { ArrowLeft } from "lucide-react"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
@@ -13,6 +13,7 @@ import {
 import { Stepper } from "./Common"
 import { Entry } from "./Options"
 import { useColumns } from "@/lib/hooks"
+import { ColumnStatus } from "./ColumnStatus"
 import { change, update, useApp } from "@/lib/store"
 import { setField, title } from "@/lib/options"
 import {
@@ -29,7 +30,11 @@ import type { Options } from "@/lib/engine"
 function ColumnPicker({ active, choose }: { active: string; choose: (name: string) => void }) {
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
-  const { names, total, pageSize, error, loading } = useColumns(search, offset, false)
+  const query = useColumns(search, offset, false)
+  const { names, total, pageSize, status } = query
+  useEffect(() => {
+    if (status === "ready" && offset > 0 && offset >= total) setOffset(0)
+  }, [status, offset, total])
   return (
     <div className="model-picker">
       <h3 className="section-title">Log columns · {total}</h3>
@@ -52,9 +57,8 @@ function ColumnPicker({ active, choose }: { active: string; choose: (name: strin
             {name}
           </button>
         ))}
-        {!names.length && (
-          <p className="hint">{loading ? "Reading log header…" : error || "No matching columns"}</p>
-        )}
+        <ColumnStatus query={query} />
+        {!names.length && status === "ready" && <p className="hint">No matching columns</p>}
       </div>
       <Stepper
         page={Math.floor(offset / pageSize)}
