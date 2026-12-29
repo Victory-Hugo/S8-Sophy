@@ -69,6 +69,7 @@ export interface Page {
   pages: number
 }
 export interface Columns {
+  indexes?: number[]
   names: string[]
   total: number
   offset: number
@@ -81,7 +82,7 @@ export interface ColumnJob extends Pick<Job, "id" | "elapsed_ms" | "progress" | 
 // A host switch must wait for outstanding reads and cancellations. The native
 // bridge serializes requests, but arrival order depends on the thread pool.
 const outstanding = new Set<Promise<unknown>>()
-function rpc<T>(op: string, args: Row = {}) {
+export function rpc<T>(op: string, args: Row = {}) {
   const reply = invoke<T>("rpc", { request: { op, ...args } })
   outstanding.add(reply)
   const settled = () => outstanding.delete(reply)
@@ -103,6 +104,8 @@ export const engine = {
   cancel: (id: number) => rpc<{ cancelled: true }>("cancel", { id }),
   snapshot: (id: number, output: string, generation: number) =>
     rpc<{ id: number }>("snapshot", { id, output, generation }),
+  publish: (id: number, format: Task["format"], output: string | null, extras: Options) =>
+    rpc<{ id: number }>("publish", { id, format, output, extras }),
   render: (task: Task) => rpc<{ id: number }>("render", { task }),
   connect: (host: string, executable: string) => rpc<Catalog>("connect", { host, executable }),
   disconnect: () => rpc<Catalog>("disconnect"),

@@ -98,6 +98,7 @@ export function inputSpecs(catalog: Catalog, a: Action) {
   return catalog.actions[a].filter(
     (s) =>
       supports(a, s.name) &&
+      !["workspace", "workspace-index"].includes(s.name) &&
       !catalog.outputs.includes(s.name) &&
       !(
         (a === "trace" && s.name === "panel") ||
