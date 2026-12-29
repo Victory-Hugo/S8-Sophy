@@ -85,6 +85,11 @@ pub const SPECS: &[Spec] = &[
         "Summarize integer traits as categorical",
     ),
     Spec::new(
+        "external",
+        "",
+        "Use disk-backed exact MCC/MSCC selection and report only the target clades",
+    ),
+    Spec::new(
         "fixed-topology",
         "",
         "Verify every retained topology against the first tree (or target) and stream its samples",
@@ -179,6 +184,7 @@ pub(crate) struct Settings {
     pub bivariate: Vec<f64>,
     pub sampled_ancestors: bool,
     pub discrete: bool,
+    pub external: bool,
     pub fixed: bool,
     pub low_memory: bool,
     pub full_header: bool,
@@ -282,6 +288,20 @@ impl Settings {
             !x || !matches!(topology, Topology::Mscc),
             "BEAST X has no MSCC service; choose --compat sophy or beast2"
         );
+        if r.flag("external") {
+            ensure!(
+                !r.flag("fixed-topology"),
+                "--fixed-topology already skips candidate selection; remove --external"
+            );
+            ensure!(
+                matches!(topology, Topology::Mcc | Topology::Mscc | Topology::Target),
+                "--external supports mcc, mscc or a supplied --target"
+            );
+            ensure!(
+                r.opt("metrics").is_none() && r.opt("clade-report").is_none(),
+                "--external indexes only target clades and cannot produce --clade-report or --metrics"
+            );
+        }
         let set = r.opt("heights").unwrap_or(if fx { "ca" } else { "mean" });
         let heights = match set.to_ascii_lowercase().as_str() {
             "mean" | "mean heights" => Heights::Mean,
@@ -383,6 +403,7 @@ impl Settings {
             },
             sampled_ancestors: fx && !r.flag("no-sa"),
             discrete: r.flag("force-discrete"),
+            external: r.flag("external"),
             fixed: r.flag("fixed-topology"),
             low_memory: r.flag("low-memory"),
             full_header: fx || r.flag("nexus-header"),

@@ -208,7 +208,8 @@ struct Overview<'a> {
     settings: &'a Settings,
     chains: &'a [crate::selection::Chain],
     samples: usize,
-    branches: usize,
+    branches: u64,
+    branch_scope: &'static str,
     leaves: usize,
     source: Option<Source>,
     score: Option<f64>,
@@ -339,18 +340,24 @@ impl Export<'_> {
                 settings: self.opt,
                 chains: &self.plan.chains,
                 samples: n,
-                branches: self
-                    .cat
-                    .internal()
-                    .filter(|&k| self.cat[k].count > 0)
-                    .count(),
+                branches: self.plan.external_clades.unwrap_or_else(|| {
+                    self.cat
+                        .internal()
+                        .filter(|&k| self.cat[k].count > 0)
+                        .count() as u64
+                }),
+                branch_scope: if self.opt.external && self.plan.external_clades.is_none() {
+                    "target"
+                } else {
+                    "posterior"
+                },
                 leaves: self.cat.names.len(),
                 source: self.target.source,
                 score: self.target.score,
                 reference: self.comparison.as_ref(),
                 passes: self.plan.passes,
                 batches: a.batches,
-                temp_peak_bytes: 0,
+                temp_peak_bytes: self.plan.external_peak,
                 index_bytes: self.cat.bytes(),
                 batch_estimate_bytes: a.max_batch_bytes,
                 negative_edges: &a.negative,
