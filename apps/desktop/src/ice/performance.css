@@ -35,3 +35,19 @@
 .sp-app[data-screen-active] footer[role="status"] {
   contain: layout paint;
 }
+/* Replacing a long set of chain rows keeps WebKitGTK's fading overlay
+   scrollbars repainting between selections. Reuse the 9px desktop rails
+   on just these two surfaces. Leave touch and high contrast to the OS. */
+@supports selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (forced-colors: none) {
+    .sp-app .ice-trace :is(.sp-detail .sp-scroller, .ice-trace-scroll) {
+      scrollbar-width: auto;
+    }
+    .sp-app .ice-trace :is(.sp-detail .sp-scroller, .ice-trace-scroll)::-webkit-scrollbar-thumb {
+      background-color: var(--sp-faint);
+    }
+    .sp-app .ice-trace :is(.sp-detail .sp-scroller, .ice-trace-scroll)::-webkit-scrollbar-thumb:hover {
+      background-color: var(--sp-accent);
+    }
+  }
+}

@@ -159,6 +159,7 @@ def stage_list(a):
     gui('desktop-recovery','recovery','--desktop',DESK)
     gui('desktop-live','live','--desktop',DESK)
     gui('desktop-real','real','--desktop',DESK,'--cli',CLI,'--core',CORE)
+    gui('desktop-scroll','scroll','--desktop',DESK,'--cli',CLI,cap=1536)
     gui('desktop-cases','trace_cases','--desktop',DESK,'--cli',CLI,'--core',CORE)
     gui('desktop-controls','controls','--desktop',DESK,'--cli',CLI,env=pyte)
     gui('desktop-interaction','interaction','--desktop',DESK,'--cli',CLI,env=pyte)

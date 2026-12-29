@@ -423,7 +423,7 @@ def gui_checks(env):
     linux=env['cli']['sha256']
     desk=env['desktop']['sha256']
     native={}
-    for name in ['ice','recovery','live','real','cases','controls','scale','ssh','interaction']:
+    for name in ['ice','recovery','live','real','scroll','cases','controls','scale','ssh','interaction']:
         base=E/('desktop-'+name)
         d=passed(base/'summary.json')
         require(d['desktop_sha256']==desk and d.get('cli_sha256',linux)==linux and
@@ -432,6 +432,16 @@ def gui_checks(env):
             driver='trace_cases' if name=='cases' else name
             ref('tools/desktop_'+driver+'.py',d['driver_sha256'])
         native[name]=d
+    scroll=native['scroll']
+    require(scroll['input']['retained']==8827 and scroll['input']['parameters']==77
+            and scroll['input']['files']==7 and scroll['input']['axis']=='raw'
+            and set(scroll['checks'])=={m+'-'+n for m in ('light','dark') for n in ('statistics','traces')},
+            'native chain scrolling coverage')
+    for case,check in scroll['checks'].items():
+        layout=check['layout']
+        require(6<=layout['rail']<=16 and layout['focus']==layout['top']==0 and layout['extra']>25
+                and all(abs(check[key]-layout['extra'])<=1 for key in ('drag','end')),
+                'native chain scrolling '+case)
     interaction=native['interaction']
     require(len(interaction['screens'])>=25 and interaction['drag']['deferred_until_release']
             and interaction['inputs']['retained']==8827 and interaction['inputs']['parameters']==77
@@ -1019,8 +1029,8 @@ GUI={
   22:('ui-kit platform desktop-ice',[],[3,4]),
   23:('ui-kit desktop-ice desktop-controls desktop-interaction terminal-gallery gallery',[],[3,5]),
   24:('desktop-ice',[],[7,10,11]),
-  25:('desktop-recovery desktop-controls desktop-ice',[],[4,6,7,10]),
-  26:('desktop-ice desktop-controls desktop-scale',[1,17,19],[6,12,14,18]),
+  25:('desktop-recovery desktop-controls desktop-ice desktop-scroll',[],[4,6,7,10]),
+  26:('desktop-ice desktop-controls desktop-scale desktop-scroll',[1,17,19],[6,12,14,18]),
   27:('desktop-recovery desktop-controls',[1,3],[17]),
   28:('desktop-real desktop-cases desktop-ice desktop-ssh',[4,5,7],[5,13,15,16]),
   29:('desktop-live desktop-controls desktop-ssh',[11,12,13,14],[]),
