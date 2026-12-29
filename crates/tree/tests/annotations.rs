@@ -225,3 +225,32 @@ fn fixed_retained_tree_uses_state_cutoff_and_original_index() {
     assert_eq!(meta["source"]["state"], 13);
     assert_eq!(meta["chains"][0]["last"]["state"], 19);
 }
+
+#[test]
+fn external_search_recomputes_only_exact_target_draws() {
+    let d = TempDir::new().unwrap();
+    for topology in ["mcc", "mscc"] {
+        for heights in ["mean", "median", "ca", "keep"] {
+            let mut r = fixture(
+                &d,
+                include_str!("../../../tests/fixtures/inputs/all.trees"),
+                Compat::Beast2,
+            );
+            r.options.insert("topology".into(), topology.into());
+            r.options.insert("heights".into(), heights.into());
+            r.options.insert("limit-frequency".into(), "0.7".into());
+            r.temp_dir = d.path().to_owned();
+            r.format = Format::Native;
+            let ordinary = run(&r);
+            r.options.insert("external".into(), "true".into());
+            assert_eq!(ordinary, run(&r));
+            r.format = Format::Json;
+            let v = row(&r, &["A", "B"]);
+            assert_eq!(v["count"], 3);
+            assert_eq!(v["mean"], 2.);
+            assert_eq!(v["ca"], 3.2);
+            assert_eq!(v["attributes"]["height"], Value::Null);
+            assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+        }
+    }
+}

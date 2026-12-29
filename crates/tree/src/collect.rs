@@ -46,7 +46,11 @@ fn batches(plan: &Plan<'_>, cat: &Catalog, target: &Target, opt: &Settings) -> R
     let mut start = 0;
     let mut bytes = 0;
     for (k, &id) in target.layout.ids.iter().enumerate() {
-        let count = cat[id].count as u64;
+        let count = if opt.external {
+            plan.count
+        } else {
+            cat[id].count
+        } as u64;
         let mut estimate = 512 + count * if opt.compat == Compat::Beastx { 24 } else { 32 };
         if opt.heights == Heights::Ca && !opt.fixed {
             estimate += plan.count as u64 * 8;
@@ -104,7 +108,12 @@ pub(crate) fn collect(
             .clone()
             .map(|i| {
                 let item = &cat[target.layout.ids[i]];
-                Observations::new(item.count, n, item.leaf(), opt)
+                Observations::new(
+                    if opt.external { n } else { item.count },
+                    n,
+                    item.leaf(),
+                    opt,
+                )
             })
             .collect::<Vec<_>>();
         let start = batch.nodes.start;
@@ -120,8 +129,10 @@ pub(crate) fn collect(
                     continue;
                 }
                 let k = positions[id as usize] as usize;
-                if opt.fixed && pass == 0 {
-                    cat.entries[id as usize].total_height += layout.heights[i];
+                if (opt.fixed || opt.external) && pass == 0 {
+                    let item = &mut cat.entries[id as usize];
+                    item.count += usize::from(opt.external);
+                    item.total_height += layout.heights[i];
                 }
                 if batch.nodes.contains(&k) {
                     draws[k - start].observe(
@@ -160,10 +171,11 @@ pub(crate) fn collect(
             start as u64,
             Some(node_count as u64),
         )?;
-        let reduce = |(j, v): (usize, Observations)| {
+        let reduce = |(j, mut v): (usize, Observations)| {
             plan.ctx.check()?;
             let i = j + start;
             let leaf = target.tree.nodes[i].children.is_empty();
+            v.verify_count(cat[target.layout.ids[i]].count, leaf, opt)?;
             v.finish(
                 target.layout.heights[i],
                 leaf,

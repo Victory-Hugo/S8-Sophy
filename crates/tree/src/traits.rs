@@ -454,6 +454,19 @@ impl Observations {
         }
         Ok(())
     }
+    pub fn verify_count(&mut self, expected: usize, leaf: bool, opt: &Settings) -> Result<()> {
+        ensure!(
+            self.heights.len() == expected,
+            "conditional height count mismatch ({} vs {expected})",
+            self.heights.len()
+        );
+        // External selection discovers the target supports on the annotation
+        // pass. Do not emit traits below the requested support thresholds.
+        self.keep_traits = leaf
+            || expected >= opt.min_count
+                && expected as f64 / self.total as f64 >= opt.min_frequency;
+        Ok(())
+    }
     pub fn observe_ca(&mut self, h: f64) {
         self.ca.push(h);
     }
@@ -467,11 +480,6 @@ impl Observations {
     ) -> Result<(f64, Summary)> {
         let mut result = Summary::default();
         let n = self.heights.len();
-        ensure!(
-            n == self.cap,
-            "conditional height count mismatch ({n} vs {})",
-            self.cap
-        );
         let fields = &mut result.attributes;
         if !leaf {
             fields.insert("posterior".into(), json!(n as f64 / self.total as f64));

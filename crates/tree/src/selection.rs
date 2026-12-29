@@ -28,6 +28,8 @@ pub(crate) struct Plan<'a> {
     pub chains: Vec<Chain>,
     pub count: usize,
     pub passes: usize,
+    pub external_peak: u64,
+    pub external_clades: Option<u64>,
     pub req: &'a Request,
     pub ctx: &'a Context,
 }
@@ -106,6 +108,8 @@ impl<'a> Plan<'a> {
             chains,
             count,
             passes: 1,
+            external_peak: 0,
+            external_clades: None,
             req,
             ctx,
         })

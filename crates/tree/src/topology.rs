@@ -157,6 +157,34 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &Settings) -> 
     let method = opt.topology;
     let n = plan.count;
     let req = plan.req;
+    if opt.external {
+        let (tree, source, score) = if method == Topology::Target {
+            (single(req.opt("target").unwrap(), plan.ctx)?, None, None)
+        } else {
+            let winner = crate::external::winner(plan, opt)
+                .context("external candidate selection (check --temp-limit and --temp-dir)")?;
+            plan.external_peak = winner.peak;
+            plan.external_clades = Some(winner.unique);
+            let (actual, tree) = plan.at(winner.index)?;
+            ensure!(
+                (actual.chain, actual.index, actual.state)
+                    == (
+                        winner.source.chain,
+                        winner.source.index,
+                        winner.source.state
+                    ),
+                "selected input tree changed during external selection"
+            );
+            (tree, Some(actual), Some(winner.score))
+        };
+        let layout = cat.map(&tree, false).context("external target")?;
+        return Ok(Target {
+            tree,
+            layout,
+            source,
+            score,
+        });
+    }
     if opt.fixed {
         let (source, tree) = match method {
             Topology::Target => (None, single(req.opt("target").unwrap(), plan.ctx)?),
