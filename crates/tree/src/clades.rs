@@ -366,9 +366,9 @@ impl<'a> Lca<'a> {
             std::mem::swap(&mut a, &mut b)
         }
         let delta = d[a] - d[b];
-        for k in 0..self.up.len() {
+        for (k, ancestors) in self.up.iter().enumerate() {
             if delta & (1usize << k) != 0 {
-                a = self.up[k][a];
+                a = ancestors[a];
             }
         }
         if a == b {
