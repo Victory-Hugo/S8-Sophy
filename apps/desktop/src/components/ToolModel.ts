@@ -39,8 +39,8 @@ const targets: Record<string, string> = {
   mcc: "Maximum clade credibility tree",
   mscc: "Maximum sum of clade credibilities",
   hipstr: "HIPSTR",
-  mrhipstr: "Majority-rule HIPSTR",
-  majority: "Majority-rule consensus",
+  mrhipstr: "MrHIPSTR · Majority rule",
+  majority: "Majority-rule consensus tree",
   target: "User target tree",
 }
 const heights: Record<string, string> = {
@@ -67,17 +67,23 @@ export function treeChoices(w: Workspace) {
   )
   const height = key(heights, o.heights?.toLowerCase() === "mrca" ? "ca" : o.heights || (fx ? "ca" : "mean"))
   const searched = ["mcc", "mscc", "target"]
+  // The two dialogs present different method names and orders. Retain
+  // explicit project overrides even when the profile has just changed.
+  const targetOrder = x ? ["hipstr", "mrhipstr", "mcc", "majority", "target", "mscc"] : Object.keys(targets)
+  const heightOrder = fx ? ["median", "ca", "mean", "keep"] : Object.keys(heights)
   return {
     topology,
     height,
-    targets: Object.entries(targets).filter(([name]) => {
-      if (name === topology) return true
-      if (x && name === "mscc") return false
-      return searched.includes(name) || (!fx && height !== "keep" && o.external !== "true")
-    }),
-    heights: Object.entries(heights).filter(
-      ([name]) => name !== "keep" || height === "keep" || searched.includes(topology),
-    ),
+    targets: targetOrder
+      .filter((name) => {
+        if (name === topology) return true
+        if (x && name === "mscc") return false
+        return searched.includes(name) || (!fx && height !== "keep" && o.external !== "true")
+      })
+      .map((name) => [name, targets[name]]),
+    heights: heightOrder
+      .filter((name) => name !== "keep" || height === "keep" || (!x && searched.includes(topology)))
+      .map((name) => [name, x && name === "ca" ? "Clade MRCA mean heights" : heights[name]]),
   }
 }
 

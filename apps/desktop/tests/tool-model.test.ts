@@ -89,8 +89,10 @@ describe("Tool request options", () => {
     expect(fx.targets.map(([name]) => name)).toEqual(["mcc", "mscc", "target"])
     const x = treeChoices({ ...tree, compat: "beastx" })
     expect(x).toMatchObject({ topology: "hipstr", height: "mean" })
-    expect(x.targets.map(([name]) => name)).not.toContain("mscc")
-    expect(x.heights.map(([name]) => name)).not.toContain("keep")
+    expect(x.targets.map(([name]) => name)).toEqual(["hipstr", "mrhipstr", "mcc", "majority", "target"])
+    expect(x.heights.map(([name]) => name)).toEqual(["mean", "median", "ca"])
+    expect(x.heights[2][1]).toBe("Clade MRCA mean heights")
+    expect(fx.heights.map(([name]) => name)).toEqual(["median", "ca", "mean", "keep"])
     expect(
       treeChoices({ ...tree, options: { annotate: { target: "chosen.tree", heights: "MRCA" } } }),
     ).toMatchObject({ topology: "target", height: "ca" })
