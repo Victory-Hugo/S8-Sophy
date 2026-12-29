@@ -1,4 +1,8 @@
+mod diagnostic;
+mod fft;
+mod stats;
 use anyhow::{Context as _, Result, ensure};
+pub use diagnostic::{Diagnostics, diagnostics};
 use sophy_model::*;
 use std::io::Write;
 pub const SPECS: &[Spec] = &[];
