@@ -54,7 +54,7 @@ impl Reservation {
         let ledger = &self.ledger.0;
         let old = ledger
             .used
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |u| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |u| {
                 u.checked_add(bytes).filter(|&n| n <= ledger.limit)
             });
         let used=old.map_err(|current|anyhow::anyhow!("temporary space limit {} bytes, {current} reserved, {bytes} additional bytes requested",ledger.limit))?+bytes;
