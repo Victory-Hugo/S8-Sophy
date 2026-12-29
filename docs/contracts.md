@@ -1,7 +1,15 @@
 # Sophy 0.0.1 服务契约 v1
 
-应用只调用 sophy_service::run(&Request, &Context, &mut dyn Write)。序列化结构见 crates/model。每条链是一个输入，按参数次序从 1 编号。index 从 0 开始，state 为原始 i128。Row.values 含状态列，names 同宽。链号与分段和原始状态共同确定样本。禁止按配对文件行号对齐。输入格式独立于计算模式。按链覆盖优先于全局烧入，其后抽稀，最后按需重编号。显式百分比在合并时 X 四舍五入，其余向下取整。默认烧入和状态语义以操作和版本为准。
+各应用调用 `sophy_service::run(&Request, &Context, &mut dyn Write)`。需要接收不可定位输入时，调用 `run_with_input` 并传入实现 `Read` 的字节源。序列化结构见 crates/model。每条链是一个输入，按参数次序从 1 编号。index 从 0 开始，state 为原始 i128。Row.values 含状态列，names 同宽。链号与分段和原始状态共同确定样本。禁止按配对文件行号对齐。输入格式独立于计算模式。按链覆盖优先于全局烧入，其后抽稀，最后按需重编号。显式百分比在合并时 X 四舍五入，其余向下取整。默认烧入和状态语义以操作和版本为准。
 
-子模块暴露 SPECS 和 run，服务层负责主输出文件原子提交、线程池、标准输入暂存及原始参数校验。SPECS 中名字为小写连字符，无前缀。空 value 对应开关，options 保存字符串 true，其他值为 UTF-8 文本。Spec.help 说明单位、范围及默认行为。各模块拒绝无效组合，并只向 w 写主结果。附加文件使用 sophy_model::atomic。Json 为分析默认输出，Tsv 为表格，Native 为完整原生文件，合并默认输出原生文件。链多输入顺序稳定。预览与正式分析使用同一计算路径。取消通过 Context::check，进度通过 Context::update。
+子模块暴露 SPECS 和 run，服务层负责主输出文件原子提交、线程池、标准输入暂存及原始参数校验。SPECS 中名字为小写连字符，无前缀。空 value 对应开关，options 保存字符串 true，其他值为 UTF-8 文本。Spec.help 说明单位、范围及默认行为。各模块拒绝无效组合，并只向 w 写主结果。主文件与附加文件使用 `Context::atomic` 和同一个 `OutputBatch`。计算、输入身份复查、取消检查和写入全部成功后，才按目标逐文件以禁止覆盖的方式发布。多个目录之间不保证系统崩溃时的整体原子性。提交中途失败时，只回收能确认仍属于该批次的文件。Json 为分析默认输出，Tsv 为表格，Native 为完整原生文件，合并默认输出原生文件。链多输入顺序稳定。预览与正式分析使用同一计算路径。取消通过 Context::check，进度通过 Context::update。
 
 日志入口 sophy_io::load，树入口 sophy_io::newick，平坦后序 Node 的 children 为下标，length 为到父节点枝长，label 已按来源翻译。调用方通过服务层及核心类型使用，不依赖任何应用。
+
+## 请求与结果
+
+请求 JSON 的 `version` 为 1。`Request::read_config` 接收 v0 的 `burnin_percent` 并迁移为 v1 的 `burnin.percent`。不能同时指定新旧字段，未知字段和更高版本会被拒绝。显式命令行参数覆盖同名配置。链级烧入各自覆盖全局值。未设置的参数按该任务和兼容配置求默认值。输入路径和输出路径相对启动目录解析。CLI 可用 `--save-config` 保存请求，TUI 用 e 导出，! 查看等价命令。服务宿主示例见 `crates/service/examples/replay.rs`。
+
+`--progress=json` 在标准错误输出进度行，含 stage、done 和 total。未知总量时 total 为 null。`--timings` 在同一流给出从进程内单调时钟得到的 `timings_ns`，包含读取起点和输出完成时间。普通机器模式在标准输出写完整结果。设置输出路径后，结果写入文件。进度和计时都不会进入结果。管道出错可能留下不完整结果，调用方必须检查结束状态。
+
+后台服务 `jobs::Worker` 接收请求并仅保留最新的请求和更新，每个结果带请求号。新请求取消上一请求，界面丢弃过时结果。查看较大的 JSON 数组时，后台将完整记录组成分页索引。若单条记录超出预算，界面按字节翻页。按 x 将原始请求送回核心计算并导出全分辨率结果，屏幕缩放和绘图抽样不参与计算。

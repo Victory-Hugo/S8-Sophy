@@ -11,10 +11,12 @@ use std::{
 fn command() -> Command {
     let mut cmd = Command::new("sophy")
         .styles(display::styles())
-.color(display::choice())
-.after_help("Quick start\n  sophy tui chain.log\n  sophy analyse --burnin-percent 10 chain.log\n  sophy annotate --topology mcc posterior.trees")
-.arg(Arg::new("color").long("color").global(true).value_parser(["auto","always","never"]).help("Terminal colour policy. Explicit always overrides NO_COLOR on a TTY"))
-.version(env!("CARGO_PKG_VERSION"))
+        .color(display::choice())
+        .after_help("Quick start\n  sophy tui chain.log\n  sophy analyse --burnin-percent 10 chain.log\n  sophy annotate --topology mcc posterior.trees")
+        .arg(Arg::new("color").long("color").global(true)
+            .value_parser(["auto","always","never"])
+            .help("Terminal colour policy. Explicit always overrides NO_COLOR on a TTY"))
+        .version(env!("CARGO_PKG_VERSION"))
         .about("Summaries of Phylogenies · trace and tree analysis")
         .subcommand(
             Command::new("completion")
@@ -96,9 +98,17 @@ fn command() -> Command {
                 .map(|x| Arg::new(x).long(x).help(display::help(x))),
             )
             .args(
-                ["burnin-percent", "burnin-samples", "burnin-states"]
-                    .map(|x| Arg::new(x).long(x).help(display::help(x)).group("burnin")),
+                ["burnin-percent", "burnin-samples", "burnin-states"].map(|x| {
+                    Arg::new(x)
+                        .long(x)
+                        .help(display::help(x))
+                        .group("burnin")
+                        .allow_negative_numbers(x == "burnin-states")
+                }),
             );
+        if matches!(name.as_str(), "trace" | "tui") {
+            sub = sub.after_help("Press ? in the terminal workspace for keys.\nCompatibility reference · Tracer 1.7.2 · https://beast.community/tracer");
+        }
         if name == "tui" {
             sub = sub.arg(
                 Arg::new("action")
@@ -118,6 +128,11 @@ fn command() -> Command {
                     a.action(ArgAction::SetTrue)
                 } else {
                     a.value_name(s.value)
+                        .allow_negative_numbers(matches!(
+                            s.name,
+                            "age-of-youngest" | "until-state" | "resample-start"
+                        ))
+                        .allow_hyphen_values(s.value == "MIN..MAX")
                 });
             }
         }
@@ -125,6 +140,7 @@ fn command() -> Command {
     }
     cmd
 }
+
 fn start() -> Result<()> {
     display::init();
     let matches = command().get_matches_from(
@@ -305,5 +321,45 @@ fn main() {
             3
         };
         std::process::exit(code)
+    }
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::*;
+
+    #[test]
+    fn signed_dates_and_axes_are_values_and_flags_remain_exclusive() {
+        for (name, value) in [
+            ("--age-of-youngest", "-1.5"),
+            ("--burnin-states", "-7"),
+            ("--x-range", "-3.0..5"),
+            ("--time-range", "-420..-15"),
+        ] {
+            let matches = command()
+                .try_get_matches_from(["sophy", "demography", name, value, "x.log"])
+                .unwrap();
+            assert_eq!(
+                matches
+                    .subcommand_matches("demography")
+                    .unwrap()
+                    .get_one::<String>(&name[2..])
+                    .unwrap(),
+                value
+            );
+        }
+        assert!(
+            command()
+                .try_get_matches_from([
+                    "sophy",
+                    "analyse",
+                    "--burnin-states",
+                    "0",
+                    "--burnin-percent",
+                    "2",
+                    "a.log"
+                ])
+                .is_err()
+        );
     }
 }
