@@ -44,7 +44,7 @@ enum Mode {
 enum Query {
     Catalog,
     Columns {
-        task: Box<Request>,
+        task: Value,
         #[serde(default)]
         offset: usize,
         limit: Option<usize>,
@@ -52,7 +52,7 @@ enum Query {
         search: String,
     },
     Start {
-        task: Box<Request>,
+        task: Value,
         mode: Mode,
     },
     Poll {
@@ -69,6 +69,25 @@ enum Query {
     Cancel {
         id: u64,
     },
+}
+
+fn decode_task(mut task: Value) -> Result<Request> {
+    // A browser may pass exact decimal strings for state anchors above 2^53.
+    let convert = |burn: &mut Value| -> Result<()> {
+        if let Some(v) = burn.get("states").and_then(Value::as_str) {
+            burn["states"] = json!(v.parse::<i128>().context("invalid state anchor")?);
+        }
+        Ok(())
+    };
+    if let Some(burn) = task.get_mut("burnin") {
+        convert(burn)?;
+    }
+    if let Some(items) = task.get_mut("chain_burnin").and_then(Value::as_object_mut) {
+        for burn in items.values_mut() {
+            convert(burn)?;
+        }
+    }
+    Request::decode_config(task)
 }
 
 /// Read only the first log header using the computation decoder, including
@@ -296,8 +315,8 @@ impl Session {
                 offset,
                 limit,
                 search,
-            } => columns(&task, offset, limit.unwrap_or(100), &search)?,
-            Query::Start { task, mode } => self.start(*task, mode)?,
+            } => columns(&decode_task(task)?, offset, limit.unwrap_or(100), &search)?,
+            Query::Start { task, mode } => self.start(decode_task(task)?, mode)?,
             Query::Poll { id } => self.poll(id)?,
             Query::Page { id, index } => self.page(id, index)?,
             Query::Cancel { id } => {

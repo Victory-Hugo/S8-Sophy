@@ -235,7 +235,11 @@ pub fn reader(path: &Path) -> Result<Box<dyn BufRead + Send>> {
 impl Request {
     /// Version zero originally used a top-level integer percentage. Refuse ambiguous migrations.
     pub fn read_config(input: impl std::io::Read) -> Result<Self> {
-        let mut json: serde_json::Value = serde_json::from_reader(input)?;
+        Self::decode_config(serde_json::from_reader(input)?)
+    }
+    /// Migrate a request received through any JSON transport. JSON object
+    /// keys are strings even for chain overrides indexed by positive integers.
+    pub fn decode_config(mut json: serde_json::Value) -> Result<Self> {
         let obj = json
             .as_object_mut()
             .ok_or_else(|| anyhow::anyhow!("request JSON must be an object"))?;
