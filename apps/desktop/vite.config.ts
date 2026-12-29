@@ -19,6 +19,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes("/node_modules/echarts/")) return "echarts"
+          if (id.includes("/node_modules/zod/")) return "schema"
           if (id.includes("/node_modules/zrender/")) return "zrender"
         },
       },

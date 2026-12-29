@@ -55,7 +55,7 @@ export function usePreview() {
   const watch = w.screen === "Monitor" && w.follow
   const ready = task && !["Dashboard", "Settings"].includes(w.screen) &&
     (task.inputs.length || task.options.services === "true") &&
-    (action(w) !== "trace" && action(w) !== "monitor" || w.selected.length)
+    (action(w) !== "trace" || w.selected.length)
   const key = ready ? JSON.stringify(task) : ""
   useEffect(() => {
     // Changes are coalesced before dispatch, including slider drags.
@@ -88,7 +88,7 @@ export function useColumns(search: string, offset: number) {
       }).catch(err => {
         if (old) return
         setResult({names: [], total: 0})
-        failure(err)
+        if (get().w.screen !== "Monitor") failure(err)
       })
     }, search ? 160 : 0)
     return () => {old = true; clearTimeout(timer)}

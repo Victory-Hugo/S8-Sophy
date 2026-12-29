@@ -67,6 +67,13 @@ export function Inspector() {
   const a = action(w)
   const options = w.options[a] ?? {}
   return <aside className="inspector" aria-label="Analysis properties" data-testid="inspector">
+    {(a === "monitor" || a === "combine") && <div className="section">
+      <Field label="Source type">
+        <select value={kind(w)} onChange={e => change({[a === "combine" ? "combineKind" : "monitorKind"]: e.target.value})}>
+          <option value="logs">Logs</option><option value="trees">Trees</option>
+        </select>
+      </Field>
+    </div>}
     <Sources group={kind(w)}/>
     <section className="section">
       <div className="section-title">Burn-in</div>

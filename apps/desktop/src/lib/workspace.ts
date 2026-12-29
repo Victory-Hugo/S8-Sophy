@@ -23,6 +23,7 @@ export interface Workspace {
   resources: Partial<Resources>
   treeAction: TreeAction
   combineKind: Kind
+  monitorKind: Kind
   distribution: string
   diagnosticPanel: string
   useAll: boolean
@@ -32,7 +33,7 @@ export interface Workspace {
 export const initial: Workspace = {
   version: 1, name: "Untitled project", screen: "Dashboard", theme: "system",
   logs: [], trees: [], selected: [], burnin: {percent: 10}, thin: 1, compat: "sophy",
-  format: "auto", options: {}, resources: {}, treeAction: "annotate", combineKind: "logs",
+  format: "auto", options: {}, resources: {}, treeAction: "annotate", combineKind: "logs", monitorKind: "logs",
   distribution: "density", diagnosticPanel: "acf", useAll: true, combineAll: true, follow: true,
 }
 
@@ -56,7 +57,7 @@ export function action(w: Workspace): Action {
   }
 }
 export function kind(w: Workspace): Kind {
-  return w.screen === "Trees" ? "trees" : w.screen === "Combine" ? w.combineKind : "logs"
+  return w.screen === "Trees" ? "trees" : w.screen === "Combine" ? w.combineKind : w.screen === "Monitor" ? w.monitorKind : "logs"
 }
 export function panel(w: Workspace) {
   return w.screen === "Traces" ? "trace"
@@ -86,7 +87,11 @@ export function makeTask(w: Workspace, catalog: Catalog): Task {
   }
   const chain_burnin: Task["chain_burnin"] = {}
   source.forEach((s, i) => { if (s.burnin) chain_burnin[String(i + 1)] = s.burnin })
-  const selected = a === "trace" || (a === "analyse" && !w.useAll) || a === "monitor"
+  if (a === "monitor" && w.monitorKind === "trees") {
+    delete options.trees
+    delete options.intersection
+  }
+  const selected = a === "trace" || (a === "analyse" && !w.useAll) || (a === "monitor" && w.monitorKind === "logs")
     || (a === "combine" && w.combineKind === "logs" && !w.combineAll)
   return {
     ...catalog.defaults, ...w.resources, version: 1, action: a, compat: w.compat,
