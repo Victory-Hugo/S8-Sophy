@@ -94,6 +94,9 @@ class Check:
         for file,data in ((stdout,p.stdout),(stderr,p.stderr)):
             file.write_bytes(data.replace(str(P.cwd()).encode(),b".").replace(str(P.home()).encode(),b"~"))
         self.cmds.append([tag,shlex.join(args),p.returncode,digest(stdout),digest(stderr)])
+        with (self.root/"commands.jsonl").open("a") as f:
+            print(json.dumps({"case":tag,"argv":args,"exit":p.returncode,
+                              "stdout_sha256":digest(stdout),"stderr_sha256":digest(stderr)},ensure_ascii=False),file=f)
         if p.returncode and not allow_failure:
             raise RuntimeError(f"{tag} exited {p.returncode}: see {stderr}")
         return stdout.read_text(encoding="utf-8",errors="replace")
@@ -285,18 +288,43 @@ class Check:
                     self.compare(case,k,select(row,k),float(t[key]))
         self.compare("gui","reload",digest(folder/"reloaded.tsv"),digest(folder/"explicit.tsv"))
         self.compare("gui","clear filters",digest(folder/"cleared.tsv"),digest(folder/"explicit.tsv"))
-        filtered=self.rust("gui-conditional","tracer",[log],"--burnin-states","0","--filter","theta=23..26")
-        with (folder/"filtered.tsv").open() as stream:
-            ref=list(csv.DictReader(stream,delimiter="\t"))
-        for actual,reference in zip(filtered,ref):
-            if reference["type"]!="real":continue
-            case="gui.filter."+reference["column"]
-            self.compare(case,"mean",actual["mean"],float(reference["mean"]))
-            self.compare(case,"count",actual["count"],int(reference["count"]),True)
+        self.compare("gui","clear categories",digest(folder/"cleared-category.tsv"),digest(folder/"explicit.tsv"))
+        with log.open() as stream:
+            original=list(csv.DictReader(stream,delimiter="\t"))
+        for tag,query in [("filtered","theta=23..26"),("multi-numeric","theta=23..26;beta=3.1..5.8"),
+                          ("multi-filter","theta=23..26;category=red|blue")]:
+            selected=self.root/("gui-"+tag+".tsv")
+            rows=self.rust("gui-"+tag,"tracer",[log],"--burnin-states","0","--filter",query,"--selected-trace",selected)
+            expected=[r for r in original if 23<=float(r["theta"])<=26
+                      and (tag!="multi-numeric" or 3.1<=float(r["beta"])<=5.8)
+                      and (tag!="multi-filter" or r["category"] in ("red","blue"))]
+            with selected.open() as stream:
+                states=[r["state"] for r in csv.DictReader(stream,delimiter="\t")]
+            self.compare("gui."+tag,"selected states",",".join(states),",".join(r["state"] for r in expected))
+            error=folder/(tag+".error")
+            if error.exists():
+                self.observations.append("Tracer 1.7.2 "+tag+" "+error.read_text()+". Cached output kept separately. Numeric values verified using exact state intersection.")
+                for row in rows:
+                    if row["kind"]=="real":
+                        self.compare("gui."+tag+"."+row["column"],"mean",row["mean"],sum(float(r[row["column"]]) for r in expected)/len(expected))
+                continue
+            with (folder/(tag+".tsv")).open() as stream:
+                ref=list(csv.DictReader(stream,delimiter="\t"))
+            self.compare("gui."+tag,"column count",len(rows),len(ref),True)
+            for actual,reference in zip(rows,ref):
+                if reference["type"]!="real":continue
+                case="gui."+tag+"."+reference["column"]
+                self.compare(case,"mean",actual["mean"],float(reference["mean"]))
+                self.compare(case,"count",actual["count"],int(reference["count"]),True)
         self.compare("gui","trace table",digest(folder/"single-3.tsv"),digest(folder/"table.tsv"))
         with open(folder/"ui.tsv") as f:events=list(csv.DictReader(f,delimiter="\t"))
         for phase in ("single","paired","multiple","combined","temporal","removed","empty"):
             self.compare("gui."+phase,"menu",any(e["phase"]==phase and e["kind"]=="menu" for e in events),True)
+        for phase,n in {"trace.legend":9,"density.legend":9,"trace.color":3,"density.color":3,
+                        "estimates.bins":7,"estimates.display":2,"grouped.display":2,
+                        "scatter":3,"matrix":1,"scatter.setup":1,"density.setup":1,
+                        "estimates.setup":1,"grouped.setup":1}.items():
+            self.compare("gui."+phase,"controls",sum(e["phase"]==phase and e["kind"]=="invoke" for e in events),n,True)
         for e in events:
             if e["kind"]=="export" and e["enabled"]=="false":
                 self.observations.append(f'Tracer {e["phase"]} data-table export: {e["details"]}')
@@ -320,6 +348,15 @@ class Check:
             with dest.open() as src:
                 actual=list(csv.DictReader(src,delimiter="\t"))
             if panel=="scatter":
+                # Compare all rows after unchecking Sample only and ensure style
+                # changes leave the paired data table untouched.
+                for operation in ("Sample-only","Draw-as-points","Use-translucency"):
+                    with (self.root/"ui"/("scatter-"+operation+"-2.tsv")).open() as stream:
+                        full=list(csv.reader(stream,delimiter="\t"))[1:]
+                    self.compare(tag,operation+".length",len(actual),len(full),True)
+                    for i,(row,pair) in enumerate(zip(actual,full)):
+                        for k,value in zip(["x","y"],pair):
+                            self.compare(f"{tag}.{operation}.{i}",k,float(row[k]),float(value))
                 # Tracer's default ESS-limited display picks floor(n / k) steps.
                 # The exact export in Sophy contains every paired observation.
                 actual=[actual[i*(len(actual)//len(ref))] for i in range(len(ref))]
