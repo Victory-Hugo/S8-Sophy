@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react"
 import { ChevronLeft, Info, TriangleAlert } from "lucide-react"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { chainColor } from "./traceAxis"
 import {
   bracketUnit,
@@ -28,23 +27,12 @@ function Metric({
 }) {
   const message = label + " · " + exact(value) + " · " + info
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <div tabIndex={0} aria-label={message}>
-          <dt>{label}</dt>
-          <dd
-            id={id}
-            data-value={exact(value)}
-            data-long={typeof children === "string" && children.length > 19}
-          >
-            {children}
-          </dd>
-        </div>
-      </TooltipTrigger>
-      <TooltipContent side="left" className="max-w-xs whitespace-pre-line wrap-anywhere" sideOffset={6}>
-        {message}
-      </TooltipContent>
-    </Tooltip>
+    <div tabIndex={0} title={message} aria-label={message} data-metric={id}>
+      <dt>{label}</dt>
+      <dd id={id} data-value={exact(value)} data-long={typeof children === "string" && children.length > 19}>
+        {children}
+      </dd>
+    </div>
   )
 }
 
@@ -90,7 +78,15 @@ function Methods({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-export function TraceSummary({ snapshot, empty }: { snapshot?: Snapshot; empty: ReactNode }) {
+export function TraceSummary({
+  snapshot,
+  empty,
+  extended = false,
+}: {
+  snapshot?: Snapshot
+  empty: ReactNode
+  extended?: boolean
+}) {
   const [details, setDetails] = useState(false)
   const s = snapshot?.summary,
     diagnostics = snapshot?.diagnostics
@@ -143,6 +139,24 @@ export function TraceSummary({ snapshot, empty }: { snapshot?: Snapshot; empty: 
           >
             {pretty(s.mean)}
           </Metric>
+          {extended && (
+            <>
+              <Metric id="median" label="Median" value={s.median} info={measurement}>
+                {pretty(s.median)}
+              </Metric>
+              <Metric id="sd" label="SD" value={s.sd} info={"Standard deviation · " + measurement}>
+                {pretty(s.sd)}
+              </Metric>
+              <Metric
+                id="mcse"
+                label="MCSE"
+                value={s.mcse}
+                info={"Monte Carlo standard error · " + measurement}
+              >
+                {pretty(s.mcse)}
+              </Metric>
+            </>
+          )}
           <Metric
             id="hpd"
             label={"95% HPD" + unit}

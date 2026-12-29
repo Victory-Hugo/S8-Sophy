@@ -9,6 +9,9 @@ type Metric = number | null
 export interface Summary {
   count: number
   mean: Metric
+  median: Metric
+  sd: Metric
+  mcse: Metric
   hpd95: Interval
   ess: Metric
   ess_method: string
@@ -95,14 +98,13 @@ export interface Snapshot {
 }
 
 export function snapshot(data: unknown, column: string, sources: Source[]): Snapshot | undefined {
-  const result = rows(data)
+  const result = rows(data).filter((row) => (row.source_column ?? row.column) === column)
   const enabled = sources.map((s, i) => ({ ...s, slot: s.slot ?? i + 1 })).filter((s) => s.enabled)
   if (!result.length || !enabled.length || !column) return
   const chains: Chain[] = []
   for (const row of result) {
     const v = row.workspace
     if (
-      (row.source_column ?? row.column) !== column ||
       typeof row.chain !== "number" ||
       !isRow(v) ||
       v.version !== 1 ||
