@@ -8,6 +8,13 @@
       );
   }
 }
+@media (max-width: 1039px) {
+  /* The parameter table moves into a dialog. Leaving its divider in the
+     single-column grid would place the plots in an implicit second row. */
+  .sp-app .ice-trace [data-tracer-split="params"] {
+    display: none;
+  }
+}
 .sp-app .ice-trace .sp-params {
   padding: 9px 10px 4px;
 }
