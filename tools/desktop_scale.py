@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 
+from desktop_controls import trace_tab, verify_rail
 from desktop_driver import Native, Rejected
 from desktop_controls import select, shot
 from desktop_ice import check_values
@@ -262,6 +263,7 @@ def interactions(app,opt,d,rec):
     app.wait("[...document.querySelectorAll('button')].some(b=>b.textContent==='Import files'&&!b.disabled)")
     app.button('Import files')
     rec['phase']='selected trace'
+    trace_tab(app)
     ready(app,10)
     rec['selected_ready_s']=time.perf_counter()-start
     assert app.eval("document.querySelector('#traceHeading').dataset.column")==names[0]
@@ -294,7 +296,7 @@ def interactions(app,opt,d,rec):
     rec['screen_sha256']=sha(app.folder/'large.png')
     rec['phase']='pinned workspace'
     pinned_workspace(app,opt,d,rec,names[0])
-    app.click('nav [aria-label="Dashboard"]')
+    app.click('.sp-brand[data-screen=Dashboard]')
     app.wait("""document.querySelector('button[aria-label="Browse files"]') && !document.querySelector('#analysis')""")
 
 

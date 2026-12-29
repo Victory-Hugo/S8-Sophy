@@ -528,6 +528,13 @@ pub(super) fn layers<'a>(
         && (matches!(panel, "joint" | "correlation") || sources.len() == 2);
     for f in frames {
         ctx.check()?;
+        if r.flag("pool-marginals") {
+            // The per-chain statistics are already complete. Build only the
+            // pooled KDE, histogram or interval shown in this view. Normal
+            // --combined still renders all chain layers plus the pooled one.
+            index += f.columns.len();
+            continue;
+        }
         if is_joint {
             if across {
                 joint(r, ctx, &sources, panel, &mut layers, remaining)?;
@@ -619,7 +626,7 @@ pub(super) fn layers<'a>(
         }
         charge(&layers, &mut charged, &mut remaining)?;
     }
-    if r.flag("combined")
+    if (r.flag("combined") || r.flag("pool-marginals"))
         && matches!(
             panel,
             "density" | "kde" | "estimates" | "interval" | "histogram" | "box" | "violin"

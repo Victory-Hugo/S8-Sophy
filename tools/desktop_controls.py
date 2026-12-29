@@ -42,9 +42,41 @@ def ready(app):
     app.wait("!document.querySelector('[role=dialog]') && !document.querySelector('.alert')")
 
 
+TOOLS = {
+    'Combine':'LogCombiner', 'Traces':'Tracer', 'Trees':'TreeAnnotator',
+    'Estimates':'LogAnalyzer', 'Monitor':'Live Monitor', 'Demography':'Demography',
+    'Settings':'Settings',
+}
+
+
+def verify_rail(app):
+    assert app.eval("document.querySelectorAll('nav').length===1 && !!document.querySelector('.sp-brand[data-screen=Dashboard]')")
+    pairs=app.eval("Array.from(document.querySelectorAll('nav [data-screen]'),x=>[x.dataset.screen,x.getAttribute('aria-label')])")
+    assert pairs==[list(item) for item in TOOLS.items()],pairs
+    return list(TOOLS.values())
+
+
 def navigate(app,name):
-    app.click(f'nav [aria-label="{name}"]')
-    app.wait("document.querySelector('nav [aria-current=page]')?.getAttribute('aria-label')==="+json.dumps(name))
+    if name in ('Distributions','Diagnostics'):
+        navigate(app,'Traces')
+        app.wait("document.querySelector('.tracer-advanced select')")
+        app.js("""const select=document.querySelector('.tracer-advanced select');
+                select.value=arguments[0]; select.dispatchEvent(new Event('change',{bubbles:true}))""",name)
+    elif name=='Dashboard':
+        app.click('.sp-brand[data-screen=Dashboard]')
+    else:
+        assert name in TOOLS
+        app.click(f'nav [data-screen={name}]')
+        app.wait(f"document.querySelector('nav [data-screen={name}][aria-current=page]')")
+    app.wait(f"document.querySelector('.sp-app[data-screen-active={name}]')")
+
+
+def trace_tab(app,tab='trace'):
+    assert tab in ('trace','marginal','joint','estimates')
+    app.wait("!document.querySelector('[role=dialog]') && document.querySelector('#trace[data-tab]')")
+    if app.eval("document.querySelector('#trace').dataset.tab")!=tab:
+        app.click(f'[role=tab][data-tracer-tab={tab}]')
+    app.wait(f"document.querySelector('#trace[data-tab={tab}]')")
 
 
 def shot(app,name):
@@ -82,6 +114,7 @@ def visible_click(app,selector):
 
 
 def counts(app,*expected):
+    trace_tab(app)
     def check(field,values):
         app.wait(f"""JSON.stringify(Array.from(document.querySelectorAll('#rows td[data-field={field}]'),
                     x=>Number(x.dataset.value)))===JSON.stringify({json.dumps(values)})""")
@@ -200,9 +233,11 @@ def controls(app,cli,d,rec):
     app.wait('document.body.textContent.includes("Ready")')
     app.do('/window/rect',{'width':1440,'height':900})
     app.wait('innerWidth===1440')
-    nav=app.eval("Array.from(document.querySelectorAll('nav button'),x=>x.getAttribute('aria-label'))")
-    assert len(nav)==10
-    rec['navigation']=nav
+    rec['tools']=verify_rail(app)
+    rec['navigation']=['Dashboard']
+    def visit(app,name):
+        navigate(app,name)
+        if name not in rec['navigation']:rec['navigation'].append(name)
     shot(app,'dashboard')
     first=d/'chain-one.log'
     second=d/'chain two.log'
@@ -212,6 +247,7 @@ def controls(app,cli,d,rec):
     pick(app,first)
     review(app,['logs'])
     counts(app,900)
+    rec['navigation'].append('Traces')
     rec['picker']=True
     drop(second)
     review(app,['logs'])
@@ -285,26 +321,37 @@ def controls(app,cli,d,rec):
         assert len(r['hpd95'])==2 and r['ess']>0
     rec['export_rows']=len(results)
     app.click('[aria-label="Interactive result"]')
+    app.wait("document.querySelector('#parameterList [data-column=rootHeight]')")
+    app.click('#parameterList [data-column=rootHeight]')
     counts(app,800,728)
-    navigate(app,'Estimates')
+    # Rebuild the pair through the native modifier gesture. Multi-parameter
+    # Trace has several tracks and no single-parameter Detail table.
+    x,y=app.js("""const e=document.querySelector('#parameterList [data-column=rate]');
+                    const r=e.getBoundingClientRect(); return [Math.round(screenX+r.left+20),
+                      Math.round(screenY+r.top+r.height/2)]""")
+    xdo('mousemove',x,y,'keydown','Control_L')
+    try:xdo('click','1')
+    finally:xdo('keyup','Control_L')
+    app.wait("document.querySelectorAll('#parameterList [aria-selected=true]').length===2")
+    visit(app,'Estimates')
     field(app,'column','populationSize')
     shot(app,'estimates')
-    navigate(app,'Distributions')
+    visit(app,'Distributions')
     field(app,'column','rootHeight')
     rec['chart']=chart_input(app)
     select(app,'select[aria-label="Distribution"]','scatter')
     field(app,'column','rate')
     shot(app,'distribution')
-    navigate(app,'Diagnostics')
+    visit(app,'Diagnostics')
     select(app,'select[aria-label="Detail table"]','acf')
     field(app,'lag',0)
     shot(app,'diagnostics')
-    navigate(app,'Demography')
+    visit(app,'Demography')
     app.wait("document.querySelector('table[aria-label=History]')")
     shot(app,'history')
     select(app,'select[aria-label="History table"]','0')
     app.wait("document.querySelector('table[aria-label=Grid]')")
-    navigate(app,'Combine')
+    visit(app,'Combine')
     app.wait("document.querySelector('table[aria-label=Selection]')")
     app.button('Mappings')
     app.wait("document.querySelector('table[aria-label=Mapping]')")
@@ -313,7 +360,7 @@ def controls(app,cli,d,rec):
     rec['merged']=export(app,{'Primary output':merged})
     merged_result=sp.run([cli,'analyse','--burnin-samples','0',merged],capture_output=True,check=True)
     assert {r['count'] for r in json.loads(merged_result.stdout)}=={1528}
-    navigate(app,'Trees')
+    visit(app,'Trees')
     trees=[Path('tests/fixtures/inputs')/n for n in ('part1.trees','part2.trees')]
     drop(*trees)
     review(app,['trees','trees'])
@@ -324,7 +371,7 @@ def controls(app,cli,d,rec):
     field(app,'pairs',10)
     shot(app,'treetrace')
     rec['treetrace']={'support':.6,'pairs':10}
-    navigate(app,'Monitor')
+    visit(app,'Monitor')
     def complete(n):
         app.wait(f"document.querySelector('#live strong[data-complete]')?.dataset.complete==='{n}'")
         assert app.eval("document.querySelector('#live strong[data-complete]').title")==str(n)
@@ -357,9 +404,9 @@ def controls(app,cli,d,rec):
     app.button('Live overview')
     complete(1002)
     rec['live_counts']=[1000,1000,1001,1001,1002]
-    navigate(app,'Settings')
+    visit(app,'Settings')
     shot(app,'settings')
-    navigate(app,'Traces')
+    visit(app,'Traces')
     app.wait("document.querySelector('#parameterList [data-column=rate]')")
     app.click('#parameterList [data-column=rate]')
     app.wait("document.querySelector('#traceHeading')?.title==='rate'")

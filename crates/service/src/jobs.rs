@@ -28,11 +28,21 @@ pub struct Pages {
     file: SpooledTempFile,
     bytes: u64,
     memory: u64,
+    row_limit: u64,
     limit: u64,
 }
 impl Pages {
     fn new(r: &Request) -> Self {
         let memory = (r.memory_limit / 16).min(4 << 20);
+        // A bounded multi-chain plot stores its axes and display layers on
+        // one JSON row. Pretty-printed coordinates can exceed 1 MiB even
+        // though the compact IPC payload is much smaller. Keep these rows
+        // structured within the spool's RAM allowance and half a reply frame.
+        let ceiling = if r.action == Action::Trace && r.opt("panel").is_some() {
+            super::session::RESPONSE_BYTES as u64 / 2
+        } else {
+            1 << 20
+        };
         Self {
             inputs: vec![],
             sections: Default::default(),
@@ -40,6 +50,7 @@ impl Pages {
             file: tempfile::spooled_tempfile_in(memory as usize, &r.temp_dir),
             bytes: 0,
             memory,
+            row_limit: memory.clamp(PAGE_BYTES, ceiling),
             limit: r.temp_limit,
         }
     }
@@ -55,6 +66,7 @@ impl Pages {
         let mut string = false;
         let mut escape = false;
         let mut first = None;
+        let mut row = 0;
         let mut last = 0;
         let mut started = false;
         let mut finished = false;
@@ -90,6 +102,7 @@ impl Pages {
                 if depth == 0 {
                     match b {
                         b'{' => {
+                            row = pos;
                             first.get_or_insert(pos);
                             depth = 1;
                         }
@@ -107,11 +120,18 @@ impl Pages {
                     b']' | b'}' => {
                         depth -= 1;
                         if depth == 0 {
-                            last = pos + 1;
-                            let start = first.unwrap();
-                            if last - start > self.memory.clamp(PAGE_BYTES, 1 << 20) {
+                            let end = pos + 1;
+                            if end - row > self.row_limit {
                                 return Ok(());
                             }
+                            // A short preceding row must not force the whole
+                            // result into raw byte mode when both fit alone.
+                            if end - first.unwrap() > self.row_limit {
+                                pages.push(first.unwrap()..last);
+                                first = Some(row);
+                            }
+                            last = end;
+                            let start = first.unwrap();
                             if last - start >= PAGE_BYTES {
                                 pages.push(start..last);
                                 first = None;
@@ -208,6 +228,7 @@ impl Pages {
                 &mut io::sink(),
                 Some(&self.inputs),
                 None,
+                None,
             )?;
         }
         Ok(())
@@ -271,6 +292,9 @@ pub struct Worker {
 }
 impl Worker {
     pub fn spawn() -> Result<Self> {
+        Self::with_cache(None)
+    }
+    pub(crate) fn with_cache(cache: Option<sophy_trace::PreviewCache>) -> Result<Self> {
         let next: Slot<Work> = Arc::default();
         let done: Slot<Update> = Arc::default();
         let (jobs, results) = (next.clone(), done.clone());
@@ -341,7 +365,8 @@ impl Worker {
                             }
                         } else {
                             let mut pages = Pages::new(&r);
-                            if r.action == Action::Trace && r.flag("workspace") {
+                            if r.action == Action::Trace && (r.flag("workspace") || cache.is_some())
+                            {
                                 let mut inputs = vec![];
                                 super::run_checked(
                                     &r,
@@ -350,6 +375,7 @@ impl Worker {
                                     &mut pages,
                                     None,
                                     Some(&mut inputs),
+                                    cache.as_ref(),
                                 )?;
                                 pages.inputs = inputs;
                             } else {

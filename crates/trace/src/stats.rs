@@ -255,48 +255,58 @@ fn center(v: &[f64], min: f64, max: f64, compat: Compat) -> (bool, bool, f64) {
     (constant, upstream_constant, mean)
 }
 
-/// Pooled descriptive statistics have no meaningful concatenated-chain ACT.
-pub(crate) fn pooled(v: &mut [f64], compat: Compat) -> (Option<f64>, Option<[f64; 2]>) {
-    if v.is_empty() {
-        return (None, None);
+fn variance(v: &[f64], compat: Compat, mean: f64, upstream_constant: bool) -> f64 {
+    let n = v.len();
+    let nf = n as f64;
+    if upstream_constant {
+        0.
+    } else if compat == Compat::Beast2 {
+        v.iter().map(|x| x * x).sum::<f64>() / nf - mean * mean
+    } else {
+        let terms = v.iter().map(|x| (x - mean).powi(2));
+        let s = if compat == Compat::Sophy {
+            compensated(terms)
+        } else {
+            terms.sum()
+        };
+        s / (n - 1).max(1) as f64
     }
-    let (min, max) = extremes(v);
+}
+
+/// Pooled descriptive statistics follow the selected profile. Concatenation
+/// is never used to compute an ACT or the variance of the Monte Carlo error.
+#[derive(Default, Serialize)]
+pub(crate) struct Description {
+    pub mean: Option<f64>,
+    pub median: Option<f64>,
+    pub sd: Option<f64>,
+    pub hpd95: Option<[f64; 2]>,
+    pub mcse: Option<f64>,
+}
+pub(crate) fn pooled(v: &mut [f64], compat: Compat, mcse: Option<f64>) -> Description {
+    let (min, max) = v
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
+            (lo.min(x), hi.max(x))
+        });
     let (_, upstream, mean) = center(v, min, max, compat);
+    let sd = variance(v, compat, mean, upstream).sqrt();
     v.sort_unstable_by(f64::total_cmp);
-    (
-        finite(mean),
-        Some(if upstream {
+    Description {
+        mean: finite(mean),
+        sd: finite(sd),
+        mcse,
+        median: finite(if upstream {
+            0.
+        } else {
+            quantile(v, 0.5, compat)
+        }),
+        hpd95: Some(if upstream {
             [0.; 2]
         } else {
             hpd(v, 0.95, compat)
         }),
-    )
-}
-
-fn extremes(v: &[f64]) -> (f64, f64) {
-    v.iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
-            (lo.min(x), hi.max(x))
-        })
-}
-
-/// Same classic positive-sequence sum as the full report, without sorting
-/// an entire trace for quantiles when only a parameter index was requested.
-pub(crate) fn classic_ess(
-    v: &[f64],
-    step: f64,
-    compat: Compat,
-    ctx: &Context,
-) -> Result<Option<f64>> {
-    if v.len() < 2 {
-        return Ok(None);
     }
-    let (min, max) = extremes(v);
-    let (_, upstream, mean) = center(v, min, max, compat);
-    if upstream {
-        return Ok(None);
-    }
-    Ok(correlation(v, mean, step, compat, 0, ctx)?.ess)
 }
 
 pub(crate) fn analyze(
@@ -331,19 +341,7 @@ pub(crate) fn analyze_selected(
     let (min, max) = (sorted[0], sorted[n - 1]);
     let mut warnings = vec![];
     let (constant, upstream_constant, mean) = center(v, min, max, compat);
-    let variance = if upstream_constant {
-        0.
-    } else if compat == Compat::Beast2 {
-        v.iter().map(|x| x * x).sum::<f64>() / nf - mean * mean
-    } else {
-        let terms = v.iter().map(|x| (x - mean).powi(2));
-        let s = if compat == Compat::Sophy {
-            compensated(terms)
-        } else {
-            terms.sum()
-        };
-        s / (n - 1).max(1) as f64
-    };
+    let variance = variance(v, compat, mean, upstream_constant);
     let sd = variance.sqrt();
     if !sd.is_finite() {
         warnings.push("non-finite standard deviation (overflow or cancellation)")

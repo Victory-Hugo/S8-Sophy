@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react"
+import { useToolView } from "@/lib/store"
+import { useMemo } from "react"
 import { Chart, type Series } from "./Chart"
 import { DataTable, Metrics, Warnings } from "./Table"
 import { Button } from "./ui/button"
@@ -40,8 +41,8 @@ interface Props {
   reset: number
 }
 export function History({ data, id, dark, reset }: Props) {
-  const [intervals, setIntervals] = useState(true)
-  const [table, setTable] = useState(-1)
+  const [intervals, setIntervals] = useToolView("History.intervals", true)
+  const [table, setTable] = useToolView("History.table", -1)
   const center = useApp((s) => s.w.options.demography?.center || "median")
   const selected = data[table]
   const first = data[0]

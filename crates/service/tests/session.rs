@@ -277,6 +277,61 @@ fn open_workspace(session: &mut Session, task: &Value) -> Result<(Value, Value)>
     Ok((id, data))
 }
 
+// In the seven-chain workflow a single pretty-printed panel row can be
+// larger than 1 MiB. Every reply must remain structured without changing
+// the number of samples used in either pooled or separate estimates.
+#[test]
+fn density_pages_are_structured_for_pooled_and_separate_chains() -> Result<()> {
+    use std::fmt::Write;
+    let d = tempfile::tempdir()?;
+    let mut files = vec![];
+    for chain in 0..7 {
+        let p = d.path().join(format!("chain-{chain}.log"));
+        let mut text = String::from("state\tx\ty\tz\n");
+        for n in 0..2001 {
+            let t = (n + chain * 13) as f64;
+            writeln!(
+                text,
+                "{}\t{:.9}\t{:.9}\t{:.9}",
+                n * 1000,
+                t.sin(),
+                t.cos(),
+                t / 9. + 0.75
+            )?;
+        }
+        fs::write(&p, text)?;
+        files.push(p);
+    }
+    let mut s = Session::new()?;
+    for pooled in [false, true] {
+        let mut task = json!({"action":"trace","inputs":files,"columns":["x","y","z"],
+            "burnin":{"samples":740},"options":{"panel":"density"}});
+        if pooled {
+            task["options"]["pool-marginals"] = json!("true");
+        }
+        let id = s.call(json!({"op":"start","mode":"preview","task":task}))?["id"].clone();
+        let job = wait(&mut s, &id, "ready")?;
+        let mut rows = Vec::new();
+        for index in 0..job["pages"].as_u64().unwrap() {
+            let page = s.call(json!({"op":"page","id":id,"index":index}))?;
+            assert!(page["text"].is_null());
+            rows.extend_from_slice(page["data"].as_array().expect("structured display page"));
+        }
+        let layers = rows[0]["layers"].as_array().unwrap();
+        assert_eq!(layers.len(), if pooled { 3 } else { 21 });
+        assert_eq!(layers.len(), rows[0]["preview"].as_array().unwrap().len());
+        for layer in layers {
+            assert_eq!(layer["chain"] == 0, pooled);
+            assert_eq!(layer["count"], if pooled { 8827 } else { 1261 });
+        }
+        assert_eq!(rows.len(), if pooled { 24 } else { 21 });
+        for r in &rows {
+            assert_eq!(r["count"], if r["chain"] == 0 { 8827 } else { 1261 });
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn workspace_table_publication_matches_normal_trace_and_keeps_cli_contract() -> Result<()> {
     use sophy_model::{Context, Format, Request};
@@ -375,5 +430,40 @@ fn changed_workspace_inputs_reject_rerenders_but_preserve_original_json() -> Res
             assert!(!output.exists() && !svg.exists());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn recall_is_explicit_and_preserves_snapshot_export_and_stale_guards() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let p = tmp.path().join("chain.log");
+    fs::write(
+        &p,
+        "state\tx\ty\n0\t10.0\t20.0\n1\t15.0\t30.0\n2\t20.0\t42.0\n",
+    )?;
+    let mut s = Session::new()?;
+    let mut ids = vec![];
+    for column in ["x", "y"] {
+        let start=s.call(json!({"op":"start","mode":"preview","task":{"action":"trace","inputs":[p],"columns":[column],"options":{"workspace":"true"}}}))?;
+        wait(&mut s, &start["id"], "ready")?;
+        ids.push(start["id"].clone());
+    }
+    assert!(s.call(json!({"op":"page","id":ids[0],"index":0})).is_err());
+    s.call(json!({"op":"recall","id":ids[0]}))?;
+    let page = s.call(json!({"op":"page","id":ids[0],"index":0}))?;
+    assert_eq!(page["data"][0]["column"], "x");
+    assert!(s.call(json!({"op":"page","id":ids[1],"index":0})).is_err());
+    let output = tmp.path().join("x.json");
+    fs::write(&p, "state\tx\n0\t3.0\n1\t4.0\n")?;
+    let published = s.call(json!({"op":"publish","id":ids[0],"format":"json","output":output}))?;
+    wait(&mut s, &published["id"], "written")?;
+    let saved: Value = serde_json::from_slice(&std::fs::read(output)?)?;
+    assert_eq!(saved[0]["mean"], page["data"][0]["mean"]);
+    assert_eq!(saved[0]["mean"], 15.);
+    s.call(json!({"op":"recall","id":ids[1]}))?;
+    let output = tmp.path().join("y.tsv");
+    let published = s.call(json!({"op":"publish","id":ids[1],"format":"tsv","output":output}))?;
+    wait(&mut s, &published["id"], "failed")?;
+    assert!(!output.exists());
     Ok(())
 }

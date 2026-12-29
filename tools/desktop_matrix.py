@@ -74,14 +74,8 @@ def interface_case(app,record,target):
     """Verify non-analytical controls separately from equivalence of numerical products."""
     from desktop_x11 import xdo,find
     key=record['id']
-    labels=app.eval("""[...document.querySelectorAll('nav.sp-rail button.sp-rail-item')].map(b=>b.getAttribute('aria-label'))""")
-    assert app.eval('document.querySelectorAll("nav").length===1')
-    assert labels==['Dashboard','Traces','Monitor','Combine','Trees','Estimates',
-                    'Distributions','Diagnostics','Demography','Settings'],labels
-    record['rail']=labels
-    def go(ui,name):
-        ui.click('nav [aria-label="'+name+'"]')
-        ui.wait('document.querySelector("nav [aria-current=page]")?.getAttribute("aria-label")==='+json.dumps(name))
+    from desktop_controls import navigate as go, verify_rail
+    record['rail']=verify_rail(app)
     if key.endswith(('-EXIT','-QUIT')):
         # Closing the test's own WebView through the window manager leaves the
         # numerical test session intact for all subsequent matrix rows.

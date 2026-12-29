@@ -347,9 +347,11 @@ fn combine_parameter(r: &Request, ctx: &Context, frames: &[Frame], k: usize) -> 
     if !merged.categorical() {
         extend(
             &mut row,
-            serde_json::to_value(
-                analyze(&merged.data, frames[0].sample_step as f64, r.compat, 0, ctx)?.0,
-            )?,
+            serde_json::to_value(if r.flag("pool-marginals") {
+                crate::stats::analyze_selected(&merged.data, 1., r.compat, 0, ctx, false)?.0
+            } else {
+                analyze(&merged.data, frames[0].sample_step as f64, r.compat, 0, ctx)?.0
+            })?,
         )
     }
     Ok(row)
@@ -452,7 +454,7 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
             categories.saturating_add(lags.min(f.rows()))
         };
         let reserve = 8192u64.saturating_add((extra as u64).saturating_mul(1024));
-        let reserve = if r.flag("combined") {
+        let reserve = if r.flag("combined") || r.flag("pool-marginals") {
             reserve.saturating_mul(2)
         } else {
             reserve
@@ -585,7 +587,7 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
                         Value::Array(by_state(r, ctx, frames, k, delta.parse()?)?);
                 }
             }
-            if r.flag("combined") {
+            if r.flag("combined") || r.flag("pool-marginals") {
                 let additional = frames
                     .iter()
                     .map(|f| f.rows() as u64)

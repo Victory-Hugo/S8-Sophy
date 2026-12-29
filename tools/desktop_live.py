@@ -65,7 +65,7 @@ def exercise(app,d,record):
     add(app,[a])
     wait_ready(app,1)
     t=time.monotonic()
-    app.click('nav [aria-label="Monitor"]')
+    app.click('nav [data-screen=Monitor]')
     latest(app,2490)
     record['first_result_s']=time.monotonic()-t
     record['small_frame']=activities(app)
@@ -188,12 +188,12 @@ def exercise(app,d,record):
     record['cancellations']=[]
     for i in range(20):
         job=activities(app)
-        app.click('nav [aria-label="Dashboard"]')
+        app.click('.sp-brand[data-screen=Dashboard]')
         app.wait("!document.querySelector('#live')")
         old=app.rpc(dict(op='poll',id=int(job['id'])))
         assert old['status']=='cancelled' and old['pages']==0,old['status']
         record['cancellations'].append(int(job['id']))
-        app.click('nav [aria-label="Monitor"]')
+        app.click('nav [data-screen=Monitor]')
         latest(app,2520)
     assert len(set(record['cancellations']))==20
     assert app.eval('document.querySelectorAll("#tasks tr[data-channel]").length')==1
@@ -208,7 +208,7 @@ def exercise(app,d,record):
     app.button('Create project')
     app.wait('!document.querySelector("[role=dialog]")')
     append(b,'150\t9\n')
-    app.click('nav [aria-label="Monitor"]')
+    app.click('nav [data-screen=Monitor]')
     latest(app,150)
     assert activities(app,2)['id']==pinned['id']
     assert not dataset(app,0)

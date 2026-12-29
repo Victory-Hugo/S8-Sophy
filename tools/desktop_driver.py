@@ -113,6 +113,11 @@ class Native:
     def type(self,selector,value):
         element='/element/'+self.find(selector)
         self.do(element+'/clear',{})
+        # React may restore a controlled numeric default after WebDriver's
+        # clear event. Select that value again before typing so 740 replaces
+        # 0 instead of being appended as 0740. Text inputs retain W3C clear.
+        if self.eval("document.querySelector(arguments[0])?.type==='number'",selector):
+            self.js("const e=document.querySelector(arguments[0]);e.focus();e.select()",selector)
         self.do(element+'/value',{'text':str(value)})
 
     def shot(self,name):

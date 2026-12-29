@@ -24,6 +24,7 @@ function choose(names: string[]) {
   if (w.selected.length === names.length && names.every((v, i) => v === w.selected[i])) return
   change({
     selected: names,
+    tracerCleared: !names.length,
     tracerOffset: 0,
     ...(w.options.trace?.tag ? { options: amendOption(w, "trace", "tag", "") } : {}),
   })

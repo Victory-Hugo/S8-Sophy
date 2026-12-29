@@ -124,7 +124,7 @@ pub fn run_with_input(
     stream: &mut dyn Read,
     out: &mut dyn Write,
 ) -> Result<()> {
-    run_checked(request, c, stream, out, None, None)
+    run_checked(request, c, stream, out, None, None, None)
 }
 
 // A structured result can be exported exactly as displayed, or rendered to
@@ -137,6 +137,7 @@ fn run_checked(
     out: &mut dyn Write,
     expected: Option<&Inputs>,
     capture: Option<&mut Inputs>,
+    cache: Option<&sophy_trace::PreviewCache>,
 ) -> Result<()> {
     let _precision = sophy_model::precision::enter();
     validate(request)?;
@@ -200,7 +201,9 @@ fn run_checked(
     let task = |out: &mut dyn Write| -> Result<()> {
         c.update("reading", 0, Some(r.inputs.len() as u64))?;
         match r.action {
-            Action::Analyse | Action::Trace | Action::Demography => sophy_trace::run(r, c, out)?,
+            Action::Analyse | Action::Trace | Action::Demography => {
+                sophy_trace::run_with_cache(r, c, out, cache)?
+            }
             Action::Combine => sophy_io::run(r, c, out)?,
             Action::Annotate | Action::Treetrace => sophy_tree::run(r, c, out)?,
             Action::Monitor => monitor::run(r, c, out)?,

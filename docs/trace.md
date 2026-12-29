@@ -102,9 +102,9 @@ Tracer 连续散点预览默认取两列较小的传统 ESS 向下取整并限�
 
 ### 配色和字体
 
-- 图形使用离散性配色 1 的前 6 个色阶。7 至 11 组继续使用离散性配色 2。依次为 `#0072b2 #56b4e9 #009e73 #f0e442 #e69f00 #d55e00 #8ecae6 #219ebc #023047 #ffb703 #fb8500`。更多分组在锚点之间插值并辅以线型，建议拆图查看。
-- 气泡概率按图层最大值归一，使用连续单色 2 的 `#0b0405 #30203e #3e4d93 #366b9f #3488a6 #36a4ab #49c1ad #60ceac #84d8b0 #c4e9cf #def5e5`。
-- 相关矩阵固定在 −1 到 1，使用连续双色 5 的 `#5b53a4 #456fb1 #368cbb #4fa8af #69c3a5 #8ad0a4 #addda3 #c9e99d #e6f598 #fefdbc #fef0a6 #fdc877 #f88f52 #e55848 #bc2349 #a20643`。
+- PDF 和 SVG 采用 tidyplots 0.4.0 的白纸、黑色细轴和外向刻度。横轴标签优先水平显示，放不下时整组垂直排列。两至五组沿色板等距取色，例如两组取蓝色和朱红。默认六色为 `colors_discrete_friendly`，第 7 至 11 组接续 `colors_discrete_seaside`。依次为 `#0072b2 #56b4e9 #009e73 #f5c710 #e69f00 #d55e00 #8ecae6 #219ebc #023047 #ffb703 #fb8500`。更多分组在锚点之间插值并辅以线型，建议拆图查看。
+- 气泡概率按图层最大值归一，使用`colors_continuous_mako` 的等距锚点 `#0b0405 #251729 #382a54 #413f80 #395d9c #357ba2 #3497a9 #3eb4ad #60ceac #a9e1bd #def5e5`。
+- 相关矩阵固定在 −1 到 1，使用`colors_diverging_spectral` 的等距锚点 `#5b53a4 #3f77b5 #439bb5 #64c0a6 #8cd1a4 #b5e1a2 #daf09a #f1f9a9 #fefebd #feeda1 #fed683 #fdb768 #f99153 #f36b43 #df4e4b #c52c4b #a20643`。
 - 内置 Noto Sans Regular 来自 Debian `fonts-noto-core 20201225-2`，文件 SHA-256 为 `89c3c497f618fdaa0b2d1e98fef93582f28c71debd2c4a8cdf41f190ced2909d`。[SIL OFL 1.1 许可](../crates/trace/assets/NotoSans-OFL.txt)随字体提供。额外字体由用户或本机提供。
 
 ## 人口史

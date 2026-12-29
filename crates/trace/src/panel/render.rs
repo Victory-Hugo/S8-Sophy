@@ -9,17 +9,20 @@ use std::{
 };
 use svg2pdf::usvg;
 const FONT: &[u8] = include_bytes!("../../assets/NotoSans-Regular.ttf");
+// tidyplots 0.4.0, see specs/tidyplots.tsv. The first six keys are
+// colors_discrete_friendly, followed by colors_discrete_seaside.
 const SET: &[&str] = &[
-    "#0072b2", "#56b4e9", "#009e73", "#f0e442", "#e69f00", "#d55e00", "#8ecae6", "#219ebc",
+    "#0072b2", "#56b4e9", "#009e73", "#f5c710", "#e69f00", "#d55e00", "#8ecae6", "#219ebc",
     "#023047", "#ffb703", "#fb8500",
 ];
 const MONO: &[&str] = &[
-    "#0b0405", "#30203e", "#3e4d93", "#366b9f", "#3488a6", "#36a4ab", "#49c1ad", "#60ceac",
-    "#84d8b0", "#c4e9cf", "#def5e5",
+    "#0b0405", "#251729", "#382a54", "#413f80", "#395d9c", "#357ba2", "#3497a9", "#3eb4ad",
+    "#60ceac", "#a9e1bd", "#def5e5",
 ];
 const DIVERGING: &[&str] = &[
-    "#5b53a4", "#456fb1", "#368cbb", "#4fa8af", "#69c3a5", "#8ad0a4", "#addda3", "#c9e99d",
-    "#e6f598", "#fefdbc", "#fef0a6", "#fdc877", "#f88f52", "#e55848", "#bc2349", "#a20643",
+    "#5b53a4", "#3f77b5", "#439bb5", "#64c0a6", "#8cd1a4", "#b5e1a2", "#daf09a", "#f1f9a9",
+    "#fefebd", "#feeda1", "#fed683", "#fdb768", "#f99153", "#f36b43", "#df4e4b", "#c52c4b",
+    "#a20643",
 ];
 fn ramp(colors: &[&str], fraction: f64) -> String {
     let x = fraction.clamp(0., 1.) * (colors.len() - 1) as f64;
@@ -34,7 +37,11 @@ fn ramp(colors: &[&str], fraction: f64) -> String {
     rgb
 }
 fn discrete(i: usize, count: usize) -> String {
-    if count <= SET.len() {
+    if (2..6).contains(&count) {
+        // tidyplots' default "evenly" samples the two endpoints, and
+        // floors each intermediate palette index.
+        SET[i * 5 / (count - 1)].into()
+    } else if count <= SET.len() {
         SET[i].into()
     } else {
         ramp(SET, i as f64 / (count - 1) as f64)
@@ -145,11 +152,8 @@ fn fonts(r: &Request, labels: &str) -> Result<usvg::Options<'static>> {
 struct Widths(BTreeMap<char, f64>);
 impl Widths {
     fn new(options: &usvg::Options<'_>, labels: &str) -> Self {
-        let mut widths: BTreeMap<char, f64> = labels
-            .chars()
-            .chain(' '..='~')
-            .map(|c| (c, if c.is_ascii() { 0.73 } else { 1.1 }))
-            .collect();
+        let mut widths: BTreeMap<char, f64> =
+            labels.chars().chain(' '..='~').map(|c| (c, 0.0)).collect();
         for info in options.fontdb.faces() {
             options.fontdb.with_face_data(info.id, |bytes, index| {
                 if let Ok(font) = ttf_parser::Face::parse(bytes, index) {
@@ -159,11 +163,19 @@ impl Widths {
                             .glyph_index(ch)
                             .and_then(|id| font.glyph_hor_advance(id))
                         {
-                            *width = width.max(1.04 * f64::from(advance) / em);
+                            *width = width.max(1.07 * f64::from(advance) / em);
                         }
                     }
                 }
             });
+        }
+        // Use the advance of the actual fonts for narrow repeated letters.
+        // A blanket lower bound per glyph pushed e.g. skygrid.logPopSize
+        // labels into a vertical layout even when a horizontal row fit.
+        for width in widths.values_mut() {
+            if *width == 0. {
+                *width = 1.1;
+            }
         }
         Self(widths)
     }
@@ -189,7 +201,28 @@ fn number(x: f64) -> String {
 }
 // A narrow range at a large offset can round all six labels to one value.
 // Increase the displayed precision only where that actually happens.
-fn ticks(lo: f64, hi: f64) -> Vec<(f64, String)> {
+fn ticks(lo: f64, hi: f64, automatic: bool) -> Vec<(f64, String)> {
+    // Choose short, memorable tick labels without rounding the plotted values
+    // or shifting the data limits. Keep exact endpoints for explicit ranges,
+    // extreme magnitudes and tiny spans at a large offset.
+    let span = hi - lo;
+    if automatic && span > 1e-5 * lo.abs().max(hi.abs()) {
+        let decade = libm::pow(10., libm::floor(libm::log10(span / 5.)));
+        for unit in [1., 2., 2.5, 5., 10., 20.] {
+            let step = unit * decade;
+            let first = (lo / step).ceil();
+            let n = (hi / step).floor() - first + 1.;
+            if (4. ..=7.).contains(&n) {
+                let ticks = (0..n as usize)
+                    .map(|i| (first + i as f64) * step)
+                    .map(|x| (x, number(x)))
+                    .collect::<Vec<_>>();
+                if !ticks.windows(2).any(|w| w[0].1 == w[1].1) {
+                    return ticks;
+                }
+            }
+        }
+    }
     let mut values = (0..=5)
         .map(|i| lo + (hi - lo) * (i as f64 / 5.))
         .collect::<Vec<_>>();
@@ -459,6 +492,13 @@ impl<'a> Pane<'a> {
         };
         let (bottom, upper) = if !y.is_empty() {
             (-0.5, y.len() as f64 - 0.5)
+        } else if r.opt("y-range").is_none()
+            && matches!(set, "bar" | "density")
+            && ylo == 0.
+            && yhi > 0.
+        {
+            // Frequencies/densities have a natural baseline at the x axis.
+            range(None, 0., yhi * 1.06, 0.)?
         } else {
             range(r.opt("y-range"), ylo, yhi, 0.06)?
         };
@@ -513,9 +553,13 @@ impl<'a> Pane<'a> {
             "scatter" | "bubble" => (labels.0.into(), labels.1.into()),
             _ => ("".into(), "".into()),
         };
-        let xticks = if x.is_empty() { ticks(lo, hi) } else { vec![] };
+        let xticks = if x.is_empty() {
+            ticks(lo, hi, r.opt("x-range").is_none())
+        } else {
+            vec![]
+        };
         let yticks = if y.is_empty() {
-            ticks(bottom, upper)
+            ticks(bottom, upper, r.opt("y-range").is_none())
         } else {
             vec![]
         };
@@ -527,15 +571,21 @@ impl<'a> Pane<'a> {
             .iter()
             .chain(yticks.iter().map(|(_, s)| s))
             .map(|v| widths.text(v, 11.))
-            .fold(76., f64::max)
-            + 48.;
-        let tilted = x.iter().map(|v| widths.text(v, 11.)).fold(0., f64::max);
-        let extra = tilted * 0.82;
-        let right_margin = (widest_tick / 2. + 14.).max(52.);
+            .fold(18., f64::max)
+            + if ylabel.is_empty() { 31. } else { 51. };
+        let widest_label = x.iter().map(|v| widths.text(v, 11.)).fold(0., f64::max);
+        let right_margin = (widest_tick / 2. + 14.).max(27.);
         let w = (x.len() as f64 * if set == "correlation" { 60. } else { 52. })
-            .max(682.)
+            .max(648.)
             .max(widths.text(&xlabel, 13.) + 24.)
-            .max(5. * (widest_tick + 12.));
+            .max(xticks.len().saturating_sub(1) as f64 * (widest_tick + 12.));
+        // Leave one full tick-width of breathing room between neighboring
+        // labels. Never rotate by a diagonal angle or shorten a parameter ID.
+        let extra = if (widest_label + 12.) * x.len() as f64 > w {
+            widest_label
+        } else {
+            0.
+        };
         let h = if set == "correlation" {
             w
         } else {
@@ -544,9 +594,7 @@ impl<'a> Pane<'a> {
                 .max(widths.text(&ylabel, 13.) + 24.)
         };
         let view = View {
-            // A -50 degree category label extends left by cos(50°) of
-            // its advance, plus a small amount for the ascenders.
-            left: margin.max(tilted * 0.65 + 22.).max(right_margin),
+            left: margin.max(right_margin),
             top: 0.,
             w,
             h,
@@ -574,52 +622,59 @@ impl<'a> Pane<'a> {
         let v = self.view;
         let right = v.left + v.w;
         let bottom = v.top + v.h;
+        // The L-shaped frame and short, outward ticks are 0.25 mm.
+        // Draw a single unfilled path per axis set, never a panel grid.
         write!(
             out,
-            r##"<rect x="{}" y="{}" width="{}" height="{}" rx="4" fill="#f7fafb"/>"##,
-            v.left, v.top, v.w, v.h
-        )
-        .unwrap();
-        if self.x.is_empty() {
-            for (x, label) in &self.xticks {
-                let at = v.x(*x);
-                write!(
-                    out,
-                    r##"<path d="M{at:.3} {}V{bottom}" stroke="#dce6ec" stroke-width=".7"/>"##,
-                    v.top
-                )
-                .unwrap();
-                text(out, at, bottom + 20., "middle", 11., label);
-            }
-        } else {
-            for (i, label) in self.x.iter().enumerate() {
-                let x = v.x(i as f64);
-                let y = bottom + 16.;
-                write!(out, r#"<g transform="rotate(-50,{x:.3},{y:.3})">"#).unwrap();
+            r##"<g class="tidy-axes"><path d="M{} {}V{bottom}H{right}" stroke="#000000" stroke-width=".709" fill="none"/>"##,
+            v.left, v.top
+        ).unwrap();
+        let mut xtick = |at: f64, label: &str| {
+            write!(
+                out,
+                r##"<path d="M{at:.3} {bottom}v4" stroke="#000000" stroke-width=".709"/>"##
+            )
+            .unwrap();
+            if self.extra == 0. {
+                text(out, at, bottom + 19., "middle", 11., label);
+            } else {
+                let (x, y) = (at + 4., bottom + 10.);
+                write!(out, r#"<g transform="rotate(-90,{x:.3},{y:.3})">"#).unwrap();
                 text(out, x, y, "end", 11., label);
                 out.push_str("</g>");
             }
+        };
+        for (x, label) in &self.xticks {
+            xtick(v.x(*x), label);
         }
-        if self.y.is_empty() {
-            for (y, label) in &self.yticks {
-                let at = v.y(*y);
-                write!(
-                    out,
-                    r##"<path d="M{} {at:.3}H{right}" stroke="#d3e0e7" stroke-width=".9"/>"##,
-                    v.left
-                )
-                .unwrap();
-                text(out, v.left - 12., at + 4., "end", 11., label);
-            }
-        } else {
-            for (i, label) in self.y.iter().enumerate() {
-                text(out, v.left - 10., v.y(i as f64) + 4., "end", 11., label);
-            }
+        for (i, label) in self.x.iter().enumerate() {
+            xtick(v.x(i as f64), label);
         }
+        let mut ytick = |at: f64, label: &str| {
+            write!(
+                out,
+                r##"<path d="M{} {at:.3}h-4" stroke="#000000" stroke-width=".709"/>"##,
+                v.left
+            )
+            .unwrap();
+            text(out, v.left - 10., at + 4., "end", 11., label);
+        };
+        for (y, label) in &self.yticks {
+            ytick(v.y(*y), label);
+        }
+        for (i, label) in self.y.iter().enumerate() {
+            ytick(v.y(i as f64), label);
+        }
+        out.push_str("</g>");
         text(
             out,
             v.left + v.w / 2.,
-            bottom + 46. + self.extra,
+            bottom
+                + if self.extra == 0. {
+                    44.
+                } else {
+                    35. + self.extra
+                },
             "middle",
             13.,
             &self.xlabel,
@@ -979,7 +1034,7 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
     } else {
         22. * layers.len() as f64 + 16.
     };
-    let top = if warning { 99. } else { 79. };
+    let top = if warning { 84. } else { 60. };
     let chart_x = if legend == "left" { legend_w } else { 0. };
     let mut y = top
         + if legend.starts_with("top") {
@@ -993,46 +1048,33 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
         v.top = y;
         v.left += chart_x;
         chart_w = chart_w.max(v.left + v.w + pane.right_margin);
-        y += v.h + pane.extra + 74.;
+        y += v.h + pane.extra + 61.;
     }
     let width = (chart_w + if legend == "right" { legend_w } else { 0. })
         .max(legend_w + 40.)
-        .max(widths.text(&title, 22.) + 70.);
+        .max(widths.text(&title, 19.) + 54.);
     let height = (y + if legend.starts_with("bottom") {
         legend_h
     } else {
         0.
     })
     .max(top + legend_h)
-        + 24.;
+        + 8.;
     ensure!(
         width <= 14400. && height <= 14400.,
         "plot exceeds a 14,400-point page, select fewer parameters or use shorter labels"
     );
     let mut svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><title>{}</title><rect width="100%" height="100%" fill="white"/><g font-family="{}" fill="#19384e">"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><title>{}</title><rect width="100%" height="100%" fill="white"/><g font-family="{}" fill="#000000">"##,
         xml(&title),
         xml(&options.font_family)
     );
-    text(&mut svg, 32., 36., "start", 22., &title);
-    text(
-        &mut svg,
-        32.,
-        58.,
-        "start",
-        11.,
-        &format!(
-            "Sophy   /   {}   /   {} layer{}",
-            title_case(&r.compat.to_string()),
-            layers.len(),
-            if layers.len() == 1 { "" } else { "s" }
-        ),
-    );
+    text(&mut svg, 24., 33., "start", 19., &title);
     if warning {
         text(
             &mut svg,
-            32.,
-            79.,
+            24.,
+            56.,
             "start",
             11.,
             "Over 11 groups. Similar colours may be difficult to distinguish. Use separate panels or line patterns.",

@@ -44,8 +44,19 @@ export function ExportDialog() {
   const [pinned] = useState(() =>
     task.options.workspace === "true" && job?.status === "ready" && !get().publication ? job.id : undefined,
   )
-  const [format, setFormat] = useState<Task["format"]>(task.action === "combine" ? "native" : "json")
-  const [output, setOutput] = useState("")
+  const initialOutput = ["combine", "annotate", "analyse"].includes(task.action)
+    ? get().w.toolOutput
+    : undefined
+  const [format, setFormat] = useState<Task["format"]>(
+    task.action === "combine"
+      ? "native"
+      : !initialOutput
+        ? "json"
+        : task.action === "analyse" && (task.options.combined === "true" || task.options.fields)
+          ? "tsv"
+          : "native",
+  )
+  const [output, setOutput] = useState(initialOutput ?? "")
   const [preview, setPreview] = useState(false)
   const [paths, setPaths] = useState<Options>({})
   const [started, setStarted] = useState(false)

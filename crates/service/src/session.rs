@@ -87,6 +87,9 @@ enum Query {
     Poll {
         id: u64,
     },
+    Recall {
+        id: u64,
+    },
     Page {
         id: u64,
         index: usize,
@@ -207,6 +210,13 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) 
     )
 }
 
+struct Saved {
+    id: u64,
+    task: Request,
+    product: Product,
+    elapsed_ms: f64,
+    bytes: u64,
+}
 pub struct Session {
     metadata: Metadata,
     worker: Worker,
@@ -220,13 +230,17 @@ pub struct Session {
     product: Option<Product>,
     // Poll can get ahead of the client. Only pin a generation delivered by page().
     displayed: Option<(u64, Request)>,
+    saved: std::collections::VecDeque<Saved>,
 }
 
 impl Session {
     pub fn new() -> Result<Self> {
+        Self::with_cache(Default::default())
+    }
+    pub(super) fn with_cache(cache: sophy_trace::PreviewCache) -> Result<Self> {
         Ok(Self {
             metadata: Metadata::default(),
-            worker: Worker::spawn()?,
+            worker: Worker::with_cache(Some(cache))?,
             id: 0,
             task: Request::default(),
             started: Instant::now(),
@@ -236,7 +250,64 @@ impl Session {
             progress: None,
             product: None,
             displayed: None,
+            saved: Default::default(),
         })
+    }
+    // Only keep small, read-only, completed results. A hidden workspace can
+    // still page or publish its exact version without running another job.
+    // Ordinary page/poll/cancel never silently select an older job.
+    fn park(&mut self, limit: u64) {
+        let limit = (limit / 32).min(32 << 20);
+        if self.status == "ready"
+            && self.task.action != Action::Monitor
+            && !self.task.flag("workspace-index")
+            && let Some(product @ Product::Result(_)) = self.product.take()
+        {
+            let size = match &product {
+                Product::Result(p) => p.len_bytes(),
+                _ => unreachable!(),
+            };
+            let bytes = 2 * size
+                + 8192
+                + serde_json::to_vec(&self.task).map_or(limit, |v| v.len() as u64 * 2);
+            if bytes <= limit && size <= (self.task.memory_limit / 16).min(4 << 20) {
+                self.saved.push_back(Saved {
+                    id: self.id,
+                    task: self.task.clone(),
+                    elapsed_ms: self.elapsed_ms,
+                    product,
+                    bytes,
+                });
+            }
+        }
+        while self.saved.len() > 128 || self.saved.iter().map(|v| v.bytes).sum::<u64>() > limit {
+            self.saved.pop_front();
+        }
+    }
+    fn recall(&mut self, id: u64) -> Result<Value> {
+        if self.id != id {
+            let at = self
+                .saved
+                .iter()
+                .position(|v| v.id == id)
+                .context("Snapshot expired. Reload before paging or exporting.")?;
+            let saved = self.saved.remove(at).unwrap();
+            self.park(saved.task.memory_limit);
+            self.worker.cancel();
+            self.displayed = None;
+            self.status = "ready";
+            self.id = saved.id;
+            self.task = saved.task;
+            self.product = Some(saved.product);
+            self.elapsed_ms = saved.elapsed_ms;
+            self.progress = None;
+            self.error = None;
+        }
+        ensure!(
+            self.status == "ready" && matches!(self.product, Some(Product::Result(_))),
+            "no completed snapshot to recall"
+        );
+        Ok(json!({"id":id}))
     }
     fn start(&mut self, mut task: Request, mode: Mode) -> Result<Value> {
         ensure!(
@@ -292,6 +363,7 @@ impl Session {
             task.options.remove("snapshots");
         }
         validate(&task)?;
+        self.park(task.memory_limit);
         self.started = Instant::now();
         self.task = task;
         self.displayed = None;
@@ -464,6 +536,7 @@ impl Session {
             Query::Render { task } => self.start(decode_task(task)?, Mode::Render)?,
             Query::Start { task, mode } => self.start(decode_task(task)?, mode)?,
             Query::Poll { id } => self.poll(id)?,
+            Query::Recall { id } => self.recall(id)?,
             Query::Page { id, index } => {
                 reading_page = true;
                 self.page(id, index)?
@@ -494,8 +567,10 @@ impl Session {
                 task.format = format;
                 // Workspace is a JSON presentation. Re-render ordinary trace
                 // tables through Pages::publish with the same pinned sources.
-                if format != Format::Json {
+                if format != Format::Json || (!extras.is_empty() && task.columns.len() > 1) {
                     task.options.remove("workspace");
+                    task.options.remove("workspace-columns");
+                    task.options.remove("workspace-range");
                 }
                 task.output = output;
                 for (key, value) in extras {

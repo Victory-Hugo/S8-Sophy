@@ -1,3 +1,4 @@
+import { useToolView } from "@/lib/store"
 import { useMemo, useState } from "react"
 import { Pin, PinOff, RotateCcw } from "lucide-react"
 import { Button } from "./ui/button"
@@ -128,9 +129,9 @@ interface Props {
 }
 
 export function TreeSummary({ data, dark, id }: Props) {
-  const [filter, setFilter] = useState("")
-  const [target, setTarget] = useState(false)
-  const [plot, setPlot] = useState(false)
+  const [filter, setFilter] = useToolView("Clades.filter", "")
+  const [target, setTarget] = useToolView("Clades.target", false)
+  const [plot, setPlot] = useToolView("Clades.plot", false)
   const [reset, setReset] = useState(0)
   const pins = useCladePins(false)
   const selected = useMemo(() => {

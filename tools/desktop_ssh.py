@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+from desktop_controls import trace_tab, verify_rail
 from desktop_driver import Native, Rejected
 from ssh_check import ROOT, digest, loopback, private_file, require, ssh_versions
 
@@ -44,7 +45,7 @@ def private_screen(app, root, name):
 def remote_trace(app, root, client, peer, report):
     """The client and server have different synthetic logs at the same relative path."""
     report["phase"] = "server paths"
-    app.click('nav [aria-label="Dashboard"]')
+    app.click('.sp-brand[data-screen=Dashboard]')
     app.wait("document.querySelector('button[aria-label=\"Enter server paths\"]')")
     app.click('button[aria-label="Enter server paths"]')
     app.wait('document.querySelector("textarea")')
@@ -60,6 +61,7 @@ def remote_trace(app, root, client, peer, report):
     app.wait("[...document.querySelectorAll('button')].some(b=>b.textContent==='Import files'&&!b.disabled)")
     app.button("Import files")
     report["phase"] = "remote trace statistics"
+    trace_tab(app)
     app.wait("""!document.querySelector('[role=dialog]') &&
         document.querySelectorAll('#rows tr').length===1 && document.querySelector('#traces svg') &&
         document.querySelector('#mean') && !document.querySelector('button[aria-label=Export]').disabled &&
@@ -99,7 +101,7 @@ def remote_trace(app, root, client, peer, report):
             and [view["first_retained_state"], view["last_retained_state"]] == states,
             "published data differs from the selected remote workspace")
     report["trace"] = dict(columns=names, retained=18, mean=10.625, states=states, sha256=digest(dest))
-    app.click('nav [aria-label="Settings"]')
+    app.click('nav [data-screen=Settings]')
     app.wait("document.querySelector('.engine-name')?.textContent === 'sophy-test@isolated'")
 
 
@@ -161,7 +163,7 @@ def drive(exe, root, peer, report):
             private_file(replacement, peer.config.read_bytes())
             replacement.replace(config)
             report["phase"] = "connect controls"
-            app.click('nav [aria-label="Settings"]')
+            app.click('nav [data-screen=Settings]')
             selector = '[placeholder="Alias or user@host"]'
             app.wait("document.querySelector('[placeholder=\"Alias or user@host\"]')")
             app.type(selector, peer.host)

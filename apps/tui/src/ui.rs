@@ -21,13 +21,15 @@ fn box_title(name: &str) -> Block<'static> {
             Style::new().fg(TEAL).bold(),
         ))
 }
-/// Discrete palettes 1 and 2. Further series use linear interpolation in sRGB.
+/// tidyplots friendly and seaside. Further series use linear interpolation in sRGB.
 fn series_color(index: usize, count: usize) -> Color {
     const COLORS: [u32; 11] = [
-        0x0072b2, 0x56b4e9, 0x009e73, 0xf0e442, 0xe69f00, 0xd55e00, 0x8ecae6, 0x219ebc, 0x023047,
+        0x0072b2, 0x56b4e9, 0x009e73, 0xf5c710, 0xe69f00, 0xd55e00, 0x8ecae6, 0x219ebc, 0x023047,
         0xffb703, 0xfb8500,
     ];
-    let pos = if count <= COLORS.len() {
+    let pos = if (2..6).contains(&count) {
+        (index * 5 / (count - 1)) as f64
+    } else if count <= COLORS.len() {
         index as f64
     } else {
         index as f64 * 10.0 / (count - 1) as f64

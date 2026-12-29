@@ -3,6 +3,8 @@
 //! itself runs off the UI thread. All science and pagination live in crates/.
 mod recents;
 mod remote;
+#[cfg(target_os = "linux")]
+mod renderer;
 
 use anyhow::{Context as _, Result, ensure};
 use remote::Remote;
@@ -142,6 +144,11 @@ fn main() -> Result<()> {
     let bridge: Bridge = Arc::new(Mutex::new(Some(Engine::local()?)));
     let app = tauri::Builder::default()
         .manage(bridge)
+        .setup(|_app| {
+            #[cfg(target_os = "linux")]
+            renderer::configure(_app)?;
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![rpc])
         .build(tauri::generate_context!())?;

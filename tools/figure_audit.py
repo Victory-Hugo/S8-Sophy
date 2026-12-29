@@ -30,9 +30,9 @@ LEGENDS = "none left right top top-left top-right bottom bottom-left bottom-righ
 WIDE = "W" * 80
 MANY = [f"p{i:02}" for i in range(12)]
 GROUPS = ("north & east", "south β", "west <3")
-PALETTE = "0072b2 56b4e9 009e73 f0e442 e69f00 d55e00 8ecae6 219ebc 023047 ffb703 fb8500".split()
-DIV = "5b53a4 456fb1 368cbb 4fa8af 69c3a5 8ad0a4 addda3 c9e99d e6f598 fefdbc fef0a6 fdc877 f88f52 e55848 bc2349 a20643".split()
-MONO = "0b0405 30203e 3e4d93 366b9f 3488a6 36a4ab 49c1ad 60ceac 84d8b0 c4e9cf def5e5".split()
+PALETTE = "0072b2 56b4e9 009e73 f5c710 e69f00 d55e00 8ecae6 219ebc 023047 ffb703 fb8500".split()
+DIV = "5b53a4 3f77b5 439bb5 64c0a6 8cd1a4 b5e1a2 daf09a f1f9a9 fefebd feeda1 fed683 fdb768 f99153 f36b43 df4e4b c52c4b a20643".split()
+MONO = "0b0405 251729 382a54 413f80 395d9c 357ba2 3497a9 3eb4ad 60ceac a9e1bd def5e5".split()
 DASH = ("none", "7 3", "2 3", "9 3 2 3")
 EMPTY = "No finite observations in this interval"
 NUMBER = r"[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?"
@@ -391,7 +391,9 @@ def expected_colors(case, layers):
             names.append(row["group"] or row["parameter"])
     distinct = list(dict.fromkeys(names))
     count = len(distinct)
-    return [("#"+PALETTE[i] if count <= 11 else ramp(PALETTE, i/(count-1)))
+    # Independently enumerated from tidyplots 0.4.0 downsample_vector().
+    keys = {2: [0, 5], 3: [0, 2, 5], 4: [0, 1, 3, 5], 5: [0, 1, 2, 3, 5]}.get(count, range(count))
+    return [("#"+PALETTE[keys[i]] if count <= 11 else ramp(PALETTE, i/(count-1)))
             for i in map(distinct.index, names)]
 
 
@@ -558,7 +560,7 @@ def geometry(case, panes, layers, colors):
             moved = 0
             for text, p in zip(texts, rows, strict=True):
                 a, b = coordinates(text, "x y")
-                ink = text.get("fill", parent[text].get("fill", "#19384e"))
+                ink = text.get("fill", parent[text].get("fill", "#000000"))
                 cx, cy = x(p["x"]), y(p["y"])
                 f = float(p["weight"])/peak
                 radius = .37*size*math.sqrt(f)
@@ -566,7 +568,7 @@ def geometry(case, panes, layers, colors):
                 check(abs(a-cx) < width/distinct_x/2 and abs(b-cy) < height/distinct_y/2,
                       "bubble label outside cell")
                 moved += int(distance > radius and f > 0)
-                background = ramp(MONO, f) if distance < radius else "#f7fafb"
+                background = ramp(MONO, f) if distance < radius else "#ffffff"
                 ratios.append(contrast(ink, background))
             stats["minimum_contrast"] = min(ratios)
             check(min(ratios) >= 4.5, f"bubble label contrast {min(ratios):.3f}")
@@ -625,6 +627,7 @@ def text_polygon(el, parents, fallback):
         if "transform" in el.attrib:
             check(el.get("transform").startswith("rotate("), "unknown text transform")
             angle, u, v = map(float, re.findall(NUMBER, el.get("transform")))
+            check(angle in (-90, 0, 90), f"oblique label angle {angle}")
             c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
             shape = tuple((u+(i-u)*c-(j-v)*s, v+(i-u)*s+(j-v)*c) for i, j in shape)
     return shape
@@ -652,6 +655,19 @@ def layout(root, case, layers, font):
                       g.get("clip-path") == f"url(#{clip.get('id')})"]
         panes.append((bounds, container))
     check(len(panes)*2 == len(case.axis), "wrong number of viewports")
+    check(root.find("rect").get("fill") == "white", "non-white paper")
+    frames = [g for g in root.iter("g") if g.get("class") == "tidy-axes"]
+    for frame, ((x, y, w, h), _) in zip(frames, panes, strict=True):
+        axes, *ticks = frame.findall("path")
+        check(axes.get("fill") == "none" and re.fullmatch(r"M[^V]+V[^H]+H[^H]+", axes.get("d")),
+              "expected an unfilled L-shaped pair of axes")
+        check(all(abs(a-b) < 1e-6 for a, b in zip(map(float, re.findall(NUMBER, axes.get("d"))),
+                                                  [x, y, y+h, x+w], strict=True)), "axes outside plot")
+        check(all(e.get("stroke") == "#000000" and e.get("stroke-width") == ".709"
+                  for e in [axes, *ticks]), "inconsistent axis or tick ink")
+        check(any(t.get("d").endswith("v4") for t in ticks)
+              and any(t.get("d").endswith("h-4") for t in ticks)
+              and all(t.get("d").endswith(("v4", "h-4")) for t in ticks), "missing outward ticks")
     inside = {item for _, g in panes for item in g.iter()}
     labels = [el for el in root.iter("text") if el not in inside and el.text]
     check(root.findtext("title") == labels[0].text == case.title, "incorrect or missing title")

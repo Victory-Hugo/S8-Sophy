@@ -273,7 +273,10 @@ describe("presentation", () => {
     expect(t("Monitor")).toBe("Monitor")
   })
   it("uses the publication color order and interpolates after eleven groups", () => {
-    expect(palette(2)).toEqual(["#0072b2", "#56b4e9"])
+    expect(palette(2)).toEqual(["#0072b2", "#d55e00"])
+    expect(palette(3)).toEqual(["#0072b2", "#009e73", "#d55e00"])
+    expect(palette(4)).toEqual(["#0072b2", "#56b4e9", "#f5c710", "#d55e00"])
+    expect(palette(5)).toEqual(["#0072b2", "#56b4e9", "#009e73", "#f5c710", "#d55e00"])
     expect(palette(7)[6]).toBe("#8ecae6")
     expect(palette(21).filter((_, i) => i % 2 === 0)).toEqual(palette(11))
   })

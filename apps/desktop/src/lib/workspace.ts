@@ -25,6 +25,14 @@ export interface Source {
 }
 export interface Workspace {
   detail?: boolean
+  tracerTab?: "estimates" | "marginal" | "joint" | "trace"
+  tracerOffset?: number
+  tracerCombined?: boolean
+  tracerCleared?: boolean
+  tracerLayout?: Record<string, number | string | boolean>
+  tracerRange?: [string, string]
+  toolOutput?: string
+  toolLayout?: Record<string, string | number | boolean>
   version: 1
   name: string
   screen: Screen
@@ -141,6 +149,9 @@ export function makeTask(w: Workspace, catalog: Catalog): Task {
   if (plot) options.panel = plot
   delete options.workspace
   delete options["workspace-index"]
+  delete options["workspace-range"]
+  delete options["workspace-columns"]
+  delete options["pool-marginals"]
   if (a === "monitor" && w.monitorKind === "logs" && !options["curve-every"] && !options["curve-points"])
     options["curve-points"] = "32"
   if (a === "combine") {
@@ -185,4 +196,75 @@ export function columnTask(task: Task): Task {
   const options: Options = {}
   for (const key of keys) if (task.options[key]) options[key] = task.options[key]
   return { ...task, options, columns: [], burnin: null, chain_burnin: {}, thin: 1 }
+}
+
+// One logical selection follows the user across the four tabs. The renderer
+// asks only for the current plot page and never reduces the statistical input.
+export function tracerTask(w: Workspace, source: Task, plotWidth: number, publication = false): Task {
+  const tab = w.tracerTab ?? "estimates"
+  const diagnostic = tab === "joint"
+  const compare = tab === "estimates" && w.selected.length > 1
+  const slice = diagnostic ? 16 : 8
+  const offset = Math.max(0, Math.min(w.tracerOffset ?? 0, w.selected.length - (diagnostic ? 3 : 1)))
+  const task = {
+    ...source,
+    options: { ...source.options },
+    columns: compare || publication ? w.selected : w.selected.slice(offset, offset + slice),
+  }
+  const { options, columns } = task
+  for (const key of [
+    "tag",
+    "combined",
+    "independent",
+    "short",
+    "oneline",
+    "marginal",
+    "fields",
+    "diagnostic-step",
+    "column-batch",
+  ])
+    delete options[key]
+  if (options.rename) {
+    const active = new Set(columns)
+    const entries = options.rename.split(",").filter((item) => active.has(item.split("=")[0]))
+    if (entries.length && !(columns.length > 1 && tab === "trace")) options.rename = entries.join(",")
+    else delete options.rename
+  }
+  options.panel =
+    tab === "marginal"
+      ? ["density", "histogram", "violin", "box"].includes(w.distribution)
+        ? w.distribution
+        : "density"
+      : diagnostic
+        ? columns.length > 2
+          ? "correlation"
+          : "joint"
+        : compare
+          ? "estimates"
+          : "trace"
+  if (tab === "marginal" || compare) {
+    if (
+      w.tracerCombined !== false &&
+      task.inputs.length > 1 &&
+      ["density", "histogram", "violin", "box", "kde", "estimates", "interval"].includes(options.panel)
+    )
+      options["pool-marginals"] = "true"
+  } else if (diagnostic) {
+    options.independent = "true"
+    delete options["common-prefix"]
+  } else if (!publication) {
+    options.workspace = "true"
+    if (columns.length > 1) options["workspace-columns"] = "true"
+    if (tab === "trace" && w.tracerRange) options["workspace-range"] = w.tracerRange.join("..")
+    // Estimates displays the full posterior density but no trace plot. Retain
+    // a minimal trace envelope in its JSON snapshot. Trace re-buckets in Rust.
+    const width = tab === "trace" ? Math.round(plotWidth) : 4
+    options["preview-width"] = String(
+      Math.max(
+        4,
+        Math.min(2048, width, Math.floor(45000 / Math.max(1, task.inputs.length * columns.length))),
+      ),
+    )
+  }
+  return task
 }

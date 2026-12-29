@@ -515,3 +515,170 @@ fn exact_burnin_threshold_and_memory_limited_index() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+fn cached(r: &Request, cache: &sophy_trace::PreviewCache) -> anyhow::Result<(Value, bool)> {
+    let ctx = Context {
+        timeline: Some(Default::default()),
+        ..Default::default()
+    };
+    let mut bytes = vec![];
+    sophy_trace::run_with_cache(r, &ctx, &mut bytes, Some(cache))?;
+    let hit = ctx
+        .timeline
+        .unwrap()
+        .events()
+        .iter()
+        .any(|(label, _)| *label == "trace_cache_hit");
+    Ok((serde_json::from_slice(&bytes)?, hit))
+}
+
+#[test]
+fn projected_columns_are_exact_and_scoped_to_the_selected_input_version() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("a.log");
+    let q = d.path().join("b.log");
+    write(
+        &p,
+        "state\tx\ty\n0\t1.5\t10.0\n5\t2.5\t25.0\n10\t3.5\t30.0\n15\t4.5\t65.0\n",
+    )?;
+    write(
+        &q,
+        "state\tx\ty\n0\t4.5\t15.0\n5\t5.5\t45.0\n10\t3.0\t55.0\n15\t7.0\t75.0\n",
+    )?;
+    let mut r = workspace(vec![p.clone(), q]);
+    r.burnin = Some(Burnin::Samples(1));
+    let mut idx = index(&r);
+    idx.columns.push("y".into());
+    let cache = Default::default();
+    let (rows, hit) = cached(&idx, &cache)?;
+    assert!(!hit);
+    for (i, name) in ["x", "y"].iter().enumerate() {
+        r.columns = vec![name.to_string()];
+        let (snapshot, hit) = cached(&r, &cache)?;
+        assert!(hit);
+        assert_eq!(snapshot, run(&r)?);
+        for k in ["mean", "median", "sd", "mcse", "hpd95", "ess", "count"] {
+            assert_eq!(snapshot[0]["workspace"]["summary"][k], rows[i][k], "{k}");
+            for chain in 0..2 {
+                assert_eq!(snapshot[chain][k], rows[i]["chains"][chain][k], "{k}");
+            }
+        }
+        let mut panel = r.clone();
+        panel.options.remove("workspace");
+        panel.options.insert("panel".into(), "density".into());
+        let (display, hit) = cached(&panel, &cache)?;
+        assert!(hit);
+        assert_eq!(display, run(&panel)?);
+    }
+    let fresh = Default::default();
+    assert!(!cached(&r, &fresh)?.1);
+    for (key, value) in [
+        ("filter", "x=2.5..7.0"),
+        ("until-state", "10"),
+        ("types", "y=real"),
+    ] {
+        let mut modified = r.clone();
+        modified.options.insert(key.into(), value.into());
+        if let Ok(expected) = run(&modified) {
+            let (actual, hit) = cached(&modified, &cache)?;
+            assert!(!hit);
+            assert_eq!(actual, expected);
+        } else {
+            assert!(cached(&modified, &cache).is_err());
+        }
+    }
+    let mut other = r.clone();
+    other.thin = 2;
+    assert!(!cached(&other, &cache)?.1);
+    other = r.clone();
+    other.chain_burnin.insert(2, Burnin::Samples(2));
+    assert!(!cached(&other, &cache)?.1);
+    other = r.clone();
+    other.inputs.reverse();
+    assert!(!cached(&other, &cache)?.1);
+    let old = run(&r)?;
+    let next = d.path().join("replacement");
+    write(
+        &next,
+        "state\tx\ty\n0\t1.5\t10.0\n5\t2.5\t95.0\n10\t3.5\t30.0\n15\t4.5\t65.0\n",
+    )?;
+    std::fs::remove_file(&p)?;
+    std::fs::rename(&next, &p)?;
+    let (current, hit) = cached(&r, &cache)?;
+    assert!(!hit);
+    assert_ne!(old, current);
+    assert_eq!(current, run(&r)?);
+    Ok(())
+}
+
+#[test]
+fn zoom_projects_again_from_exact_states_and_omits_no_selected_spike() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let file = d.path().join("d.log");
+    let base = 1_i128 << 99;
+    let mut data = String::from("state\tx\ty\n");
+    for i in 0..1200 {
+        let value = match i {
+            50 => 1e6,
+            101 => -500.,
+            103 => 350.,
+            _ => 1.0,
+        };
+        data.push_str(&format!("{}\t{value:.2}\t{:.2}\n", base + i, -value));
+    }
+    write(&file, data)?;
+    let mut r = workspace(vec![file.clone(), file]);
+    let full = run(&r)?;
+    r.columns.push("y".into());
+    r.options.insert("workspace-columns".into(), "true".into());
+    r.options.insert(
+        "workspace-range".into(),
+        format!("{}..{}", base + 100, base + 104),
+    );
+    let zoom = run(&r)?;
+    assert_eq!(zoom.as_array().unwrap().len(), 4);
+    assert_eq!(
+        zoom[0]["workspace"]["summary"],
+        full[0]["workspace"]["summary"]
+    );
+    for (i, row) in zoom.as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["chain"], i % 2 + 1);
+        assert_eq!(row["column"], if i < 2 { "x" } else { "y" });
+        let view = &row["workspace"];
+        assert_eq!(view["state_min"], base.to_string());
+        assert_eq!(view["state_max"], (base + 1199).to_string());
+        let points = view["segments"][0].as_array().unwrap();
+        assert_eq!(points.len(), 5);
+        assert_eq!(points[1][1], if i < 2 { -500. } else { 500. });
+        assert_eq!(points[3][1], if i < 2 { 350. } else { -350. });
+        assert_eq!(row["retained"], 1200);
+    }
+    r.options.insert("workspace-range".into(), "5..3".into());
+    assert!(run(&r).is_err());
+    Ok(())
+}
+
+#[test]
+fn complete_correlation_cells_keep_undefined_separate_from_zero() -> anyhow::Result<()> {
+    let d = tempfile::tempdir()?;
+    let path = d.path().join("c.log");
+    let mut data = String::from("state\tx\ty\tz\n");
+    for i in 0..200 {
+        data.push_str(&format!("{i}\t{i}.0\t-{}.0\t4.0\n", i + 1));
+    }
+    write(&path, data)?;
+    let mut r = workspace(vec![path.clone(), path]);
+    r.columns = vec!["x".into(), "y".into(), "z".into()];
+    r.options.remove("workspace");
+    r.options.insert("independent".into(), "true".into());
+    r.options.insert("panel".into(), "correlation".into());
+    let rows = run(&r)?;
+    for i in 0..2 {
+        let points = &rows[0]["preview"][i]["points"];
+        assert_eq!(points.as_array().unwrap().len(), 9);
+        assert_eq!(rows[0]["layers"][i]["x_labels"], json!(["x", "y", "z"]));
+        assert!((points[1][1].as_f64().unwrap() + 1.).abs() < 1e-12);
+        assert_eq!(points[2], json!([2, null]));
+    }
+    Ok(())
+}

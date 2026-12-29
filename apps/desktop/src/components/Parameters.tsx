@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Check, Search, X } from "lucide-react"
 import { Input } from "./ui/input"
-import { change, useApp } from "@/lib/store"
+import { change, useApp, useToolView } from "@/lib/store"
 import { action, amendOption } from "@/lib/workspace"
 import { useColumns } from "@/lib/hooks"
 import { ColumnStatus } from "./ColumnStatus"
@@ -10,8 +10,8 @@ import { number } from "@/lib/format"
 import { IconButton, Stepper } from "./Common"
 
 export function Parameters() {
-  const [search, setSearch] = useState("")
-  const [offset, setOffset] = useState(0)
+  const [search, setSearch] = useToolView("parameterSearch", "")
+  const [offset, setOffset] = useToolView("parameterOffset", 0)
   const query = useColumns(search, offset)
   const { names, total, pageSize, delphy, loading, token, status } = query
   const queued = useRef<{ token: symbol; multiple: boolean } | null>(null)

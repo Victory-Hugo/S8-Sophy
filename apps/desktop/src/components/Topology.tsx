@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react"
+import { useToolView } from "@/lib/store"
+import { useMemo } from "react"
 import { Chart, type Series } from "./Chart"
 import { useCladePins } from "./Clades"
 import { DataTable, Metrics, Inspect } from "./Table"
@@ -15,10 +16,10 @@ interface Props {
 }
 
 export function TreeTrace({ report, dark, id, reset }: Props) {
-  const [tab, setTab] = useState("chains")
-  const [chosen, setChosen] = useState("")
-  const [metric, setMetric] = useState("symmetric_rf")
-  const [settings, setSettings] = useState(false)
+  const [tab, setTab] = useToolView("Topology.tab", "chains")
+  const [chosen, setChosen] = useToolView("Topology.chosen", "")
+  const [metric, setMetric] = useToolView("Topology.metric", "symmetric_rf")
+  const [settings, setSettings] = useToolView("Topology.settings", false)
   const pins = useCladePins(true)
   const offset = useApp((s) => (s.result?.slices?.length ? s.result.offset : 0))
   const chains = useMemo(() => rows(report.chains), [report])

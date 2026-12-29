@@ -53,8 +53,18 @@ function send(request) {
     assert.ok(value, "worker stopped")
     const result = JSON.parse(value)
     if (result.ok && request.op === "start" && request.task.action === "trace")
-      for (const name of ["workspace", "workspace-index"])
-        if (request.task.options?.[name] === "true")
+      for (const name of [
+        "workspace",
+        "workspace-index",
+        "workspace-columns",
+        "workspace-range",
+        "pool-marginals",
+      ])
+        if (
+          name === "workspace-range"
+            ? /^-?\d+\.\.-?\d+$/.test(request.task.options?.[name])
+            : request.task.options?.[name] === "true"
+        )
           check.workspaceRequests.push({
             name,
             channel: request.channel ?? 0,
@@ -153,7 +163,23 @@ await page.route("**/*", async (route) => {
   await route.fulfill({ path })
 })
 const click = (name) => page.getByRole("button", { name, exact: true }).click()
-const nav = (name) => page.getByRole("navigation").getByRole("button", { name, exact: true }).click()
+const nav = async (name) => {
+  if (name === "Distributions" || name === "Diagnostics") {
+    await nav("Traces")
+    if (await page.getByRole("button", { name: "Interactive result", exact: true }).count())
+      await click("Interactive result")
+    await page.getByLabel("Advanced analysis", { exact: true }).selectOption(name)
+  } else {
+    await page
+      .locator(name === "Dashboard" ? ".sp-brand[data-screen=Dashboard]" : "nav [data-screen=" + name + "]")
+      .click()
+  }
+  await page.locator(".sp-app[data-screen-active=" + name + "]").waitFor()
+}
+const traceTab = async (name) => {
+  await page.locator("[role=tab][data-tracer-tab=" + name + "]").click()
+  await page.locator("#trace[data-ready=true][data-tab=" + name + "]").waitFor()
+}
 const wait = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 7500 })
 const field = (name, value) =>
   wait(
@@ -280,19 +306,22 @@ const controls = async (a, includeOutputs = true) => {
   await dialog.waitFor()
   for (const key of await names(dialog)) found.add(key)
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
-  if (hidden) await click("Close properties")
+  if (hidden) await click("Toggle properties")
   if (includeOutputs) {
     await page.getByRole("banner").getByRole("button", { name: "Export", exact: true }).click()
     await dialog.waitFor()
     for (const key of await names(dialog)) found.add(key)
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
   }
-  // Verify the two workspace-managed options through accepted requests
-  // on the analysis and index channels. Users trigger both by selecting a column.
+  // Verify workspace-managed options through accepted requests on both
+  // channels. None should be editable as an arbitrary text field.
   if (a === "trace") {
     for (const [name, channel] of [
       ["workspace", 0],
       ["workspace-index", 1],
+      ["workspace-columns", 0],
+      ["workspace-range", 0],
+      ["pool-marginals", 0],
     ]) {
       assert.ok(
         check.workspaceRequests.some((r) => r.name === name && r.channel === channel && r.columns > 0),
@@ -311,6 +340,12 @@ try {
   await writeFile(join(project, second), emulatedLog(910))
   await page.goto("https://sophy.test")
   await page.getByText("Ready", { exact: true }).waitFor()
+  assert.deepEqual(
+    await page
+      .locator("nav [data-screen]")
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label"))),
+    ["LogCombiner", "Tracer", "TreeAnnotator", "LogAnalyzer", "Live Monitor", "Demography", "Settings"],
+  )
   await layout("dashboard-narrow", ".sp-home", 640, 560)
   const picker = page.getByRole("button", { name: "Project menu" })
   await picker.press("Enter")
@@ -376,6 +411,10 @@ try {
   assert.equal(await review.locator("article strong").first().getAttribute("title"), second)
   await click("Move file 1 earlier")
   await confirm(paths)
+  await page.locator("#trace[data-tab=estimates][data-ready=true]").waitFor()
+  assert.equal(await page.locator("#chart-traces").count(), 0)
+  await shot("default-estimates")
+  await traceTab("trace")
   const exactField = (key, value) =>
     page
       .locator('#rows [data-field="' + key + '"][data-value="' + value + '"]')
@@ -452,6 +491,29 @@ try {
   await click("Close properties")
   await compare(20)
   step("two chains and exact CLI statistics at different burn-ins")
+  await click("State range")
+  await page.getByLabel("First state", { exact: true }).fill("250000")
+  await page.getByLabel("Last state", { exact: true }).fill("550000")
+  await click("Zoom")
+  await page.locator("#trace[data-ready=true] [aria-label='Reset zoom']").waitFor()
+  await compare(20)
+  await click("Reset zoom")
+  const row = (name) => page.locator(".sp-param[data-column=" + name + "]")
+  await row("rootHeight").click()
+  await row("rate").click({ modifiers: ["Control"] })
+  await page.locator("#trace[data-ready=true] .tracer-multi").waitFor()
+  await shot("multiple-traces")
+  await traceTab("marginal")
+  await shot("multiple-marginals")
+  await traceTab("joint")
+  await shot("joint")
+  await traceTab("estimates")
+  await page.locator("#estimateComparison").waitFor()
+  await shot("comparison")
+  await row("numMuts").click()
+  await traceTab("trace")
+  await exactField("retained", 800)
+  step("shared Tracer selection across all four tabs and unchanged statistics after zoom")
   await click("Toggle properties")
   await page.getByLabel("Use equal chain prefixes").check()
   await click("Close properties")
@@ -476,6 +538,7 @@ try {
   await shot("vector")
   await click("Interactive result")
   await field("count", 800)
+  if (!(await page.getByTestId("inspector").isVisible())) await click("Toggle properties")
   await click("All options")
   await page.getByLabel("Filter options").fill("--common-prefix")
   await page.getByRole("dialog").getByText("--common-prefix").waitFor()
@@ -487,6 +550,19 @@ try {
   await click("Done")
   step("column selection, equal prefixes, chart and vector previews, options and replay config")
   await page.getByRole("banner").getByRole("button", { name: "Export", exact: true }).click()
+  const formatPicker = page.locator('select[aria-label="Primary format"]')
+  if (
+    await page.evaluate(() => CSS.supports("appearance:base-select") && CSS.supports("selector(select:open)"))
+  ) {
+    await formatPicker.click()
+    await page.locator('select[aria-label="Primary format"]:open').waitFor({ state: "attached" })
+    await page.keyboard.press("Escape")
+    await page.locator('select[aria-label="Primary format"]:open').waitFor({ state: "detached" })
+    await page.getByRole("dialog").waitFor()
+    await page.keyboard.press("Escape")
+    await page.getByRole("dialog").waitFor({ state: "hidden" })
+    await page.getByRole("banner").getByRole("button", { name: "Export", exact: true }).click()
+  }
   const before = hash(await readFile(join(project, input)))
   await page.getByLabel("Primary output", { exact: true }).fill(input)
   await click("Write files")
@@ -552,6 +628,9 @@ try {
   assert.ok((await model.getByRole("button", { name: "rootHeight", exact: true }).boundingBox()).height < 40)
   await shot("models")
   await click("Apply models")
+  // Model changes preserve the user's grid tab. Choose the model table
+  // explicitly before checking the new overlay metadata.
+  await switchView("History table", "-1")
   await field("model", "exponential")
   await field("model", "time-density")
   await field("unit", "probability/time")
@@ -580,6 +659,7 @@ try {
   await click("Reset support zoom")
   await click("Plot support")
   await controls("annotate")
+  await click("Advanced")
   await page.getByRole("switch", { name: "Fixed topology" }).click()
   await page.getByRole("alert").waitFor()
   await page.getByRole("switch", { name: "Fixed topology" }).click()
@@ -589,6 +669,7 @@ try {
   await page.getByRole("switch", { name: "External" }).click()
   await field("support", "0.6")
   step("fixed topology mismatch rejection and external recovery")
+  await click("Close properties")
   await switchView("Tree analysis", "treetrace")
   await table("Tree chain")
   await field("pairs", 10)
@@ -608,6 +689,12 @@ try {
   await controls("treetrace")
   step("combine preview, translated clade support and tree distances")
   await nav("Monitor")
+  // The empty monitor opened at startup is independent of the analysis tool.
+  await drop(paths)
+  await click("Details")
+  await page.locator(".param-name", {hasText:"rootHeight"}).click()
+  await page.getByRole("checkbox", {name:"Include rate",exact:true}).click()
+  await click("Live overview")
   const complete = (n) => page.locator('#live [data-complete="' + n + '"]').waitFor()
   await complete(1000)
   await page
@@ -793,6 +880,8 @@ try {
   await layout("settings", ".ice-preferences", 1360, 860)
   step("compute limits validation and keyboard submission in compact settings")
   await nav("Traces")
+  await row("numMuts").click()
+  await traceTab("trace")
   await requestDialog()
   assert.equal(JSON.parse(await page.getByTestId("request-json").inputValue()).threads, 1)
   await click("Done")
@@ -931,7 +1020,9 @@ try {
   )
   await writeFile(join(project, treeFile), trees)
   await drop([treeFile])
+  await click("Advanced")
   await page.getByRole("switch", { name: "Fixed topology" }).click()
+  await click("Close properties")
   await page.getByText("Fixed topology verified").waitFor()
   await field("total", 2)
   await shot("fixed")

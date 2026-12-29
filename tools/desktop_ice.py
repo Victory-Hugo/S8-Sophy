@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from desktop_controls import select,export
+from desktop_controls import trace_tab, verify_rail
 from desktop_driver import Native
 from pty_matrix import sha,write
 
@@ -83,7 +84,7 @@ def frame(app,name,report):
     size=app.eval("[innerWidth,innerHeight,devicePixelRatio,document.documentElement.scrollWidth,document.documentElement.scrollHeight]")
     print(name,size,flush=True)
     assert size[:3]==[1440,900,1] and size[3:]==[1440,900],size
-    assert app.eval("document.querySelectorAll('nav').length===1 && document.querySelectorAll('nav button').length===10")
+    verify_rail(app)
     assert app.eval("document.fonts.check('700 19px \"Sophy Inter\"')")
     bounds=geometry(app,name.endswith('-Detail')) if name.endswith(('-Trace','-Detail')) else None
     app.shot(name)
@@ -109,6 +110,7 @@ def add(app,items):
 
 
 def wait_ready(app,n=4):
+    trace_tab(app)
     app.wait(f"""!document.querySelector('[role=dialog]') &&
         document.querySelectorAll('#rows tr').length==={n} &&
         document.querySelector('#traces svg') &&
@@ -226,7 +228,7 @@ def exercise(app,args,d,rec):
     app.do('/window/rect',dict(width=1440,height=900))
     app.wait('innerWidth===1440 && innerHeight===900')
     if not args.trace_only:
-        app.click('nav [aria-label="Monitor"]')
+        app.click('nav [data-screen=Monitor]')
         app.wait("document.querySelector('#live .sp-history svg') && document.querySelector('#live [data-generation]')",20)
         for mode in ['dark','light']:
             theme(app,mode)

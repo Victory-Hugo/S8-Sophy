@@ -221,6 +221,7 @@ impl<'a> Layer<'a> {
     fn metadata(&self) -> Value {
         json!({"chain":self.chain,"label":self.label,"kind":self.kind,"column":self.parameter,"group":self.group,
         "count":self.total,"points":self.data.len(),"preview_count":self.preview_count,
+        "x_labels":self.x_labels,"y_labels":self.y_labels,
         "source_chains":self.source.iter().map(|v|v.f.chain).collect::<Vec<_>>(),"width":self.width,"bandwidth":self.bandwidth,"relative":self.relative,
         "summary":self.bounds,"cutoff":self.cutoff,"unit":self.unit,
         "state_origin":if let Data::Trace{origin,..}=&self.data{Some(origin.to_string())}else{None}})
@@ -275,7 +276,19 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
     let width = r.opt("preview-width").unwrap_or("320").parse::<usize>()?;
     ensure!(width >= 4, "preview-width must be at least four");
     let count = layers.len().clamp(1, 64);
-    let mut limit = width.min(1600 / count);
+    // Each independent density, histogram or joint layer needs usable
+    // resolution. At 64 layers the default histogram still fits in full.
+    let budget = if layers.iter().any(|l| {
+        matches!(
+            l.kind,
+            "kde" | "violin" | "histogram" | "bar" | "scatter" | "bubble"
+        )
+    }) {
+        16384
+    } else {
+        1600
+    };
+    let mut limit = width.min(budget / count);
     if let Some(number) = r.opt("sample") {
         let n = number.parse::<usize>()?;
         ensure!(n >= 4, "sample must be at least four");
@@ -286,6 +299,21 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
     }
     let mut previews = vec![];
     for layer in layers.iter().take(count) {
+        // A correlation cell carries a coefficient, not the point's y coordinate.
+        // Missing coefficients (constant or disjoint series) stay null. Keep
+        // all cells of every 16-column screen including multi-chain views.
+        if layer.kind == "correlation" {
+            let stride = layer.data.len().div_ceil(32768 / count).max(1);
+            let points: Vec<_> = layer
+                .data
+                .iter()
+                .enumerate()
+                .step_by(stride)
+                .map(|(i, d)| (i, d.weight))
+                .collect();
+            previews.push(json!({"label":layer.label,"points":points}));
+            continue;
+        }
         let points = if let Some(n) = layer.preview_count {
             let stride = (layer.data.len() / n).max(1);
             sampled(layer.data.iter().step_by(stride).take(n), n, limit)

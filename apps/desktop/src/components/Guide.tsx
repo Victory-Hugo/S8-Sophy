@@ -46,9 +46,9 @@ export function Guide() {
             </p>
             <h3>Tracer</h3>
             <p>
-              Select chains in Trace Files or choose Combined. Adjust Burn-in per file. In Traces, drag across
-              parameter names and release to update the analysis. Estimates opens first. Use Detail for more
-              statistics.
+              Select chains in Trace Files or choose Combined. Click a Burn-in value to edit a single chain.
+              Choose Custom or per chain… for sample or state cutoffs. In Traces, drag across parameter names
+              and release to update the analysis. Estimates opens first. Use Detail for more statistics.
             </p>
             <p>
               Compare distributions in Marginal Density. Select two or more parameters for Joint-Marginal. In
@@ -68,8 +68,8 @@ export function Guide() {
             </p>
             <h3>Live Monitor</h3>
             <p>
-              Pause freezes the display while sampling continues. Add task pins up to two additional monitors.
-              Details opens chain status and history options.
+              Use Pause updates to freeze the display while sampling continues. Add task pins up to two
+              additional monitors. Details opens chain status and history options.
             </p>
           </div>
           <div>

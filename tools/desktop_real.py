@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from desktop_controls import export, select
+from desktop_controls import trace_tab, verify_rail
 from desktop_driver import Native
 import io_audit
 from pty_matrix import Terminal, sha, write
@@ -59,6 +60,7 @@ def add(app, inputs):
     app.wait("[...document.querySelectorAll('button')].some(b=>b.textContent==='Import files' && !b.disabled)", 30)
     app.button('Import files')
     app.wait("!document.querySelector('[role=dialog]')")
+    trace_tab(app)
     ready(app, len(inputs))
     if app.eval("document.querySelector('#detail').getAttribute('aria-expanded')") != 'true':
         app.click('#detail')
@@ -318,7 +320,7 @@ def compare(app, args, folder, inputs, column, profile, burn, *, public=False, e
     folder.mkdir()
     ready(app, len(inputs))
     pressed = "#parameterList [aria-pressed=true]"
-    app.wait(f"document.querySelector('{pressed}')?.title.includes('classic positive-sequence ESS')", 45)
+    app.wait(f"document.querySelector('{pressed} .sp-param-value')?.title.includes('classic positive-sequence ESS')", 45)
     assert app.eval(f"document.querySelector('{pressed}').dataset.column") == column
     score = app.eval(f"document.querySelector('{pressed} .sp-param-value').dataset.ess??null")
     ui = capture(app)

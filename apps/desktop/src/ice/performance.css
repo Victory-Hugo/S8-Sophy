@@ -1,0 +1,32 @@
+/* Keep the kit's glacier, ink wash, translucent gradients and rim light.
+   Full-window filters invalidate large surfaces on software WebKit every
+   time one row changes. Glass is a static material on analysis surfaces. */
+.sp-app[data-screen-active] {
+  --sp-shadow: 0 1px 2px rgb(4 28 33 / 8%);
+}
+.sp-app[data-screen-active]::before {
+  filter: none;
+}
+.sp-app[data-screen-active] :is(.sp-rail, .sp-card, .sp-import) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 1px var(--sp-shine);
+}
+.sp-app[data-screen-active] :is(.sp-btn, .sp-icon-btn, .sp-pick) {
+  box-shadow: inset 0 1px var(--sp-shine);
+}
+.sp-app[data-screen-active="Traces"] {
+  --sp-change: 0ms;
+  --sp-expand: 0ms;
+}
+.sp-app[data-screen-active="Traces"] :is(.sp-param, .sp-chart, .sp-grip, .sp-more, .sp-params) {
+  transition: none;
+}
+.sp-app[data-screen-active="Traces"] #parameterList {
+  isolation: isolate;
+  contain: layout paint;
+  background-color: color-mix(in srgb, var(--sp-paper) 56%, transparent);
+}
+.sp-app[data-screen-active] footer[role="status"] {
+  contain: layout paint;
+}

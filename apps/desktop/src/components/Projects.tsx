@@ -1,4 +1,5 @@
 import { rememberProject } from "../lib/recents"
+import { resetTracerUI } from "@/ice/TraceLayout"
 import { useRef, useState } from "react"
 import { FolderOpen, Globe2, HardDrive, LoaderCircle, Save, Server, Unplug } from "lucide-react"
 import { Button } from "./ui/button"
@@ -14,7 +15,7 @@ import {
 import { DialogError, PathField } from "./Options"
 import { Field } from "./Common"
 import { engine } from "@/lib/engine"
-import { change, get, retireSession, stop, update, useApp } from "@/lib/store"
+import { change, clearPreviews, get, retireSession, stop, update, useApp, type ToolStates } from "@/lib/store"
 import { focusWatch } from "@/lib/followers"
 import { openProject } from "@/lib/project"
 import { initial, type Theme, type Workspace } from "@/lib/workspace"
@@ -35,19 +36,24 @@ export function ProjectDialog() {
     try {
       if (save) {
         const workspace = { ...w, name }
-        const { nav, rail, inspector, publication } = get()
-        await engine.save(path, { host, workspace, layout: { nav, rail, inspector, publication } })
+        const { nav, rail, inspector, publication, tools } = get()
+        await engine.save(path, { host, workspace, tools, layout: { nav, rail, inspector, publication } })
         const message = await rememberProject({ path })
         update({ w: workspace, notice: message || "Project saved", modal: null, relocating: undefined })
       } else {
         const restored = create
-          ? { w: { ...initial, name, theme: w.theme, resources: w.resources }, layout: undefined }
+          ? { w: { ...initial, name, theme: w.theme, resources: w.resources }, tools: {}, layout: undefined }
           : openProject(await engine.open(path), catalog, host)
         const message = create ? "" : await rememberProject({ path, id: relocating })
         focusWatch()
         stop()
+        clearPreviews()
+        resetTracerUI()
         update((s) => ({
           w: restored.w,
+          tools: restored.tools ?? {},
+          inspector: false,
+          rail: true,
           error: "",
           notice: message,
           relocating: undefined,
@@ -121,7 +127,7 @@ export function ProjectDialog() {
 
 // Never resolve a local path against a remote home, or vice versa. Switching
 // engines parks the old workspace in memory. Project I/O always remains local.
-const parked = new Map<string, Workspace>()
+const parked = new Map<string, { w: Workspace; tools: ToolStates }>()
 function Connection() {
   const { host, modal } = useApp()
   const [target, setTarget] = useState("")
@@ -159,11 +165,16 @@ function Connection() {
         }
       }
       const { w } = get()
-      parked.set(host, w)
-      const workspace = { ...(parked.get(next) ?? initial), theme: w.theme, screen: "Settings" as const }
+      parked.set(host, { w, tools: get().tools })
+      resetTracerUI()
+      const workspace = { ...(parked.get(next)?.w ?? initial), theme: w.theme, screen: "Settings" as const }
       update({
         host: next,
         w: workspace,
+        tools: parked.get(next)?.tools ?? {},
+        reload: get().reload + 1,
+        rail: true,
+        inspector: false,
         catalog,
         error: "",
         notice: host ? "Disconnected" : "Connected",

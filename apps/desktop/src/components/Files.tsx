@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useToolView } from "@/lib/store"
 import { Download } from "lucide-react"
 import { Button } from "./ui/button"
 import { DataTable, Metrics, Warnings } from "./Table"
@@ -7,7 +7,7 @@ import { update } from "@/lib/store"
 
 export function MergeReport({ report }: { report: Row }) {
   const chains = rows(report.chains)
-  const [mappings, setMappings] = useState(false)
+  const [mappings, setMappings] = useToolView("Files.mappings", false)
   const tree = report.kind === "tree"
   return (
     <>

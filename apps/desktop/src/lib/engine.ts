@@ -101,6 +101,7 @@ export const engine = {
   columnsCancel: (id: number) => rpc<{ cancelled: true }>("columns_cancel", { id }),
   start: (task: Task, mode: Mode) => rpc<{ id: number }>("start", { task, mode }),
   poll: (id: number) => rpc<Job>("poll", { id }),
+  recall: (id: number) => rpc<{ id: number }>("recall", { id }),
   page: (id: number, index: number) => rpc<Page>("page", { id, index }),
   cancel: (id: number) => rpc<{ cancelled: true }>("cancel", { id }),
   snapshot: (id: number, output: string, generation: number) =>

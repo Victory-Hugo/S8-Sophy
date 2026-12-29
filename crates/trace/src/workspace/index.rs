@@ -1,4 +1,4 @@
-//! Exact parameter-list ESS, one bounded projection at a time.
+//! Exact parameter-list summaries, one bounded projection at a time.
 use super::{Axis, ess_method, unavailable};
 use crate::{batch, data, stats};
 use anyhow::{Result, ensure};
@@ -30,18 +30,28 @@ fn names(path: &Path, r: &Request, ctx: &Context) -> Result<Vec<String>> {
     Ok(decoder.names()[1..].to_vec())
 }
 
-fn projection(r: &Request, ctx: &Context) -> Result<Vec<Value>> {
-    let mut frames = super::load(r, ctx)?;
+fn projection(
+    r: &Request,
+    ctx: &Context,
+    cache: Option<&crate::PreviewCache>,
+) -> Result<Vec<Value>> {
+    let mut frames = super::load(r, ctx, cache)?;
     let axes: Vec<_> = frames
         .iter_mut()
         .map(|f| Axis::prepare(f, r.thin, ctx))
         .collect::<Result<_>>()?;
+    let mut remaining = r
+        .memory_limit
+        .saturating_sub(frames.iter().map(data::Frame::memory).sum::<u64>());
     let mut output = Vec::new();
     for (i, name) in r.columns.iter().enumerate() {
         let mut count = 0;
         let mut ess: Option<f64> = Some(0.);
         let mut reason = None;
         let mut kind = None;
+        let mut chains = vec![];
+        let mut series = vec![];
+        let mut categorical = false;
         for (frame, axis) in frames.iter().zip(&axes) {
             ctx.check()?;
             let c = &frame.columns[i];
@@ -63,28 +73,77 @@ fn projection(r: &Request, ctx: &Context) -> Result<Vec<Value>> {
                 }
             }
             let mut why = unavailable(c, valid, values.len(), axis);
-            if why.is_none() && ess.is_some() {
-                let estimate = stats::classic_ess(values, frame.sample_step as f64, r.compat, ctx)?;
-                if let Some(e) = estimate {
-                    ess = ess.map(|sum| sum + e);
-                } else {
-                    why = Some(super::undefined(values));
-                }
+            series.push(values);
+            categorical |= c.categorical() && !c.absent() && valid != 0;
+            let summary = if valid > 0 && !c.categorical() {
+                ensure!(
+                    (valid as u128) * 16 <= remaining as u128,
+                    "insufficient memory budget for parameter sort"
+                );
+                let clean = c.clean(frame.start);
+                Some(
+                    stats::analyze_selected(
+                        &clean,
+                        frame.sample_step as f64,
+                        r.compat,
+                        0,
+                        ctx,
+                        !axis.interrupted && valid == values.len(),
+                    )?
+                    .0,
+                )
+            } else {
+                None
+            };
+            let estimate = summary.as_ref().and_then(|s| s.ess);
+            if why.is_none() && estimate.is_none() {
+                why = Some(super::undefined(values))
             }
+            let effective = estimate.filter(|_| why.is_none());
+            ess = ess.zip(effective).map(|(s, e)| s + e);
             if let Some(why) = why {
-                ess = None;
                 reason.get_or_insert_with(|| format!("chain {}: {why}", frame.chain));
             }
+            let burnin = match frame.burn {
+                sophy_model::Burnin::States(k) if k.unsigned_abs() > 9_007_199_254_740_991 => {
+                    json!({"states":k.to_string()})
+                }
+                other => serde_json::to_value(other)?,
+            };
+            let p = summary.as_ref();
+            chains.push(json!({
+                "chain":frame.chain,"raw_last_state":frame.raw_last.to_string(), "raw_count":frame.raw_count,
+                "retained":frame.rows(),"burnin":burnin,"removed":frame.burn_count,
+                "count":valid, "mean":p.map(|s|s.mean),"median":p.map(|s|s.median),
+                "sd":p.map(|s|s.sd),"mcse":p.and_then(|s|s.mcse),
+                "hpd95":p.map(|s|s.hpd95), "ess":effective,"ess_reason":why,
+            }));
         }
-        output.push(json!({
+        let description = super::describe(&series, &chains, count, categorical, r, remaining)?;
+        let mut row = json!({
             "column":name, "kind":kind.unwrap_or(frames[0].columns[i].kind),
-            "count":count, "ess":ess, "ess_method":ess_method(r, true), "ess_reason":reason
-        }));
+            "count":count, "ess":ess, "ess_method":ess_method(r,true), "ess_reason":reason, "chains":chains
+        });
+        row.as_object_mut().unwrap().extend(
+            serde_json::to_value(description)?
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        remaining = remaining
+            .checked_sub(3072 + 2304 * frames.len() as u64)
+            .ok_or_else(|| anyhow::anyhow!("parameter list exceeds memory budget"))?;
+        output.push(row);
     }
     Ok(output)
 }
 
-pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
+pub(super) fn run(
+    r: &Request,
+    ctx: &Context,
+    w: &mut dyn Write,
+    cache: Option<&crate::PreviewCache>,
+) -> Result<()> {
     let paths = data::paths(r)?;
     let before = batch::signature(&paths)?;
     let columns = names(&paths[0], r, ctx)?;
@@ -117,9 +176,9 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
                 request.options.insert("types".into(), selected.join(","));
             }
         }
-        let rows = match projection(&request, ctx) {
+        let rows = match projection(&request, ctx, cache) {
             Err(e)
-                if batch > 1
+                if end - done > 1
                     && e.chain()
                         .any(|cause| cause.to_string().contains("memory budget")) =>
             {

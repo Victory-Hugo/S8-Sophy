@@ -137,6 +137,10 @@ impl Plot {
                     run += 1;
                 }
                 missing = false;
+                if !(lo..=hi).contains(&f.states[i]) {
+                    run += 1;
+                    continue;
+                }
                 let p = Point { i, run, y };
                 let x = bucket(f.states[i].abs_diff(lo), span, width);
                 let [_, low, high, last] = pixels[x].get_or_insert([p; 4]);

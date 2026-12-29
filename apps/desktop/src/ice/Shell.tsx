@@ -195,7 +195,7 @@ export function useAppearance() {
 export function useDividers(root: RefObject<HTMLDivElement | null>, active: boolean) {
   const api = useRef<SophyPanelController | null>(null)
   useLayoutEffect(() => {
-    if (!active || !root.current) return
+    if (!active || !root.current?.querySelector(".sp-grip[data-split]")) return
     let storage: Storage | undefined
     try {
       storage = window.localStorage

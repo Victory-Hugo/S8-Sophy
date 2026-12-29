@@ -1,10 +1,10 @@
-// Discrete palettes 1 and 2, in the same order as the Rust PDF/SVG renderer.
+// tidyplots friendly and seaside, in the same order as the Rust PDF/SVG renderer.
 // These are presentation colors only. No interpolated samples enter the data.
 export const anchors = [
   "#0072b2",
   "#56b4e9",
   "#009e73",
-  "#f0e442",
+  "#f5c710",
   "#e69f00",
   "#d55e00",
   "#8ecae6",
@@ -14,6 +14,8 @@ export const anchors = [
   "#fb8500",
 ]
 export function palette(count: number) {
+  if (count >= 2 && count < 6)
+    return Array.from({ length: count }, (_, i) => anchors[Math.floor((i * 5) / (count - 1))])
   if (count <= anchors.length) return anchors.slice(0, count)
   const channel = (i: number, start: number) => Number.parseInt(anchors[i].slice(start, start + 2), 16)
   return Array.from({ length: count }, (_, i) => {

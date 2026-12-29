@@ -153,3 +153,23 @@ select option:disabled {
     transition-property: none;
   }
 }
+
+@keyframes sophy-picker-in {
+  from {
+    opacity: 0.68;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (appearance: base-select) and selector(select::picker(select)) {
+    body:has(.sp-app[data-motion="on"]) select:open::picker(select) {
+      animation: sophy-picker-in 115ms ease-out;
+    }
+    .sp-app[data-motion="on"] .sp-pick .sp-caret {
+      transition: transform 125ms var(--sp-ease);
+    }
+    .sp-app[data-motion="on"] .sp-pick:has(select:open) .sp-caret {
+      transform: rotate(180deg);
+    }
+  }
+}

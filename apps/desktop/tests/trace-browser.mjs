@@ -65,6 +65,7 @@ const send = async (request) => {
 }
 let last = Promise.resolve()
 let gate, latest, latestId
+const received = new Map()
 function withhold(op) {
   let release, intercept
   const pending = new Promise((done) => (release = done))
@@ -84,10 +85,8 @@ async function attach() {
     last = call.catch(() => {})
     const reply = await call
     if (request.op === "page" && !request.channel && reply?.data?.[0]?.workspace) {
-      if (request.index === 0) {
-        latestId = request.id
-        latest = [...reply.data]
-      } else if (request.id === latestId) latest.push(...reply.data)
+      if (request.index === 0) received.set(request.id, [...reply.data])
+      else received.get(request.id)?.push(...reply.data)
     }
     if (gate && request.op === gate.op && !request.channel) {
       const job = gate
@@ -142,7 +141,9 @@ const openLogs = async (paths) => {
   await click("Import")
   await page.getByRole("heading", { name: "Review files" }).waitFor()
   await click("Import files")
-  await page.locator("#trace").waitFor()
+  await page.locator("#trace[data-tab=estimates]").waitFor()
+  await page.locator("[role=tab][data-tracer-tab=trace]").click()
+  await page.locator("#trace[data-tab=trace]").waitFor()
 }
 const appearance = (theme) => page.getByLabel("Appearance").selectOption(theme)
 const compat = async (method) => {
@@ -161,6 +162,11 @@ const ready = async (column, count = 1) => {
     { column, count },
   )
   await page.locator(".ice-trace-row").first().waitFor()
+  // The last network reply can belong to a different selection. A cache
+  // hit must match the original Rust pages of the displayed job exactly.
+  latestId = Number(await attr("footer[role=status]", "data-job-id"))
+  latest = received.get(latestId)
+  assert.ok(latest, "no Rust response for the displayed job")
   assert.equal(latest[0].column, column)
   assert.equal(latest.length, count)
   const expected = latest[0].workspace.summary
@@ -195,8 +201,10 @@ const draw = async () =>
 const burn = (percent) => page.selectOption("#burn", String(percent))
 const detail = () => page.locator("#detail").click()
 const attr = (selector, key) => page.locator(selector).first().getAttribute(key)
-const panels = ["params", "side", "density"]
-const grip = (pane) => page.locator("[data-split=" + pane + "]")
+// Set the auto-sized inner columns before resizing their parent. While
+// unset, the side plot is a percentage of the remaining parameter width.
+const panels = ["side", "density", "params", "files"]
+const grip = (pane) => page.locator("[data-tracer-split=" + pane + "]")
 const sizes = () => Promise.all(panels.map(async (p) => Number(await grip(p).getAttribute("aria-valuenow"))))
 async function exerciseDivider(pane) {
   const element = grip(pane)
@@ -205,7 +213,7 @@ async function exerciseDivider(pane) {
   const initial = await size()
   const min = Number(await element.getAttribute("aria-valuemin"))
   const max = Number(await element.getAttribute("aria-valuemax"))
-  const horizontal = pane === "density"
+  const horizontal = pane === "density" || pane === "files"
   const grow = pane === "side" ? "ArrowLeft" : horizontal ? "ArrowDown" : "ArrowRight"
   await element.press("Home")
   await draw()
@@ -439,7 +447,7 @@ try {
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("Enter")
   await ready("rootHeight", 4)
-  await page.locator("[data-split=params]").focus()
+  await grip("params").focus()
   await page.keyboard.press("ArrowRight")
   await draw()
   await page.keyboard.press("Enter")
@@ -447,7 +455,7 @@ try {
   assert.equal(await attr("#analysis", "data-detail"), "open")
   step("keyboard selection, panel reset and ten detail switches")
   const delayed = withhold("page")
-  await page.locator(".sp-param[data-column=clockRate]").click()
+  await page.locator(".sp-param[data-column=kappa]").click()
   await delayed.held
   assert.ok(await page.getByRole("button", { name: "Export", exact: true }).isDisabled())
   await page.locator(".sp-param[data-column=rootHeight]").click()
@@ -458,6 +466,7 @@ try {
   await ready("rootHeight", 4)
   step("delayed A to B to A preserves the fresh snapshot and its export guard")
   const previous = withhold("columns_poll")
+  await click("Reload")
   await page.locator("#find").fill("clockRate")
   await previous.held
   await click("Cancel column query")
@@ -489,7 +498,7 @@ try {
   assert.equal(await page.locator("#params").evaluate((el) => getComputedStyle(el).backdropFilter), "none")
   await ready("rootHeight", 4)
   await shot("opaque")
-  step("three dividers with limits, keyboard increments, dragging, Esc cancellation and double-click reset")
+  step("four dividers with limits, keyboard increments, dragging, Esc cancellation and double-click reset")
   await browser.close()
   browser = await launch()
   page = browser.pages()[0]
@@ -670,7 +679,7 @@ try {
   await openLogs([wide])
   await ready("p.0")
   await page.locator("#find").fill("p.243")
-  await page.getByRole("button", { name: "p.243", exact: true }).click()
+  await page.getByRole("option", { name: "p.243", exact: true }).click()
   await ready("p.243")
   await click("Clear search")
   const chosen = page.locator(".sp-param[aria-pressed=true]")
@@ -678,7 +687,7 @@ try {
   assert.equal(await chosen.getAttribute("data-column"), "p.243")
   assert.ok(
     await chosen.evaluate((el) => {
-      const list = el.parentElement.getBoundingClientRect(),
+      const list = el.closest("#parameterList").getBoundingClientRect(),
         row = el.getBoundingClientRect()
       return row.top >= list.top - 1 && row.bottom <= list.bottom + 1
     }),
@@ -714,7 +723,7 @@ try {
   await page.getByLabel("Primary output", { exact: true }).fill(dest)
   await page.setViewportSize({ width: 1100, height: 768 })
   await page.waitForTimeout(1100)
-  assert.equal(latestId, pinnedId)
+  assert.equal(Number(await attr("footer[role=status]", "data-job-id")), pinnedId)
   assert.equal(await attr("#traces", "data-preview-width"), String(pinnedWidth))
   await click("Write files")
   await page.getByText("Export complete", { exact: true }).first().waitFor()

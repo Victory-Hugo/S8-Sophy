@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react"
+import { useShallow } from "zustand/react/shallow"
+import { useViewScroll } from "./lib/scroll"
 import { CircleHelp, LoaderCircle, Radio, SlidersHorizontal, CircleStop, Upload, X } from "lucide-react"
 import { Navigation, Toolbar, useAppearance, useDividers } from "./ice/Shell"
 import { TraceWorkspace } from "./ice/TraceWorkspace"
@@ -24,17 +26,34 @@ import { ErrorBar, IconButton } from "./components/Common"
 import { Inspector } from "./components/Inspector"
 import { Parameters } from "./components/Parameters"
 import { Results } from "./components/Results"
+import { ToolWorkspace, ToolAnalyzer } from "./components/ToolWorkspace"
 import { chooseFiles, useDrop, usePreview, useTheme } from "./lib/hooks"
-import { addFiles, get, retry, stop, update, useApp } from "./lib/store"
+import { addFiles, get, retry, stop, update, useApp, useToolView } from "./lib/store"
 import { action, kind, names } from "./lib/workspace"
 import { bytes } from "./lib/format"
 
+function PreviewController() {
+  usePreview()
+  return null
+}
 function Status() {
-  const { job, pending, paused, notice, catalog, error, w, mode } = useApp()
+  const { job, pending, paused, notice, catalog, error, compat, thin, mode } = useApp(
+    useShallow(({ job, pending, paused, notice, catalog, error, w, mode }) => ({
+      job,
+      pending,
+      paused,
+      notice,
+      catalog,
+      error,
+      compat: w.compat,
+      thin: w.thin,
+      mode,
+    })),
+  )
   const following = job?.status === "watching"
   const p = following ? null : job?.progress
   return (
-    <footer role="status">
+    <footer role="status" data-job-id={job?.id}>
       {pending ? (
         <>
           {following ? <Radio size={14} /> : <LoaderCircle size={14} className="animate-spin" />}
@@ -63,8 +82,8 @@ function Status() {
         </>
       )}
       <div className="spacer" />
-      <span>{names[w.compat]}</span>
-      <span>Thin ×{w.thin}</span>
+      <span>{names[compat]}</span>
+      <span>Thin ×{thin}</span>
       <span>v{catalog?.version ?? "…"}</span>
       <IconButton label={t("help")} size="icon-xs" onClick={() => update({ modal: "help" })}>
         <CircleHelp />
@@ -114,12 +133,36 @@ function PathDialog() {
     </Dialog>
   )
 }
+function chrome({ w, inspector, rail, modal, catalog, manual, publication }: ReturnType<typeof get>) {
+  const a = action(w)
+  const hasParams =
+    ["analyse", "trace"].includes(a) ||
+    (a === "monitor" && w.monitorKind === "logs") ||
+    (a === "combine" && !w.combineAll && w.combineKind === "logs")
+  const loaded = w[kind(w)].some((s) => s.enabled) || w.options[a]?.services === "true"
+  return {
+    screen: w.screen,
+    theme: w.theme,
+    loaded,
+    hasParams,
+    inspector,
+    rail,
+    modal,
+    catalog,
+    manual,
+    publication,
+    firstLog: w.logs.find((s) => s.enabled)?.path,
+  }
+}
 export function App() {
   const root = useRef<HTMLDivElement>(null)
   const dark = useTheme()
   const appearance = useAppearance()
   const over = useDrop()
-  const { w, inspector, rail, modal, catalog, manual, publication } = useApp()
+  const { screen, theme, loaded, hasParams, inspector, rail, modal, catalog, manual, publication, firstLog } =
+    useApp(useShallow(chrome))
+  const w = { screen, theme }
+  const scroll = useViewScroll(screen)
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       if (get().modal || event.altKey || document.querySelector('[role="dialog"]')) return
@@ -153,21 +196,14 @@ export function App() {
     window.addEventListener("keydown", down)
     return () => window.removeEventListener("keydown", down)
   }, [])
-  const hasParams =
-    ["analyse", "trace"].includes(action(w)) ||
-    (action(w) === "monitor" && w.monitorKind === "logs") ||
-    (action(w) === "combine" && !w.combineAll && w.combineKind === "logs")
-  const loaded = w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true"
-  usePreview()
-  const traces = w.screen === "Traces" && !publication && loaded
-  const [showDetails, setDetails] = useState(false)
-  useEffect(() => {
-    setDetails(false)
-  }, [w.screen])
+  const traces = w.screen === "Traces" && !publication
+  const [showDetails, setDetails] = useToolView("monitorDetails", false)
   const monitor = w.screen === "Monitor"
   const reset = useDividers(root, traces)
   const tools = !["Settings", "Dashboard"].includes(w.screen)
-  const overlay = traces || monitor || !loaded
+  const editor = screen === "Combine" || screen === "Trees"
+  const analyzer = screen === "Estimates"
+  const overlay = !editor && !analyzer && (traces || monitor || !loaded)
   const active =
     w.screen === "Settings" ? (
       <div className="sp-page ice-preferences">
@@ -177,6 +213,12 @@ export function App() {
       <Home />
     ) : monitor && (!showDetails || !loaded) ? (
       <Live details={() => setDetails(true)} />
+    ) : editor ? (
+      <ToolWorkspace key={screen} dark={dark} />
+    ) : analyzer ? (
+      <ToolAnalyzer dark={dark} />
+    ) : traces ? (
+      <TraceWorkspace dark={dark} />
     ) : !loaded ? (
       <section className="sp-page">
         <div className="sp-page-head">
@@ -200,8 +242,6 @@ export function App() {
           </div>
         </div>
       </section>
-    ) : traces ? (
-      <TraceWorkspace dark={dark} />
     ) : (
       <section className="sp-page scientific">
         <div className="sp-page-head">
@@ -231,7 +271,7 @@ export function App() {
         <div className="scientific-body">
           {hasParams && (
             <div className={rail ? "param-container sp-card" : "hidden"}>
-              <Parameters key={w.logs.find((s) => s.enabled)?.path} />
+              <Parameters key={firstLog} />
             </div>
           )}
           <div className="work sp-card">{!manual && <Results key={w.screen} dark={dark} />}</div>
@@ -247,13 +287,15 @@ export function App() {
     <div
       className="sp-app"
       ref={root}
+      data-screen-active={screen}
       data-theme={w.theme}
       data-glass={appearance.glass ? "on" : "off"}
       data-motion={appearance.motion ? "on" : "off"}
     >
+      <PreviewController />
       <Toolbar reset={reset} appearance={appearance} />
       <Navigation />
-      <main className="sp-work">
+      <main className="sp-work" {...scroll}>
         {active}
         {overlay && tools && inspector && (
           <div className="sp-card properties floating">

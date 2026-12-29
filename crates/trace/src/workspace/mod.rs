@@ -28,7 +28,24 @@ fn width(r: &Request) -> Result<usize> {
     Ok(n)
 }
 
+fn plot_range(r: &Request) -> Result<Option<(i128, i128)>> {
+    let Some(range) = r.opt("workspace-range") else {
+        return Ok(None);
+    };
+    let (a, b) = range
+        .split_once("..")
+        .context("expected integer START..END")?;
+    let (lo, hi) = (a.parse()?, b.parse()?);
+    ensure!(lo <= hi, "workspace range is reversed");
+    Ok(Some((lo, hi)))
+}
+
 pub(super) fn validate(r: &Request) -> Result<()> {
+    ensure!(
+        r.flag("workspace") || (!r.flag("workspace-columns") && r.opt("workspace-range").is_none()),
+        "workspace range and columns require --workspace"
+    );
+    plot_range(r)?;
     if !enabled(r) {
         return Ok(());
     }
@@ -57,10 +74,32 @@ pub(super) fn validate(r: &Request) -> Result<()> {
         ensure!(r.opt(key).is_none(), "workspace does not accept --{key}");
     }
     if r.flag("workspace") {
-        ensure!(
-            r.columns.len() == 1,
-            "workspace requires exactly one --column"
-        );
+        if r.flag("workspace-columns") {
+            ensure!(
+                (1..=8).contains(&r.columns.len()),
+                "choose one to eight workspace columns"
+            );
+            if r.columns.len() > 1 {
+                for key in [
+                    "svg",
+                    "pdf",
+                    "panel-data",
+                    "raw-trace",
+                    "selected-trace",
+                    "rename",
+                ] {
+                    ensure!(
+                        r.opt(key).is_none(),
+                        "use the standard trace panel for multi-column --{key}"
+                    );
+                }
+            }
+        } else {
+            ensure!(
+                r.columns.len() == 1,
+                "workspace requires exactly one --column"
+            );
+        }
         ensure!(
             r.opt("column-batch").is_none(),
             "column-batch is for workspace-index"
@@ -95,8 +134,11 @@ pub(super) fn validate(r: &Request) -> Result<()> {
     Ok(())
 }
 
-fn load(r: &Request, ctx: &Context) -> Result<Vec<Frame>> {
-    let frames = data::load(r, ctx)?;
+fn load(r: &Request, ctx: &Context, cache: Option<&crate::PreviewCache>) -> Result<Vec<Frame>> {
+    let frames = match cache {
+        Some(pool) => pool.load(r, ctx)?,
+        None => data::load(r, ctx)?,
+    };
     let required = frames
         .iter()
         .map(|f| {
@@ -229,8 +271,8 @@ fn align(frames: &mut [Frame], budget: u64) -> Result<()> {
 #[derive(Serialize)]
 struct Overview {
     count: usize,
-    mean: Option<f64>,
-    hpd95: Option<[f64; 2]>,
+    #[serde(flatten)]
+    description: stats::Description,
     ess: Option<f64>,
     ess_method: String,
     ess_reason: Option<String>,
@@ -360,6 +402,46 @@ fn parameter(
     Ok((row, reason))
 }
 
+fn describe(
+    series: &[&[f64]],
+    rows: &[Value],
+    count: usize,
+    categorical: bool,
+    r: &Request,
+    budget: u64,
+) -> Result<stats::Description> {
+    if categorical || count == 0 {
+        return Ok(Default::default());
+    }
+    if rows.len() == 1 {
+        let p = &rows[0];
+        return Ok(stats::Description {
+            mean: p["mean"].as_f64(),
+            median: p["median"].as_f64(),
+            sd: p["sd"].as_f64(),
+            mcse: p["mcse"].as_f64(),
+            hpd95: serde_json::from_value(p["hpd95"].clone())?,
+        });
+    }
+    ensure!(
+        count as u128 * 8 <= budget as u128,
+        "insufficient memory budget for pooled HPD"
+    );
+    let mut pooled = Vec::with_capacity(count);
+    // Independent-chain mean errors propagate using the same draw-count
+    // weights as the pooled mean. A missing error never becomes zero.
+    let mut mcse = Some(0_f64);
+    for (values, row) in series.iter().zip(rows) {
+        let start = pooled.len();
+        pooled.extend(values.iter().copied().filter(|v| v.is_finite()));
+        let fraction = (pooled.len() - start) as f64 / count as f64;
+        mcse = mcse
+            .zip(row["mcse"].as_f64())
+            .map(|(sum, v)| sum.hypot(v * fraction));
+    }
+    Ok(stats::pooled(&mut pooled, r.compat, mcse))
+}
+
 fn overview(
     r: &Request,
     frames: &[Frame],
@@ -377,24 +459,7 @@ fn overview(
         .map(|row| row["count"].as_u64().unwrap() as usize)
         .sum::<usize>();
     let categorical = frames.iter().any(|f| f.columns[0].categorical());
-    let (mean, hpd95) = if categorical || count == 0 {
-        (None, None)
-    } else if frames.len() == 1 {
-        (
-            rows[0]["mean"].as_f64(),
-            serde_json::from_value(rows[0]["hpd95"].clone())?,
-        )
-    } else {
-        ensure!(
-            count as u128 * 8 <= budget as u128,
-            "insufficient memory budget for pooled HPD"
-        );
-        let mut pooled = Vec::with_capacity(count);
-        for values in &series {
-            pooled.extend(values.iter().copied().filter(|v| v.is_finite()));
-        }
-        stats::pooled(&mut pooled, r.compat)
-    };
+    let description = describe(&series, rows, count, categorical, r, budget)?;
     let blocked = if frames.len() < 2 {
         Some("at least two chains required")
     } else if frames.iter().any(|f| f.columns[0].absent()) {
@@ -440,7 +505,7 @@ fn overview(
         warnings
             .push("rank diagnostics use equal retained prefixes; see diagnostics.discarded".into());
     }
-    if count > 0 && mean.is_none() && !categorical {
+    if count > 0 && description.mean.is_none() && !categorical {
         warnings.push("pooled mean overflow".into());
     }
     let ess = rows
@@ -471,8 +536,7 @@ fn overview(
     );
     Ok(Overview {
         count,
-        mean,
-        hpd95,
+        description,
         ess,
         ess_reason,
         warnings,
@@ -483,14 +547,18 @@ fn overview(
     })
 }
 
-pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
+pub(super) fn run(
+    r: &Request,
+    ctx: &Context,
+    w: &mut dyn Write,
+    cache: Option<&crate::PreviewCache>,
+) -> Result<()> {
     if r.flag("workspace-index") {
-        return index::run(r, ctx, w);
+        return index::run(r, ctx, w, cache);
     }
-    let width = width(r)?;
     let paths = data::paths(r)?;
     let before = batch::signature(&paths)?;
-    let mut frames = load(r, ctx)?;
+    let frames = load(r, ctx, cache)?;
     ensure!(
         data::paths(r)? == paths && batch::signature(&paths)? == before,
         "input changed during workspace read"
@@ -502,6 +570,41 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
         );
     }
     ctx.mark("input_parsed");
+    w.write_all(b"[")?;
+    if r.columns.len() == 1 {
+        write_column(r, ctx, w, frames)?;
+    } else {
+        // Decode once, project one column at a time for aligned categorical
+        // labels, diagnostics, KDE and spike-preserving state buckets.
+        let mut one = r.clone();
+        one.memory_limit = one
+            .memory_limit
+            .checked_sub(frames.iter().map(Frame::memory).sum::<u64>())
+            .context("workspace columns exceed memory budget")?;
+        for (i, name) in r.columns.iter().enumerate() {
+            ctx.check()?;
+            if i > 0 {
+                w.write_all(b",")?
+            }
+            one.columns = vec![name.clone()];
+            let slice = frames
+                .iter()
+                .map(|f| crate::cache::project(f, &[i], true))
+                .collect();
+            write_column(&one, ctx, w, slice)?;
+        }
+    }
+    w.write_all(b"]\n")?;
+    Ok(())
+}
+
+fn write_column(
+    r: &Request,
+    ctx: &Context,
+    w: &mut dyn Write,
+    mut frames: Vec<Frame>,
+) -> Result<()> {
+    let width = width(r)?;
     let axes: Vec<_> = frames
         .iter_mut()
         .map(|f| Axis::prepare(f, r.thin, ctx))
@@ -559,7 +662,7 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     ctx.check()?;
     export::traces(r, ctx, &frames)?;
     let page = (r.memory_limit / 16).clamp(128 << 10, 1 << 20);
-    w.write_all(b"[")?;
+    let (left, right) = plot_range(r)?.unwrap_or((lo, hi));
     for (i, f) in frames.iter().enumerate() {
         ctx.check()?;
         let points = f.states.len().min(width * 8);
@@ -567,7 +670,7 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
         let budget = remaining
             .checked_sub(scratch)
             .context("insufficient memory budget for workspace points")?;
-        let plot = Plot::select(f, lo, hi, width, ctx)?;
+        let plot = Plot::select(f, left, right, width, ctx)?;
         let (density, density_reason) =
             match distribution(r, f, budget.saturating_sub(f.rows() as u64 * 16)) {
                 Ok(points) => (points, None),
@@ -612,6 +715,5 @@ pub(super) fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
         }
         w.write_all(&bytes)?;
     }
-    w.write_all(b"]\n")?;
     Ok(())
 }

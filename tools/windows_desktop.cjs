@@ -26,7 +26,8 @@ const t0 = Date.now()
 const data = path.join(profile,'webdata')
 // Only the test coordinator supplies a fourth argument. Its sandbox contains
 // a newly generated key and pinned host for one Linux loopback session.
-const remote = process.argv[4] ? path.resolve(process.argv[4]) : null
+const real = process.argv[4]==='--real' ? path.resolve(process.argv[5]) : null
+const remote = !real && process.argv[4] ? path.resolve(process.argv[4]) : null
 const sshConfig=path.join(profile,'ssh.config')
 let child, browser, page
 
@@ -85,7 +86,11 @@ async function run() {
   await screenshot('dashboard')
   const btn=(text)=>page.getByRole('button',{name:text,exact:true}).click()
   const rpc=request=>page.evaluate(r=>window.__TAURI_INTERNALS__.invoke('rpc',{request:r}),request)
-  const nav=label=>page.getByRole('navigation').getByRole('button',{name:label,exact:true}).click()
+  const nav=screen=>page.locator('nav [data-screen="'+screen+'"]').click()
+  const tabs=page.locator('[role=tab][data-tracer-tab]')
+  const tab=id=>page.locator('[data-tracer-tab="'+id+'"]').click()
+  meta.navigation=await page.locator('nav [data-screen]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')))
+  assert.deepEqual(meta.navigation,['LogCombiner','Tracer','TreeAnnotator','LogAnalyzer','Live Monitor','Demography','Settings'])
   const field=(key,x)=>page.waitForFunction(([k,v])=>
     Array.from(document.querySelectorAll('[data-field="'+k+'"]')).some(cell=>
       cell.dataset.value===String(v)||cell.title===String(v)||cell.textContent.trim()===String(v)),[key,x])
@@ -97,6 +102,8 @@ async function run() {
     await page.getByRole('dialog').waitFor({state:'hidden'})
   }
   const loaded=async (count)=>{
+    await page.locator('#trace').waitFor()
+    if(await page.locator('#trace').getAttribute('data-tab')!=='trace')await tab('trace')
     await field('retained',count)
     await page.locator('#traces svg').first().waitFor()
     await page.waitForFunction(()=>!document.querySelector('[aria-label=Export]').disabled)
@@ -104,10 +111,45 @@ async function run() {
   const detail=async()=>{
     if(await page.locator('#detail').getAttribute('aria-expanded')==='false')await page.locator('#detail').click()
   }
+  if(real){
+    await require('./windows_review.cjs')({page,dir:real,review,btn,nav,tab,screenshot,meta,cli,detail})
+    meta.status='PASS'
+    return
+  }
   const inputs=['stats10.log','stats20.log'].map(n=>path.resolve('tests','fixtures','inputs',n))
   await btn('Enter paths')
   await review(inputs)
+  await page.locator('#trace[data-tab=estimates][data-ready=true]').waitFor()
+  assert.deepEqual(await tabs.allTextContents(),['Estimates','Marginal Density','Joint-Marginal','Trace'])
+  assert.equal(await page.locator('#traces').count(),0)
+  await screenshot('estimates')
+  await tab('marginal')
+  await page.locator('#trace[data-tab=marginal][data-ready=true]').waitFor()
+  await screenshot('marginal')
   await loaded(18)
+  const statistics=()=>page.evaluate(()=>['mean','hpd','essValue','rhatValue'].map(k=>document.getElementById(k).dataset.value))
+  const reference=await statistics()
+  const layout=page.getByLabel('Chain layout',{exact:true})
+  await layout.selectOption('overlay')
+  await page.locator('.ice-trace-row[data-overlay=true]').waitFor()
+  assert.equal(await page.locator('.ice-trace-row').count(),1)
+  const lane=await page.locator('.ice-trace-row').boundingBox()
+  const x=p=>lane.x+lane.width*p,y=lane.y+lane.height*.5
+  await page.mouse.move(x(.25),y)
+  await page.mouse.down()
+  await page.mouse.move(x(.76),y,{steps:12})
+  await page.mouse.up()
+  await page.getByRole('button',{name:'Reset zoom'}).waitFor()
+  await page.locator('#trace[data-ready=true] .ice-trace-row[data-overlay=true]').waitFor()
+  await loaded(18)
+  assert.deepEqual(await statistics(),reference)
+  await screenshot('overlay')
+  await btn('Reset zoom')
+  await layout.selectOption('rows')
+  await page.waitForFunction(()=>document.querySelectorAll('.ice-trace-row[data-overlay=false]').length===2)
+  await loaded(18)
+  assert.deepEqual(await statistics(),reference)
+  meta.zoom={overlay:true,rows:2,unchanged:true}
   await detail()
   const cells=()=>page.locator('#rows tr').evaluateAll(nodes=>nodes.map(tr=>Object.fromEntries(
     [...tr.querySelectorAll('td[data-field]')].map(cell=>[cell.dataset.field,cell.dataset.value??cell.textContent.trim()]))))
@@ -304,7 +346,7 @@ async function cleanup() {
 
 run().catch(async e=>{
   process.exitCode=1
-  console.error(e.name, String(e.message).split('\n')[0].slice(0,140), e.stack?.match(/windows_desktop[.]cjs:[0-9]+:[0-9]+/)?.[0])
+  console.error(e.name, String(e.message).split('\n')[0].slice(0,140), e.stack?.match(/windows_(?:desktop|review)[.]cjs:[0-9]+:[0-9]+/)?.[0])
   if(page)console.error('Windows stage',await page.evaluate(()=>[document.querySelector('nav [aria-current]')?.getAttribute('aria-label'),document.querySelector('[role=dialog]')?.querySelector('h2')?.textContent,[...document.querySelectorAll('button')].filter(b=>!b.disabled).length]).catch(()=>null))
   if (page) await screenshot('failure').catch(()=>{})
 }).finally(cleanup)

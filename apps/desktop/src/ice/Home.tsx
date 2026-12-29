@@ -2,7 +2,8 @@ import { useEffect, useState } from "react"
 import { Activity, ArrowUpRight, FilePlus, FolderOpen, Search, Trash2, Upload, Server } from "lucide-react"
 import { rpc } from "../lib/engine"
 import { chooseFiles } from "../lib/hooks"
-import { failure, get, stop, update, useApp } from "../lib/store"
+import { clearPreviews, failure, get, stop, update, useApp } from "../lib/store"
+import { resetTracerUI } from "./TraceLayout"
 import { openProject } from "../lib/project"
 import { type Screen } from "../lib/workspace"
 import { Brand, icons, navigate, toolNames } from "./Shell"
@@ -51,8 +52,13 @@ export function Home() {
       const restored = openProject(await rpc("recent_open", { id: item.id }), catalog, host)
       const message = await rememberProject({ id: item.id })
       stop()
+      clearPreviews()
+      resetTracerUI()
       update((s) => ({
         w: restored.w,
+        tools: restored.tools ?? {},
+        inspector: false,
+        rail: true,
         error: "",
         notice: message,
         publication: false,

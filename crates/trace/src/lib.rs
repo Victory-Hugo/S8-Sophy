@@ -1,5 +1,7 @@
 //! Reproducible analysis of posterior parameter traces, independent of any UI.
 mod batch;
+mod cache;
+pub use cache::PreviewCache;
 mod data;
 mod demography;
 mod density;
@@ -27,7 +29,22 @@ pub const SPECS: &[Spec] = &[
     Spec::new(
         "workspace-index",
         "",
-        "Trace JSON with the sum of per-chain classic ESS for each selected parameter",
+        "Trace JSON with scalar summaries for each chain and the pooled sample",
+    ),
+    Spec::new(
+        "workspace-columns",
+        "",
+        "With workspace, emit up to eight parameters in column then chain order",
+    ),
+    Spec::new(
+        "workspace-range",
+        "START..END",
+        "Inclusive integer state window for drawing only, preserving full statistics",
+    ),
+    Spec::new(
+        "pool-marginals",
+        "",
+        "Plot pooled marginals only without assuming a joint state grid",
     ),
     Spec::new(
         "column-batch",
@@ -355,6 +372,28 @@ fn version(profile: Compat) -> &'static str {
 }
 pub fn validate_options(r: &Request) -> Result<()> {
     workspace::validate(r)?;
+    if r.flag("pool-marginals") {
+        ensure!(
+            r.action == Action::Trace
+                && matches!(
+                    r.opt("panel"),
+                    Some(
+                        "density"
+                            | "kde"
+                            | "histogram"
+                            | "box"
+                            | "violin"
+                            | "interval"
+                            | "estimates"
+                    )
+                )
+                && !r.flag("combined")
+                && !r.flag("independent")
+                && !r.flag("short")
+                && !r.flag("oneline"),
+            "pool-marginals requires an uncombined marginal chart"
+        );
+    }
     ensure!(
         r.thin > 0 && r.threads > 0,
         "thin and threads must be positive"
@@ -459,10 +498,21 @@ pub fn validate_options(r: &Request) -> Result<()> {
 }
 
 pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
+    run_with_cache(r, ctx, w, None)
+}
+
+/// Cache scope is deliberately chosen by a client session. Standalone calls
+/// and exports use the ordinary decoder and hold nothing after returning.
+pub fn run_with_cache(
+    r: &Request,
+    ctx: &Context,
+    w: &mut dyn Write,
+    cache: Option<&PreviewCache>,
+) -> Result<()> {
     validate_options(r)?;
     ctx.check()?;
     if workspace::enabled(r) {
-        return workspace::run(r, ctx, w);
+        return workspace::run(r, ctx, w, cache);
     }
     if batch::run(r, ctx, w)? {
         return Ok(());
@@ -471,7 +521,10 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
         r.action != Action::Demography || r.opt("rename").is_none(),
         "rename is available for parameter reports"
     );
-    let mut frames = data::load(r, ctx)?;
+    let mut frames = match cache {
+        Some(pool) => pool.load(r, ctx)?,
+        None => data::load(r, ctx)?,
+    };
     ctx.mark("input_parsed");
     if r.action == Action::Demography {
         return demography::run(r, ctx, &frames, w);

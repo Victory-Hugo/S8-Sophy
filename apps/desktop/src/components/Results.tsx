@@ -1,3 +1,4 @@
+import { useToolView } from "@/lib/store"
 import { useMemo, useState } from "react"
 import { RotateCcw, Table2 } from "lucide-react"
 import { Chart, layers } from "./Chart"
@@ -72,14 +73,14 @@ interface Props {
 }
 function Estimates({ data, dark, id, reset }: Props) {
   const screen = useApp((s) => s.w.screen)
-  const [detail, setDetail] = useState("summary")
-  const [index, setIndex] = useState(0)
+  const [detail, setDetail] = useToolView("Results.detail", "summary")
+  const [index, setIndex] = useToolView("Results.index", 0)
   const first = data[0]
   const selected = data[index] ?? first
   const group = useApp((s) => s.w.options[s.w.screen === "Estimates" ? "analyse" : "trace"]?.["group-by"])
   const mark = useApp((s) => s.w.options.trace?.style)
   const series = useMemo(() => layers(data, group, mark), [data, group, mark])
-  const [stack, setStack] = useState(false)
+  const [stack, setStack] = useToolView("Results.stack", false)
   const names = [...new Set(series.map((layer) => layer.parameter))]
   const multiple = first.panel === "trace" && names.length > 1 && names.length <= 8
   const chart = series.length > 0
@@ -231,7 +232,7 @@ export function Results({ dark }: { dark: boolean }) {
   const w = useApp((s) => s.w)
   const job = useApp((s) => s.job)
   const page = useApp((s) => s.page)
-  const [raw, setRaw] = useState(false)
+  const [raw, setRaw] = useToolView("Results.raw", false)
   const [reset, setReset] = useState(0)
   const data = useMemo(() => rows(result?.data), [result])
   const first = data[0]

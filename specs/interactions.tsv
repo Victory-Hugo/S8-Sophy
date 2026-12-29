@@ -1,0 +1,19 @@
+id	area	requirement
+UX-01	navigation	Logo home, fixed bottom Settings, tool order, hover descriptions and expanded labels
+UX-02	continuity	Retain tool files, selected parameters, results, scroll positions, layout and inspector state
+UX-03	files	Resizable lists, add, remove, reload, individual burn-in and combined or separate chains
+UX-04	columns	Name with preserved suffix, Mean, ESS, Type, search, sort, sizing and low ESS filter
+UX-05	selection	Forward and reverse drag, edge scroll, disjoint and range modifiers, keyboard and select all
+UX-06	defer	No full posterior jobs during dragging, one settled selection shared by four views
+UX-07	estimates	Initial Estimates summary, posterior density, Detail and multi-parameter estimates
+UX-08	marginal	Pooling, density, histogram, violin and independent chains from Rust
+UX-09	joint	Two parameter scatter, multiple parameter correlation, matching labels
+UX-10	trace	Separate and overlaid traces, burn-in boundaries and state range zoom keeping exact statistics
+UX-11	tools	Original LogCombiner and TreeAnnotator workflows with optional advanced controls
+UX-12	menu	Readability and contrast in light and dark native menus, keyboard selection and dismissal
+UX-13	motion	Tool and tab feedback, user and OS reduced motion, no retrigger during selection
+UX-14	vectors	Tidyplots palettes, paper, thin L-shaped axes, outward ticks and exclusively horizontal or vertical labels
+UX-15	latency	Real 77-column 8827-retained and larger inputs, input to visible update, comparative P95 and FPS
+UX-16	memory	Repeated warm selection, tracked memory and absence of cumulative raw file reopens
+UX-17	numerics	Exact display and core, CLI and TUI agreement, input integrity and preserved extrema
+UX-18	record	Anonymized native screenshots per tool and a real drag and switch recording

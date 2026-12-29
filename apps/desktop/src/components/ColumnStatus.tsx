@@ -10,7 +10,7 @@ export function ColumnStatus({ query }: { query: ReturnType<typeof useColumns> }
   const total = progress?.total
   return (
     <div className="grid gap-1 p-2 text-xs wrap-anywhere">
-      <div role="status">{loading ? stage + "…" : error || "Column query cancelled"}</div>
+      <div role={error ? "alert" : "status"}>{loading ? stage + "…" : error || "Column query cancelled"}</div>
       {loading && (
         <progress
           aria-label="Column query progress"

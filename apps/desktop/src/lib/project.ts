@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { actions, type Catalog } from "./engine"
+import type { ToolStates } from "./store"
 import { screens, type Workspace } from "./workspace"
 
 // Projects are user-provided documents, never scripts or automatic exports.
@@ -18,6 +19,14 @@ const source = z.strictObject({
 })
 const workspace = z.strictObject({
   detail: z.boolean().optional(),
+  tracerTab: z.enum(["estimates", "marginal", "joint", "trace"]).optional(),
+  tracerOffset: z.int().nonnegative().optional(),
+  tracerCombined: z.boolean().optional(),
+  tracerCleared: z.boolean().optional(),
+  tracerLayout: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).optional(),
+  tracerRange: z.tuple([z.string().regex(/^-?\d+$/), z.string().regex(/^-?\d+$/)]).optional(),
+  toolOutput: z.string().optional(),
+  toolLayout: z.record(z.string(), z.union([z.string(), z.boolean(), z.number()])).optional(),
   version: z.literal(1),
   name: z.string(),
   screen: z.enum(screens),
@@ -45,18 +54,29 @@ const workspace = z.strictObject({
   combineAll: z.boolean(),
   follow: z.boolean(),
 })
-const layout = z.strictObject({
+const layoutSchema = z.strictObject({
   nav: z.boolean(),
   rail: z.boolean(),
   inspector: z.boolean(),
   publication: z.boolean(),
 })
-const schema = z.strictObject({ host: z.string(), workspace, layout: layout.optional() })
+const pane = z.strictObject({
+  w: workspace,
+  inspector: z.boolean(),
+  rail: z.boolean(),
+  publication: z.boolean(),
+})
+const schema = z.strictObject({
+  host: z.string(),
+  workspace,
+  layout: layoutSchema.optional(),
+  tools: z.partialRecord(z.enum(screens), pane).optional(),
+})
 export function openProject(
   document: unknown,
   catalog: Catalog,
   host: string,
-): { w: Workspace; layout?: z.infer<typeof layout> } {
+): { w: Workspace; layout?: z.infer<typeof layoutSchema>; tools?: ToolStates } {
   const result = schema.safeParse(document)
   if (!result.success) {
     const issue = result.error.issues[0]
@@ -69,7 +89,11 @@ export function openProject(
         : "Disconnect SSH before opening a local project.",
     )
   }
-  const w = result.data.workspace
+  const { workspace: w, layout, tools } = result.data
+  for (const state of [w, ...Object.values(tools ?? {}).map((p) => p.w)]) validateWorkspace(state, catalog)
+  return tools ? { w, layout, tools } : { w, layout }
+}
+function validateWorkspace(w: Workspace, catalog: Catalog) {
   for (const action of actions) {
     const specs = catalog.actions[action]
     for (const [key, value] of Object.entries(w.options[action] ?? {})) {
@@ -83,5 +107,4 @@ export function openProject(
     if (new Set(assigned).size !== assigned.length) throw Error("Duplicate chain ID")
     if (new Set(sources.map((s) => s.path)).size !== sources.length) throw Error("Duplicate project input")
   }
-  return { w, layout: result.data.layout }
 }

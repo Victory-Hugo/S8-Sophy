@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { ChartSpline, FileImage, Minus, Pause, Play, Plus, Waypoints } from "lucide-react"
 import { IconButton } from "./Common"
 import { Button } from "./ui/button"
-import { change, update, useApp } from "@/lib/store"
+import { change, update, useApp, useToolView } from "@/lib/store"
 import { plots } from "@/lib/options"
 import { action } from "@/lib/workspace"
 
@@ -10,7 +10,8 @@ import { action } from "@/lib/workspace"
 // as markup. The browser treats an image source as a script-free document.
 export function Figure({ svg }: { svg: string }) {
   const [url, setUrl] = useState("")
-  const [zoom, setZoom] = useState(1)
+  const [savedZoom, setZoom] = useToolView("figureZoom", 1)
+  const zoom = Math.max(0.5, Math.min(savedZoom, 5))
   useEffect(() => {
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }))
     setUrl(url)

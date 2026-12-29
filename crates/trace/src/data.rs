@@ -20,7 +20,7 @@ pub(crate) enum Kind {
     Boolean,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Column {
     pub name: String,
     pub kind: Kind,
@@ -672,7 +672,7 @@ fn load_one(
     let raw_first = states[0];
     let raw_last = states[raw_count - 1];
     let mut indices = Vec::with_capacity(states.len());
-    if r.flag("workspace")
+    if workspace
         || r.flag("display-burnin")
         || (r.compat == Compat::Tracer && r.opt("panel") == Some("trace") && !r.flag("hide-burnin"))
     {

@@ -1,0 +1,4 @@
+component	version	license	author	revision	source	sha256	use
+tidyplots	0.4.0	MIT	Jan Broder Engler	237bb4ab5e7ae94f0d281925de10e7c0221f68db	https://github.com/jbengler/tidyplots/blob/237bb4ab5e7ae94f0d281925de10e7c0221f68db/R/themes.R	b7c096b01fb25e3706a0b3b5931d3ca4264c36e49e071419c0c3d526ae4bf326	theme_tidyplot (style reference only)
+tidyplots	0.4.0	MIT	Jan Broder Engler	237bb4ab5e7ae94f0d281925de10e7c0221f68db	https://github.com/jbengler/tidyplots/blob/237bb4ab5e7ae94f0d281925de10e7c0221f68db/R/colors.R	d1575a6162d8d9f816bd2fea536ffcb85fd11feb6cdf6990b79a9b8e43a179f0	adjust_colors (style reference only)
+tidyplots	0.4.0	MIT	Jan Broder Engler	237bb4ab5e7ae94f0d281925de10e7c0221f68db	https://github.com/jbengler/tidyplots/blob/237bb4ab5e7ae94f0d281925de10e7c0221f68db/R/plot.R	4fbec2caacd14ac2e8598f5b697fcc44290f9e3a48035a843b646d5acd566b3b	tidyplot (style reference only)

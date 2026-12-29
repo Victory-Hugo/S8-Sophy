@@ -81,7 +81,7 @@ def review(app, root, record):
     app.wait("document.querySelector('#detail').getAttribute('aria-expanded')==='false'")
     record["keyboard_import_and_detail"]=True
     # The second file can be admitted using a keyboard-accessible path dialog.
-    app.click("nav [aria-label=Dashboard]")
+    app.click(".sp-brand[data-screen=Dashboard]")
     app.button("Enter paths")
     app.wait("document.querySelector('textarea')")
     app.type('textarea[aria-label="File paths"]',paths[1].resolve())
@@ -90,7 +90,7 @@ def review(app, root, record):
     app.button("Import files")
     wait_ready(app,2)
     record["chain_tabs"]=focus(app,"#chain")
-    keys("Down","Down","Return")
+    keys("Down","Down","Down","Return")
     app.wait("document.querySelector('#chain').value==='c2'")
     wait_ready(app,1)
     assert app.eval("document.querySelector('#chain-value').textContent").startswith("Chain 2")
@@ -117,7 +117,7 @@ def recover(app, root, record):
     registered=recent()
     assert len(registered)==1 and registered[0]["available"] and "path" not in registered[0]
     project.rename(moved)
-    app.click("nav [aria-label=Dashboard]")
+    app.click(".sp-brand[data-screen=Dashboard]")
     app.wait("document.querySelector('.open-recent')?.textContent.includes('File moved')")
     app.click("[aria-label='Search projects']")
     search="[aria-label='Filter recent projects']"
@@ -133,12 +133,12 @@ def recover(app, root, record):
     assert app.eval("document.querySelector('#chain').value")== 'c2'
     relocated=recent()
     assert len(relocated)==1 and relocated[0]["id"]==registered[0]["id"] and relocated[0]["available"]
-    app.click("nav [aria-label=Dashboard]")
+    app.click(".sp-brand[data-screen=Dashboard]")
     app.wait("document.querySelector('.open-recent .sp-muted')")
     app.click(".open-recent")
     wait_ready(app,1)
     assert app.eval("document.querySelector('#chain').value")== 'c2'
-    app.click("nav [aria-label=Dashboard]")
+    app.click(".sp-brand[data-screen=Dashboard]")
     app.wait("document.querySelector('.open-recent')")
     app.click('[aria-label="Remove Relocation test from recent projects"]')
     app.wait("document.querySelector('.empty-projects')?.textContent.includes('Save this workspace for later')")

@@ -8,13 +8,16 @@ use serde_json::Value;
 const EXTRA: usize = 4;
 pub struct Channels {
     foreground: Session,
+    cache: sophy_trace::PreviewCache,
     others: [Option<Session>; EXTRA],
 }
 
 impl Channels {
     pub fn new() -> Result<Self> {
+        let cache = sophy_trace::PreviewCache::default();
         Ok(Self {
-            foreground: Session::new()?,
+            foreground: Session::with_cache(cache.clone())?,
+            cache,
             others: Default::default(),
         })
     }
@@ -57,7 +60,7 @@ impl Channels {
                 matches!(op, "start" | "inspect_start"),
                 "inactive job channel"
             );
-            *slot = Some(Session::new()?);
+            *slot = Some(Session::with_cache(self.cache.clone())?);
         }
         slot.as_mut().expect("initialized").call(request)
     }

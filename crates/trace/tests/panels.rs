@@ -483,3 +483,29 @@ fn cell_labels_have_visible_ink_on_light_and_dark_fills() -> Result<()> {
     assert_eq!(svg.matches("<circle ").count(), 6);
     Ok(())
 }
+
+#[test]
+fn publication_axes_fit_labels_without_oblique_text() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["alpha", "beta"])?;
+    set(&mut r, "panel", "violin");
+    set(&mut r, "legend", "right");
+    for (name, wide) in [("short", false), ("wide", true)] {
+        if wide {
+            let prefix = "skygrid.logPopSize".repeat(4);
+            set(
+                &mut r,
+                "rename",
+                &format!("alpha={prefix}19,beta={prefix}20"),
+            );
+        }
+        let (_, svg) = exported_svg(&mut r, dir.path(), name)?;
+        let axes = svg.split_once("class=\"tidy-axes\"").unwrap().1;
+        assert!(axes.contains("v4\" stroke=\"#000000\""));
+        assert!(axes.contains("h-4\" stroke=\"#000000\""));
+        assert!(!svg.contains("#f7fafb") && !svg.contains("#dce6ec"));
+        assert_eq!(svg.matches("rotate(-90,").count(), if wide { 3 } else { 1 });
+        assert!(svg.split("rotate(").skip(1).all(|s| s.starts_with("-90,")));
+    }
+    Ok(())
+}
