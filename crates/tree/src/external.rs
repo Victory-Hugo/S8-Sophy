@@ -397,17 +397,31 @@ fn select(
     let mut runs = Runs::<28>::new(&r.temp_dir, &budget, ctx, block);
     let mut tape = BufWriter::with_capacity(BUFFER, tempfile_in(&r.temp_dir)?);
     let mut sources = Vec::new();
+    let readers = n as u64 * 128 + 2_097_152;
     ensure!(
-        (n as u64) * 128 + 2_097_152 <= r.memory_limit,
-        "memory limit too small for external merge readers"
+        readers <= r.memory_limit,
+        "external merge readers require at least {readers} bytes (memory limit {})",
+        r.memory_limit
     );
     let mut records = 0;
     plan.packed("External clade index", false, |source, t| {
+        let working=t.nodes.len() as u64 * 256 + n as u64 * 128;
         ensure!(
-            t.nodes.len() as u64 * 256 + n as u64 * 128 <= r.memory_limit / 2,
-            "memory limit insufficient for one external tree and source table"
+            working <= r.memory_limit / 2,
+            "external tree and source table need {working} bytes, requiring --memory-limit {} or more with merge buffers",working*2
         );
         let count = encoder.tree(&t, u32::try_from(sources.len())?, &mut runs)?;
+        if sources.is_empty() {
+            // All samples share L tips, even when the number of internal
+            // nodes varies. At least one root record per tree is necessary.
+            let width = encoder.tips.len() as u128;
+            let minimum = (4 * width + 28) * n as u128;
+            let binary = (4 * width + 80 * (width - 1)) * n as u128;
+            ensure!(
+                minimum <= budget.limit() as u128,
+                "external leaf order and roots need at least {minimum} bytes (temporary space limit {}); allow up to {binary} bytes for binary trees and overlapping sorts; check --temp-limit and --temp-dir", budget.limit()
+            );
+        }
         records += count;
         sources.push((source, count));
         reserved.grow(4 * encoder.tips.len() as u64)?;

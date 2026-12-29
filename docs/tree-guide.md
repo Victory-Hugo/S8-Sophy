@@ -122,7 +122,7 @@ sophy annotate --external --topology mcc --heights ca \
 
 预算参数可直接用字节。临时目录必须存在、可写且有足够空间。超出 `--temp-limit` 或可用空间时会保留错误信息并清理本次私有临时文件。可减少并行度、换用容量更大的临时目录或调整预算后重试。
 
-`--tree-summary summary.json` 中的 `passes` 包含轻量计数、定位到单棵树的读取和全文件分析，`batches` 为节点分区数。`temp_peak_bytes` 记录临时文件预留峰值，`index_bytes` 和 `batch_estimate_bytes` 是分支索引及最大分区的内存估计。实际进程峰值应另用系统监测工具记录。
+`--tree-summary summary.json` 中的 `passes` 包含轻量计数、定位到单棵树的读取和全文件分析，`batches` 为节点分区数。`selection_peak_bytes` 和 `reduction_peak_bytes` 记录选择与归约各阶段的临时空间峰值，`temp_peak_bytes` 取两者较大值。`partition_cleanup` 为 `removed` 表示已成功移除临时分区目录，`not_needed` 表示未创建该目录。`index_bytes` 和 `batch_estimate_bytes` 是分支索引及最大分区的内存估计。实际进程峰值应另用系统监测工具记录。
 
 ## 选择导出内容
 
