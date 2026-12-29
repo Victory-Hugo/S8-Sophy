@@ -83,16 +83,59 @@ impl Statements {
         mut f: impl FnMut(u64, &str) -> Result<bool>,
     ) -> Result<bool> {
         let mut start = 0;
-        for (i, &b) in bytes.iter().enumerate() {
-            if !self.delimiter(b).with_context(|| {
-                format!(
-                    "byte {}",
-                    self.offset + (self.pending.len() + i - start) as u64
-                )
-            })? {
+        let mut i = 0;
+        let mut plain_end = 0;
+        while i < bytes.len() {
+            // Skip expensive quote and directive handling in runs containing
+            // neither. Avoid re-scanning the rest of a buffer at every ';'.
+            if i >= plain_end && self.quote == 0 && !self.directive {
+                plain_end =
+                    memchr::memchr3(b'\'', b'"', b'#', &bytes[i..]).map_or(bytes.len(), |n| i + n);
+            }
+            let mut boundary = false;
+            if i < plain_end {
+                let begin = i;
+                i = plain_end;
+                for n in memchr::memchr3_iter(b'[', b']', b';', &bytes[begin..plain_end]) {
+                    let point = begin + n;
+                    match bytes[point] {
+                        b'[' => self.depth += 1,
+                        b']' if self.depth == 0 => {
+                            let pos = self.offset + (self.pending.len() + point - start) as u64;
+                            bail!("byte {pos}: unmatched closing comment")
+                        }
+                        b']' => self.depth -= 1,
+                        b';' if self.depth == 0 => {
+                            i = point + 1;
+                            boundary = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                // For the lexical state at the end of a plain run, only its
+                // last byte and the last non-horizontal-space byte matter.
+                self.previous = bytes[i - 1];
+                if let Some(last) = bytes[begin..i]
+                    .iter()
+                    .rev()
+                    .find(|&&b| !b.is_ascii_whitespace() || matches!(b, b'\n' | b'\r'))
+                {
+                    self.have_text = !matches!(last, b'\n' | b'\r');
+                }
+            } else {
+                boundary = self.delimiter(bytes[i]).with_context(|| {
+                    format!(
+                        "byte {}",
+                        self.offset + (self.pending.len() + i - start) as u64
+                    )
+                })?;
+                i += 1;
+            }
+            if !boundary {
                 continue;
             }
-            let line = &bytes[start..=i];
+            let line = &bytes[start..i];
             let size = self.pending.len() + line.len();
             ensure!(size as u64 <= limit, "tree statement exceeds memory budget");
             let statement = if self.pending.is_empty() {
@@ -109,7 +152,7 @@ impl Statements {
             })?;
             let stop = f(self.offset, text)?;
             self.offset += size as u64;
-            start = i + 1;
+            start = i;
             self.pending.clear();
             if stop {
                 return Ok(true);
@@ -273,5 +316,51 @@ impl<'a> Cursor<'a> {
     pub fn next(&mut self) -> Result<Cow<'a, str>> {
         self.skip()?;
         self.word()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_scanner_matches_scalar_for_all_chunk_boundaries() -> Result<()> {
+        let patterns = [
+            "#NEXUS\r\nBegin trees;   #not-a-directive\n  # invocation ; [\r\n",
+            "Translate 1 'A;B''C', 2 'δ';tree STATE_7 = [&R] (1[&x={\";]\",3}]:1, 2:2); End;",
+            "  [a; [nested] D'Artagnan] 'A;B'; [\n'x]y'] [z] ; ; # comment\n",
+            "tree t=[&R](a:[&x={\"a\\\";]\", 'q''[r;s'}]0, [;]'b,b':0);",
+        ];
+        for text in patterns {
+            let mut scalar = Statements::default();
+            let mut expected = vec![];
+            let mut from = 0;
+            for (at, b) in text.bytes().enumerate() {
+                if scalar.delimiter(b)? {
+                    expected.push((from as u64, &text[from..=at]));
+                    from = at + 1;
+                }
+            }
+            for size in 1..=text.len() {
+                let mut fast = Statements::default();
+                let mut count = 0;
+                for chunk in text.as_bytes().chunks(size) {
+                    fast.push(chunk, u64::MAX, |offset, statement| {
+                        assert_eq!(expected[count], (offset, statement));
+                        count += 1;
+                        Ok(())
+                    })?;
+                }
+                assert_eq!(count, expected.len());
+                assert_eq!(fast.pending(), &text.as_bytes()[from..]);
+                assert_eq!(fast.depth, scalar.depth);
+                assert_eq!(fast.quote, scalar.quote);
+                assert_eq!(fast.escape, scalar.escape);
+                assert_eq!(fast.directive, scalar.directive);
+                assert_eq!(fast.previous, scalar.previous);
+                assert_eq!(fast.have_text, scalar.have_text);
+            }
+        }
+        Ok(())
     }
 }
