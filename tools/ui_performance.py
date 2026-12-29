@@ -86,15 +86,39 @@ def prepare(root, axis, burn):
 
 def memory(pids):
     """PSS avoids counting the same shared WebKit mappings repeatedly."""
-    total = Counter()
+    total, parts = Counter(), Counter()
     for pid in pids:
+        name = Path(f'/proc/{pid}/comm').read_text().strip()
+        role = {'sophy-desktop': 'desktop', 'WebKitWebProces': 'webview', 'WebKitNetworkPr': 'network',
+                'java': 'jvm'}.get(name, 'other')
         with Path(f'/proc/{pid}/smaps_rollup').open() as stream:
             for line in stream:
                 if line.startswith(('Rss:', 'Pss:')):
                     key, n, _ = line.split()
                     total[key[:-1].lower() + '_kib'] += int(n)
+                    if key == 'Pss:':
+                        parts[role] += int(n)
     assert total['pss_kib'] > 0
-    return dict(total, processes=len(pids))
+    return dict(total, processes=len(pids), pss_by_role_kib=dict(parts))
+
+
+def cpu_ticks():
+    with Path('/proc/stat').open() as stream:
+        counters = list(map(int, stream.readline().split()[1:9]))
+    return sum(counters), counters[3] + counters[4]
+
+
+def busy_percent(start, stop):
+    elapsed = stop[0] - start[0]
+    assert elapsed > 0
+    return round(100 * (1 - (stop[1] - start[1]) / elapsed), 2)
+
+
+def background_sample():
+    # Half-second sample before launch/after exit, outside all scored phases.
+    ticks = cpu_ticks()
+    time.sleep(.5)
+    return busy_percent(ticks, cpu_ticks())
 
 
 def point(rect):
@@ -108,7 +132,8 @@ def row_probe(rect):
 
 
 class Tracer:
-    def __init__(self, process, retained):
+    def __init__(self, process, retained, columns, chains):
+        self.chains = chains
         self.process = process
         self.rects = {}
         self.rejections = []
@@ -118,15 +143,15 @@ class Tracer:
             if key == 'reject':
                 self.rejections.append(fields[1])
             elif key == 'rejected':
-                assert int(fields[0]) == len(self.rejections) == 7
+                assert int(fields[0]) == len(self.rejections) == self.chains
                 return
             elif key == 'workload':
-                assert list(map(int, fields)) == [77, retained]
+                assert list(map(int, fields)) == [columns, retained]
             elif key == 'selected':
                 self.selected = list(map(int, fields))
             else:
                 self.rects[key] = tuple(map(int, fields))
-        assert self.selected == [0, 7, 0, 1]
+        assert self.selected == [0, self.chains, 0, 1]
 
     def receive(self):
         stream = self.process.stdout
@@ -148,7 +173,7 @@ class Tracer:
         return list(map(int, fields))
 
     def check(self, row, page):
-        assert self.state() == [3 if page == 'trace' else 0, 7, row, 1]
+        assert self.state() == [3 if page == 'trace' else 0, self.chains, row, 1]
 
     def memory(self):
         return memory([self.process.pid])
@@ -163,6 +188,9 @@ class Tracer:
         x, y, w, h = self.rects['panel']
         if page == 'trace':
             return [(x + 5, y + 30, 158, h - 80), (x + w // 2, y + 30, 36, h - 80)]
+        if self.chains == 1:
+            # The single-file Estimates pane uses a two-column table and a histogram.
+            return [(x + w // 2 + 5, y + 25, 155, 72), (x + 60, y + h - 102, w - 120, 22)]
         # Include the entire value range of the interval plot. All of some
         # integer distributions can sit outside the bottom half of the chart.
         return [(x + 205, y + 25, 290, 150), (x + 8, y + 225, 245, h - 260)]
@@ -173,17 +201,18 @@ class Tracer:
 
 
 @contextmanager
-def tracer(root, files, burn):
+def tracer(root, files, burn, counts, columns):
+    assert len(set(counts)) == 1
     sp.run([JDK / 'javac', '-J-Xmx256m', '-cp', JAR, '-d', root,
             'tools/trace_Tracer.java', 'tools/ui_performance_tracer.java'],
            capture_output=True, check=True, timeout=60)
     with (root / 'diagnostics').open('xb') as stderr:
         with sp.Popen([JDK / 'java', '-Xmx900m', f'-Duser.home={root.resolve()}',
                        '-cp', f'{JAR}:{root}', 'tracer.application.PerformanceTracer',
-                       str(burn), str(2001 - burn), *files],
+                       str(burn), str(counts[0]), str(columns), *files],
                       stderr=stderr, stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0) as process:
             try:
-                yield Tracer(process, 7 * (2001 - burn))
+                yield Tracer(process, sum(counts), columns, len(files))
             finally:
                 process.stdin.close()
                 try:
@@ -193,7 +222,7 @@ def tracer(root, files, burn):
                     process.wait(timeout=5)
 
 
-def cli_results(cli, files, names, burn):
+def cli_results(cli, files, names, burn, counts):
     references = {}
     for slot in ROWS:
         call = sp.run([cli, 'trace', '--workspace', '--threads', '1', '--compat', 'sophy',
@@ -202,30 +231,29 @@ def cli_results(cli, files, names, burn):
                       capture_output=True, timeout=60)
         assert not call.returncode, 'CLI reference failed'
         rows = json.loads(call.stdout)
-        assert len(rows) == 7 and all(r['retained'] == 2001 - burn for r in rows)
+        assert [r['retained'] for r in rows] == counts
         summary = rows[0]['workspace']['summary']
         references[slot] = dict(summary=[summary[k] for k in ('mean', 'hpd95', 'ess')],
                                 chains=[[r[k] for k in CHAIN_FIELDS] for r in rows])
     return references
 
 
-
 class Sophy:
-    def __init__(self, app, files, names, args):
+    def __init__(self, app, files, names, args, counts):
         self.app = app
         self.after = args.app == 'after'
         self.names = names
-        self.expected = cli_results(args.cli, files, names, args.burn)
+        self.expected = cli_results(args.cli, files, names, args.burn, counts)
         self.meta = dict(desktop_sha256=sha(args.desktop), cli_sha256=sha(args.cli),
                          summaries_sha256=hash_json(self.expected))
-        self.retained = 2001 - args.burn
+        self.chains = len(files)
         launch(app)
         assert app.eval('devicePixelRatio===1')
         app.button('Enter paths')
         app.wait('document.querySelector("textarea")')
         app.type('textarea[aria-label="File paths"]', '\ue007'.join(str(f.resolve()) for f in files))
         app.button('Import')
-        app.wait("""document.querySelectorAll('.review-file').length===7 &&
+        app.wait(f"""document.querySelectorAll('.review-file').length==={self.chains} &&
             [...document.querySelectorAll('button')].some(b=>b.textContent==='Import files' && !b.disabled)""", 30)
         app.button('Import files')
         app.wait("!document.querySelector('[role=dialog]') && document.querySelector('#mean')", 60)
@@ -233,9 +261,9 @@ class Sophy:
             app.click('#detail')
         app.wait("document.querySelector('#analysis').dataset.detail==='open'")
         configure(app, 'sophy', 'samples', str(args.burn))
-        app.wait(f"""document.querySelectorAll('#rows tr').length===7 &&
-            [...document.querySelectorAll('#rows tr [data-field=retained]')]
-             .filter(e=>Number(e.dataset.value)==={self.retained}).length===7 &&
+        app.wait(f"""document.querySelectorAll('#rows tr').length==={self.chains} &&
+            JSON.stringify([...document.querySelectorAll('#rows tr [data-field=retained]')]
+             .map(e=>Number(e.dataset.value)))===JSON.stringify({json.dumps(counts)}) &&
             document.querySelectorAll('#parameterList .sp-param[data-column]').length>={max(ROWS)+1} &&
             document.querySelector('#density svg') &&
             !document.querySelector('button[aria-label=Export]').disabled""", 60)
@@ -270,7 +298,7 @@ class Sophy:
             [...document.querySelectorAll('#rows tr')].map(row=>arguments[0].map(key=>
                row.querySelector('[data-field='+key+']')?.dataset.value))]""", CHAIN_FIELDS)
         assert selected == [self.names[row]] and column == self.names[row], 'wrong parameter'
-        assert len(chains) == 7, f'different chain count: {len(chains)}'
+        assert len(chains) == self.chains, f'different chain count: {len(chains)}'
         for value, expected in zip(values, self.expected[row]['summary'], strict=True):
             exact(value, expected)
         for fields, reference_fields in zip(chains, self.expected[row]['chains'], strict=True):
@@ -308,9 +336,9 @@ class Sophy:
 
 
 @contextmanager
-def sophy(root, files, names, args):
+def sophy(root, files, names, args, counts=None):
     with Native(args.desktop, root) as app:
-        yield Sophy(app, files, names, args)
+        yield Sophy(app, files, names, args, counts or [2001 - args.burn] * len(files))
 
 
 def hover(display, rect):
@@ -563,18 +591,31 @@ def run(args):
     assert not args.out.exists()
     assert args.out.resolve().is_relative_to(Path.cwd()), 'output must remain inside the workspace'
     Path('scratch').mkdir(exist_ok=True)
+    background = background_sample()
+    host_start = cpu_ticks()
     result = dict(start=io_audit.now(), app=args.app, count=args.count, page_count=args.pages,
                   x11=[1600, 1000], window=[1440, 900], memory_max_bytes=int((cgroup() / 'memory.max').read_text()),
                   platform=dict(kernel=os.uname().release, architecture=os.uname().machine,
                                 cpus=len(os.sched_getaffinity(0)), initial_load=os.getloadavg(),
+                                cpu_before_pct=background,
                                 disable_compositing=os.environ.get('WEBKIT_DISABLE_COMPOSITING_MODE') == '1'),
                   drivers_sha256={name: sha(Path('tools') / name) for name in (
                       'ui_performance.py', 'ui_performance_x11.py', 'ui_performance_tracer.java',
                       'desktop_driver.py', 'desktop_real.py', 'trace_Tracer.java', 'io_audit.py')})
     with tempfile.TemporaryDirectory(dir='scratch', prefix='frames-') as temp, Display() as display:
         root = Path(temp)
-        files, names, result['input'] = prepare(root, args.axis, args.burn)
-        context = tracer(root, files, args.burn) if args.app == 'tracer' else sophy(root, files, names, args)
+        if args.axis in ('single', 'segments'):
+            from ui_performance_large import large_input
+            assert args.burn == 0, 'large workload retains all rows'
+            assert args.axis != 'segments' or args.app != 'tracer', 'unequal blocks are a Sophy stress case only'
+            result['drivers_sha256']['ui_performance_large.py'] = sha(Path('tools/ui_performance_large.py'))
+            files, names, result['input'] = large_input(root, args.axis == 'segments')
+            counts = result['input']['rows_per_file']
+        else:
+            files, names, result['input'] = prepare(root, args.axis, args.burn)
+            counts = [2001 - args.burn] * len(files)
+        context = (tracer(root, files, args.burn, counts, len(names)) if args.app == 'tracer'
+                   else sophy(root, files, names, args, counts))
         with context as ui, FileWatch(files) as watch:
             result['client'] = ui.report()
             if args.app == 'tracer' and ui.rejections:
@@ -600,6 +641,8 @@ def run(args):
                 result['status'] = 'measured'
     result['finished'] = io_audit.now()
     result['platform']['final_load'] = os.getloadavg()
+    result['platform']['cpu_during_pct'] = busy_percent(host_start, cpu_ticks())
+    result['platform']['cpu_after_pct'] = background_sample()
     result['memory_peak_bytes'] = int((cgroup() / 'memory.peak').read_text())
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open('x') as stream:
@@ -615,7 +658,7 @@ def main():
     parser.add_argument('--desktop', type=Path, default=Path('bin/sophy-desktop'))
     parser.add_argument('--cli', type=Path, default=Path('bin/sophy'))
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--axis', choices=['raw', 'index'], default='raw')
+    parser.add_argument('--axis', choices=['raw', 'index', 'single', 'segments'], default='raw')
     parser.add_argument('--burn', type=int, choices=[0, 740], default=740)
     parser.add_argument('--count', type=int, default=100)
     parser.add_argument('--pages', type=int, default=20)

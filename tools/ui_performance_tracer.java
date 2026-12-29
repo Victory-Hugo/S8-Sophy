@@ -41,9 +41,10 @@ class PerformanceTracer {
     static void run(String[] args) throws Exception {
         int removed = Integer.parseInt(args[0]);
         int retained = Integer.parseInt(args[1]);
+        int columns = Integer.parseInt(args[2]);
         List<LogFileTraces> loaded = new ArrayList<>();
         int rejects = 0;
-        for (int i = 2; i < args.length; i++) {
+        for (int i = 3; i < args.length; i++) {
             File f = new File(args[i]);
             LogFileTraces t = new LogFileTraces(f.getName(), f);
             try {
@@ -52,13 +53,13 @@ class PerformanceTracer {
                 String message = String.valueOf(ex.getMessage());
                 String reason = message.contains("step") || message.contains("spacing") ||
                                 message.contains("interval") ? "spacing" : "other";
-                send("reject " + (i - 2) + " " + reason);
+                send("reject " + (i - 3) + " " + reason);
                 rejects++;
                 continue;
             }
             t.setBurnIn(removed * t.getStepSize());
             if (t.getBurninStateCount() != removed || t.getStateCount() != retained ||
-                t.getTraceCount() != 77) throw new IllegalStateException("different workload");
+                t.getTraceCount() != columns) throw new IllegalStateException("different workload");
             loaded.add(t);
         }
         if (rejects > 0) {
@@ -84,7 +85,7 @@ class PerformanceTracer {
         });
         waitUntil("combined statistics", () -> {
             for (LogFileTraces t : loaded) if (!ready(t)) return false;
-            return ready((TraceList) field(frame, "combinedTraces"));
+            return loaded.size() == 1 || ready((TraceList) field(frame, "combinedTraces"));
         }, 120000);
         edt(() -> {
             for (LogFileTraces t : loaded) {
