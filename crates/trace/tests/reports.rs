@@ -427,3 +427,81 @@ fn rename_preserves_sources_and_selections() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn scientific_state_and_nonfinite_reasons() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("scientific.log");
+    write(
+        &input,
+        "state\ttheta\tlabel\n0E3\t1e-15\t001\n1E3\tNA\t1\n2e3\tNaN\tblue\n3e3\t+Infinity\t001\n4e3\t-INF\tblue\n5e3\t-2.5e-15\tblue\n",
+    )?;
+    let mut r = Request {
+        inputs: vec![input.clone()],
+        burnin: Some(Burnin::Samples(0)),
+        ..Request::default()
+    };
+    for compat in [
+        Compat::Sophy,
+        Compat::Beastx,
+        Compat::Beast2,
+        Compat::Tracer,
+    ] {
+        r.compat = compat;
+        let summary = rows(&r);
+        assert_eq!(summary[0]["last_state"], 5000);
+        assert_eq!(summary[0]["count"], 2);
+        assert_eq!(summary[0]["missing"], 4);
+        for name in ["nan", "absent", "positive_infinity", "negative_infinity"] {
+            assert_eq!(summary[0]["missing_reasons"][name], 1);
+        }
+        assert_eq!(summary[1]["unique"], 3);
+        assert_eq!(summary[1]["mode"], "blue");
+    }
+    r.options.insert("missing".into(), "error".into());
+    let error = run(&r).unwrap_err().to_string();
+    assert!(
+        error.contains("absent cell") && error.contains("state 1000"),
+        "{error}"
+    );
+    r.options.remove("missing");
+    write(input, "state\tx\n0\t1e999\n1\t0\n")?;
+    assert!(format!("{:#}", run(&r).unwrap_err()).contains("outside f64 range"));
+    Ok(())
+}
+
+#[test]
+fn irregular_delphy_uses_actual_state_threshold() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("irregular.log");
+    write(
+        &input,
+        "state\tnumMuts\tlikelihood_really_logG\n0\t1\t1\n125100\t2\t2\n208500\t3\t3\n333600\t4\t4\n417000\t5\t5\n",
+    )?;
+    let mut r = Request {
+        inputs: vec![input.clone()],
+        burnin: Some(Burnin::States(220000)),
+        ..Request::default()
+    };
+    for compat in [
+        Compat::Sophy,
+        Compat::Beastx,
+        Compat::Beast2,
+        Compat::Tracer,
+    ] {
+        r.compat = compat;
+        let summary = rows(&r);
+        assert_eq!(summary[0]["first_state"], 333600);
+        assert_eq!(summary[0]["removed"], 3);
+        assert_eq!(summary[0]["act_unit"], "retained_draws");
+        assert!(summary[0]["step_states"].is_null());
+        assert!(summary[0]["input_step"].is_null());
+    }
+    r.burnin = Some(Burnin::Samples(0));
+    write(&input, "state\tx\n0\t0\n10\t1\n31\t2\n")?;
+    assert!(run(&r).is_err());
+    r.options.insert("until-state".into(), "5".into());
+    write(input, "state\tx\n10\t1\n0\t2\n")?;
+    assert!(format!("{:#}", run(&r).unwrap_err()).contains("ambiguous"));
+    Ok(())
+}
