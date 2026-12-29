@@ -30,6 +30,11 @@ pub const SPECS: &[Spec] = &[
         "Export eight X tree distances to the final annotated target",
     ),
     Spec::new(
+        "burnin-trees",
+        "N",
+        "X annotate only. Skip the first N trees per chain in addition to a state threshold",
+    ),
+    Spec::new(
         "limit-frequency",
         "PROB",
         "Minimum posterior probability for trait summaries in [0,1], default 0",
@@ -37,7 +42,7 @@ pub const SPECS: &[Spec] = &[
     Spec::new(
         "limit-count",
         "N",
-        "Minimum observations for trait summaries, default 1",
+        "Minimum observations for trait summaries, default 1 (X 0)",
     ),
     Spec::new(
         "hpd-intervals",
@@ -452,7 +457,7 @@ impl Settings {
             topology,
             heights,
             min_frequency,
-            min_count: number("limit-count", 1, 0)?,
+            min_count: number("limit-count", if x { 0 } else { 1 }, 0)?,
             hpd: levels("hpd-intervals", "0.95", true)?,
             min_hpd: number("hpd-limit", if x { 10 } else { 1 }, 1)?,
             kde: r.flag("kde") || r.opt("kde-count").is_some() || r.opt("kde-limit").is_some(),
