@@ -138,6 +138,8 @@ def stage_list(a):
     test('pty-live',850,'pty_live',CLI)
     run('pty-workflow',1150,'/usr/bin/python3','-u','tools/tui_workflow.py',
         '--exe',CLI,'--out',E/'pty-workflow',env=pyte)
+    run('terminal-gallery',1250,'bash','tools/desktop-test.sh','tools/tui_screens.py',
+        '--exe',CLI,'--out',E/'terminal-gallery',env=pyte)
     test('oracles',5750,'oracles','--exe',CLI,'--core',CORE,'--out',ORACLE)
     test('entries',1900,'entry_evidence','--root',ORACLE,'--reports',REPORT,'--negative-controls')
     test('figures',1960,'figure_audit','--exe',CLI,'--out',E/'figures','--oracles',ORACLE)
@@ -150,14 +152,19 @@ def stage_list(a):
     gui('desktop-real','real','--desktop',DESK,'--cli',CLI,'--core',CORE)
     gui('desktop-cases','trace_cases','--desktop',DESK,'--cli',CLI,'--core',CORE)
     gui('desktop-controls','controls','--desktop',DESK,'--cli',CLI,env=pyte)
+    gui('desktop-interaction','interaction','--desktop',DESK,'--cli',CLI,env=pyte)
     gui('desktop-matrix','matrix','--desktop',DESK,'--pty',ORACLE/'pty')
     run('ssh',2200,'/usr/bin/python3','tools/ssh_check.py','--worker',CLI,'--out',E/'ssh.json',env=ssh)
     gui('desktop-ssh','ssh','--exe',DESK,'--worker',CLI,env=ssh)
     if a.windows:
         run('windows-build',5150,'bash','tools/cross-windows.sh','scratch/ship-windows')
+        run('windows-terminal',850,'bash','tools/windows-terminal.sh','scratch/ship-windows/sophy.exe',
+            E/'windows-terminal')
         run('windows-precision',1100,'bash','tools/windows-precision.sh')
         test('licenses-windows',1550,'dependency_licenses','--target','x86_64-pc-windows-gnu','--out',E/'licenses-windows')
         test('windows',2000,'windows_ssh','--bin','scratch/ship-windows','--out',E/'windows','--worker',CLI,env=ssh)
+        run('windows-real',1250,'/usr/bin/python3','-u','tools/windows_real.py',
+            '--bin','scratch/ship-windows','--out',E/'windows-real',env=pyte)
     if a.apple:
         for cpu in ('x86_64','aarch64'):
             run('apple-'+cpu,2600,'cargo','check','--workspace','--locked','--offline','--target',cpu+'-apple-darwin')

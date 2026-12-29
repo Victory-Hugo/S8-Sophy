@@ -236,7 +236,7 @@ def terminal():
     require(report['status']=='PASS' and report['exe']==sha(CLI)
             and report['driver']==sha(Path('tools/tui_workflow.py')), 'terminal workflow identity')
     events=0
-    for scenario in ('monitor','paste','trace','manual'):
+    for scenario in ('monitor','paste','rawpaths','trace','manual'):
         session=report[scenario]
         require(session['terminal_restored'] and session['tui_exit']==0 and session['events'], 'terminal restoration')
         for event in session['events']:
@@ -246,9 +246,43 @@ def terminal():
             require(all(s in text for s in event['visible']) and all(s not in text for s in event['absent']),
                     'terminal screen contents')
             events+=1
-    require(events>=59,'terminal workflow coverage')
+    require(events>=88 and [Path(p).name for p in report['rawpaths']['ordered_inputs']]
+            ==['chain-1.log','chain-2.log'],'terminal workflow coverage')
     data['workflow']=dict(events=events,summary=ref(root/'summary.json'))
+    gallery=E/'terminal-gallery'
+    capture=read(gallery/'screens.json')
+    require(capture['executable']==report['exe'] and capture['driver']==sha(Path('tools/tui_screens.py'))
+            and capture['inputs']['retained']==8827 and capture['inputs']['parameters']==77
+            and len(capture['screens'])>=27 and int(capture['recording']['nb_frames'])>=192,
+            'terminal gallery')
+    for key,item in capture['screens'].items(): ref(gallery/(key+'.png'),item['sha256'])
+    data['workflow'].update(gallery=ref(gallery/'screens.json'),
+                            video=ref(gallery/'live-monitor.mp4',capture['recording']['sha256']))
     return {k:v for k,v in data.items() if k!='samples_ms'}
+
+
+def windows_terminal(exe):
+    root=E/'windows-terminal'
+    report=passed(root/'summary.json')
+    require(report['exe']==exe and report['replayed_parameters']==77 and
+            report['source']==sha(Path('tools/windows_terminal.c')) and
+            report['driver']==sha(Path('tools/windows_terminal.py')),'Windows terminal identity')
+    events=0
+    for scenario in ('monitor','trace','raw','lf','bracket','quoted','arrays'):
+        session=report[scenario]
+        require(session['restored'] and session['exit']==0 and session['events'],'ConPTY restoration')
+        if scenario not in ('monitor','trace'):
+            require([p.rsplit('\\',1)[-1] for p in session['ordered_inputs']]==['chain-1.log','chain-2.log'],
+                    'Windows path order')
+        for event in session['events']:
+            frame=root/scenario/event['screen']
+            ref(frame,event['sha256'])
+            text=frame.read_text()
+            require(all(s in text for s in event['expected']) and all(s not in text for s in event['absent']),
+                    'ConPTY screen contents')
+            events+=1
+    require(events>=48,'Windows terminal workflow coverage')
+    return dict(events=events,summary=ref(root/'summary.json'))
 
 
 def endurance():
@@ -314,7 +348,7 @@ def gui_checks(env):
     linux=env['cli']['sha256']
     desk=env['desktop']['sha256']
     native={}
-    for name in ['ice','recovery','live','real','cases','controls','scale','ssh']:
+    for name in ['ice','recovery','live','real','cases','controls','scale','ssh','interaction']:
         base=E/('desktop-'+name)
         d=passed(base/'summary.json')
         require(d['desktop_sha256']==desk and d.get('cli_sha256',linux)==linux and
@@ -323,6 +357,12 @@ def gui_checks(env):
             driver='trace_cases' if name=='cases' else name
             ref('tools/desktop_'+driver+'.py',d['driver_sha256'])
         native[name]=d
+    interaction=native['interaction']
+    require(len(interaction['screens'])>=25 and interaction['drag']['deferred_until_release']
+            and interaction['inputs']['retained']==8827 and interaction['inputs']['parameters']==77
+            and int(interaction['recording']['nb_frames'])>=240,'desktop interaction coverage')
+    for key,h in interaction['screens'].items(): ref(E/'desktop-interaction'/(key+'.png'),h)
+    movie=ref(E/'desktop-interaction/tracer-interaction.mp4',interaction['recording']['sha256'])
     ice=native['ice']
     for theme in ('Dark','Light'):
         for panel in ('Home','Trace','Detail','Live'):
@@ -381,6 +421,7 @@ def gui_checks(env):
             and peer['cancelled'] and peer['server']['unchanged'] and int(peer['first_state'])==9007199254741993
             and peer['retained']==19,'SSH interoperability')
     return dict(kit_files=kit['members'],kit_interactions=len(kit['preview']['checks']),browser=browser,
+        interaction=ref(E/'desktop-interaction/summary.json'),recording=movie,
         navigation=actions['navigation'],screens=ice['screens'],resizes=len(ice['resizes']),
         trace_fields=sum(d['fields'] for d in ice['comparisons']),case_checks=cases['verified_cases'],
         real_comparisons={k:len(item['series']) for k,item in data.items()},live_cancellations=len(live['cancellations']),
@@ -472,6 +513,17 @@ def delivery(head,settings,env):
             require(win[k+'_sha256']==doc['artifacts'][exe]['sha256'],'Windows package '+k)
             ref(Path('scratch/ship-windows')/exe,win[k+'_sha256'])
         windows={k:win[k] for k in 'platform release arch engine open_ms remote pinned'.split()}
+        windows['terminal']=windows_terminal(win['cli_sha256'])
+        real=E/'windows-real'
+        ui=passed(real/'summary.json')
+        require(ui['desktop_sha256']==win['desktop_sha256'] and ui['cli_sha256']==win['cli_sha256']
+                and ui['checks']['matches_cli'] and ui['checks']['retained']==8827
+                and len(ui['screens'])>=9 and set(ui['commands'])==COMMANDS and
+                read(real/'inputs.json')==read(E/'desktop-interaction/summary.json')['inputs'],
+                'Windows real input and interaction coverage')
+        for key,h in ui['screens'].items():ref(real/(key+'.png'),h)
+        for key,record in ui['commands'].items():ref(real/(key+'.json'),record['sha256'])
+        windows['interaction']=ref(real/'summary.json')
     require(set(archives)==expected,'expected release archives')
     for name,arc in archives.items():
         ref(Path('dist')/name,arc['sha256'])

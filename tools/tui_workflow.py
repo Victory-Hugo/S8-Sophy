@@ -79,7 +79,7 @@ def check(exe,out):
         record=report[case]={}
         return Cells([exe,'tui','--color','always',*args],folder,record)
     with tempfile.TemporaryDirectory(dir='scratch') as d:
-        root=Path(d)
+        root=Path(d).resolve().relative_to(Path.cwd())
         paths,names,info=prepare(root,'raw',740)
         report['inputs']=info
         short=[str(path) for path in paths[:2]]
@@ -126,14 +126,34 @@ def check(exe,out):
             t.step(b'x','Error ·','77 parameters')
             t.step(b'r','Watching','77 parameters')
             t.step(ESC,'Cancelled')
-        with session('paste',['--action','monitor']) as t:
+        arrays=root/'arrays.json'
+        with session('paste',['--action','monitor','--save-config',arrays]) as t:
             t.step(b'','Sophy','Workspace')
             t.step(b'iabc'+LEFT+b'X','abXc')
             t.step(b'\x15'+paste('乙甲.log')+LEFT*5+paste('α'),'乙α甲.log')
             t.step(b'\x15'+paste('\r\n'.join(short)+'\r\n')+ENTER,'2 inputs','Changed ·')
             t.step(ENTER,'Watching','77 parameters','2 chains')
             t.step(b'\t'+ENTER+b'e','inputs ›')
-            t.step(b'\x15'+paste(''.join(json.dumps([p]) for p in short))+ENTER,'2 inputs',omit=['trailing characters','inputs ›'])
+            t.step(b'\x15'+paste(''.join(json.dumps([p]) for p in reversed(short)))+ENTER,
+                   '2 inputs','chain-2.log',omit=['trailing characters','inputs ›'])
+            t.step(b'e','--config')
+            assert json.loads(arrays.read_bytes())['inputs']==short[::-1]
+        raw=root/'raw.json'
+        with session('rawpaths',['--action','monitor','--save-config',raw]) as t:
+            t.step(b'','Workspace')
+            t.step(b'i','add ›')
+            t.step(short[0].encode()+b'\n','add +1 ›',omit=['Changed ·'])
+            t.step(short[1].encode(),'add +1 ›','chain-2.log',omit=['Changed ·'])
+            t.step(b'\x15','add ›',omit=['chain-2.log','Changed ·'])
+            t.step('\r\n'.join(short).encode()+ENTER,'2 inputs','Changed ·',omit=['add ›','Error ·'])
+            assert not raw.exists()
+            t.step(ENTER,'Watching','2 chains','77 parameters')
+            t.step(b'e','--config')
+            req=json.loads(raw.read_bytes())
+            assert req['inputs']==short and req['columns']==[]
+            report['rawpaths']['ordered_inputs']=req['inputs']
+            t.step(b'B\x15samples:740\rp','burn samples:740','View paused','77 parameters','1261')
+            t.step(b'p','Watching','77 parameters')
         dest=root/'selected.json'
         svg=root/'figure.svg'
         with session('trace',['--action','trace','--save-config',dest,'--burnin-samples','740',*short]) as t:
