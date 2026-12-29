@@ -112,6 +112,8 @@ Sophy 的 `--compat` 独立于 `--input-format`。兼容选项使用 `sophy comb
 
 ## 验证与重放
 
+[入口和异常核查](io-boundaries.md) 说明上游差异、启用条件，以及在离线环境中运行完整矩阵和极值测试的方法。
+
 ```sh
 cargo test --locked --offline -p sophy-io
 cargo clippy --locked --offline -p sophy-io --all-targets --no-deps -- -D warnings
