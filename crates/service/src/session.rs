@@ -66,6 +66,13 @@ enum Query {
         id: u64,
         index: usize,
     },
+    Publish {
+        id: u64,
+        format: Format,
+        output: Option<PathBuf>,
+        #[serde(default)]
+        extras: std::collections::BTreeMap<String, String>,
+    },
     Snapshot {
         id: u64,
         generation: Option<u64>,
@@ -372,6 +379,45 @@ impl Session {
                 self.check(id)?;
                 self.cancel();
                 json!({"cancelled":true})
+            }
+            Query::Publish {
+                id,
+                format,
+                output,
+                extras,
+            } => {
+                self.check(id)?;
+                ensure!(
+                    self.task.action == Action::Trace
+                        && self.task.flag("workspace")
+                        && matches!(self.product, Some(Product::Result(_))),
+                    "display a trace snapshot before export"
+                );
+                ensure!(
+                    output.is_some() || !extras.is_empty(),
+                    "choose an output first"
+                );
+                let mut task = self.task.clone();
+                task.format = format;
+                task.output = output;
+                for (key, value) in extras {
+                    ensure!(
+                        AUX_OUTPUTS.contains(&key.as_str()),
+                        "only output paths can change during export"
+                    );
+                    task.options.insert(key, value);
+                }
+                validate(&task)?;
+                let Some(Product::Result(pages)) = self.product.take() else {
+                    unreachable!()
+                };
+                self.started = Instant::now();
+                self.id = self.worker.publish(task, pages);
+                self.status = "running";
+                self.elapsed_ms = 0.;
+                self.error = None;
+                self.progress = None;
+                json!({"id":self.id})
             }
             Query::Snapshot {
                 id,
