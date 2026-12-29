@@ -239,3 +239,69 @@ fn exact_projection_and_thread_budget() -> anyhow::Result<()> {
     assert!(run(&r).is_err());
     Ok(())
 }
+
+#[test]
+fn per_chain_burn_after_expanding_directories() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for name in ["a.log", "b.log"] {
+        write(
+            dir.path().join(name),
+            "state\tparameter\n0\t1\n10\t2\n20\t3\n",
+        )?;
+    }
+    let mut r = Request {
+        inputs: vec![dir.path().into()],
+        burnin: Some(Burnin::Samples(0)),
+        ..Request::default()
+    };
+    r.options.insert("recursive".into(), "true".into());
+    r.chain_burnin.insert(2, Burnin::Samples(1));
+    let values = rows(&r);
+    assert_eq!(values[0]["removed"], 0);
+    assert_eq!(values[1]["removed"], 1);
+    r.chain_burnin.insert(3, Burnin::Samples(1));
+    assert!(run(&r).is_err());
+    Ok(())
+}
+
+#[test]
+fn block_decoder_matches_streaming_for_finite_and_mixed_types() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("blocks.log");
+    let mut text = String::from("# Example log\r\nstate\talpha\tbeta\tgamma\tdelta\tcategory\n");
+    for i in 0..32000 {
+        let x = (i as f64 * 0.6180339887498948).sin();
+        text.push_str(&format!(
+            "{}\t{x}\t{}\t{:.17}\t{}\t{}\n",
+            i * 1000,
+            x * x,
+            (x + 2.).ln(),
+            i % 7,
+            i % 5
+        ));
+    }
+    assert!(text.len() > 2 << 20);
+    text.pop();
+    write(&path, &text)?;
+    let mut r = Request {
+        inputs: vec![path.clone()],
+        thin: 3,
+        threads: 1,
+        ..Request::default()
+    };
+    let expected = run(&r)?;
+    r.threads = 3;
+    assert_eq!(run(&r)?, expected);
+    text.push_str("\n32000000\t1.0\t2.0\t3.0\t0\tnew level\n");
+    write(&path, &text)?;
+    let expected = run(&r)?;
+    r.threads = 1;
+    assert_eq!(run(&r)?, expected);
+    text.push_str("32000000\t1.0\t1.0\t3.0\t0\t4\n");
+    write(&path, text)?;
+    for threads in [1, 3] {
+        r.threads = threads;
+        assert!(run(&r).is_err());
+    }
+    Ok(())
+}

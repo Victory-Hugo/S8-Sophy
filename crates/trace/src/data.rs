@@ -337,6 +337,12 @@ pub(crate) fn paths(r: &Request) -> Result<Vec<PathBuf>> {
         }
     }
     ensure!(!paths.is_empty(), "no log files found");
+    ensure!(
+        r.chain_burnin
+            .keys()
+            .all(|&k| (1..=paths.len()).contains(&k)),
+        "chain burn-in must refer to an available input after directory expansion"
+    );
     Ok(paths)
 }
 
@@ -419,102 +425,112 @@ fn load_one(
     let overhead = if paired { 41 } else { 25 };
     let mut restarted = false;
     let mut code_bytes = 0usize;
-    visit(path, ctx, limit, |names, row| {
-        if until.is_some_and(|k| row.state > k) {
-            return Ok(());
-        }
-        if row.index == 0 {
-            delphy = sophy_io::delphy::is_header(names);
-        }
-        if let Some(prev) = states.last() {
-            ensure!(
-                row.state > *prev || (paired && row.state < *prev),
-                "chain {chain}: duplicate or decreasing state at record {}",
-                row.index + 1
-            );
-            restarted |= row.state < *prev;
-            if states.len() >= 2 && row.state.checked_sub(*prev) != states[1].checked_sub(states[0])
-            {
-                irregular = true;
+    if let Some(table) = crate::numeric::read(r, ctx, path, requested, limit)? {
+        columns = table.columns;
+        states = table.states;
+        auto.extend(0..columns.len());
+        column_count = table.width;
+        delphy = table.delphy;
+        irregular = table.irregular;
+    } else {
+        visit(path, ctx, limit, |names, row| {
+            if until.is_some_and(|k| row.state > k) {
+                return Ok(());
             }
-        }
-        ensure!(
-            row.segment == 1 || delphy || paired,
-            "chain {chain}: state rollback, duplicate or step change at record {} (segment {})",
-            row.index + 1,
-            row.segment
-        );
-        if row.index == 0 {
-            column_count = names.len() - 1;
-            for &name in overrides.keys() {
-                ensure!(
-                    names.iter().skip(1).any(|s| s == name),
-                    "unknown column for --types: {name}"
-                )
+            if row.index == 0 {
+                delphy = sophy_io::delphy::is_header(names);
             }
-            let choose = if requested.is_empty() {
-                &names[1..]
-            } else {
-                requested
-            };
-            for name in choose {
-                let index = names
-                    .iter()
-                    .position(|v| v == name)
-                    .with_context(|| format!("chain {chain}: missing parameter {name}"))?;
-                ensure!(index > 0, "state is the sample axis, not a parameter");
+            if let Some(prev) = states.last() {
                 ensure!(
-                    !columns.iter().any(|c| c.index == index),
-                    "duplicate parameter {name}"
+                    row.state > *prev || (paired && row.state < *prev),
+                    "chain {chain}: duplicate or decreasing state at record {}",
+                    row.index + 1
                 );
-                let kind = overrides.get(name.as_str()).copied().unwrap_or_default();
-                if kind == Kind::Auto {
-                    auto.push(columns.len())
-                }
-                columns.push(Column::new(name, index, kind));
-            }
-            ensure!(!columns.is_empty(), "no parameters");
-            if let Some(spec) = r.opt("filter") {
-                for cond in spec.split(';') {
-                    filters.push(Filter::parse(cond, names)?)
+                restarted |= row.state < *prev;
+                if states.len() >= 2
+                    && row.state.checked_sub(*prev) != states[1].checked_sub(states[0])
+                {
+                    irregular = true;
                 }
             }
-        }
-        if states.len() == states.capacity() {
-            let next = (states.capacity() * 2).max(4);
             ensure!(
-                (next as u128) * (overhead + 8 * columns.len()) as u128 + code_bytes as u128
-                    <= limit as u128,
-                "memory budget exceeded while reading chain {chain}; select fewer parameters or raise --memory-limit"
+                row.segment == 1 || delphy || paired,
+                "chain {chain}: state rollback, duplicate or step change at record {} (segment {})",
+                row.index + 1,
+                row.segment
             );
-        }
-        states.push(row.state);
-        let mut take = true;
-        for condition in &filters {
-            if !condition.test(row.values)? {
-                take = false;
-                break;
+            if row.index == 0 {
+                column_count = names.len() - 1;
+                for &name in overrides.keys() {
+                    ensure!(
+                        names.iter().skip(1).any(|s| s == name),
+                        "unknown column for --types: {name}"
+                    )
+                }
+                let choose = if requested.is_empty() {
+                    &names[1..]
+                } else {
+                    requested
+                };
+                for name in choose {
+                    let index = names
+                        .iter()
+                        .position(|v| v == name)
+                        .with_context(|| format!("chain {chain}: missing parameter {name}"))?;
+                    ensure!(index > 0, "state is the sample axis, not a parameter");
+                    ensure!(
+                        !columns.iter().any(|c| c.index == index),
+                        "duplicate parameter {name}"
+                    );
+                    let kind = overrides.get(name.as_str()).copied().unwrap_or_default();
+                    if kind == Kind::Auto {
+                        auto.push(columns.len())
+                    }
+                    columns.push(Column::new(name, index, kind));
+                }
+                ensure!(!columns.is_empty(), "no parameters");
+                if let Some(spec) = r.opt("filter") {
+                    for cond in spec.split(';') {
+                        filters.push(Filter::parse(cond, names)?)
+                    }
+                }
             }
-        }
-        accepted.push(take);
-        let width = columns.len();
-        for c in &mut columns {
-            let before = c.codes.len();
-            c.append(row.values[c.index], row.line)?;
-            if c.codes.len() != before {
-                code_bytes += 2 * row.values[c.index].len() + 128;
+            if states.len() == states.capacity() {
+                let next = (states.capacity() * 2).max(4);
                 ensure!(
-                    code_bytes as u64 + (states.capacity() * (overhead + 8 * width)) as u64
-                        <= limit,
-                    "category dictionary exceeds memory budget in chain {chain}"
+                    (next as u128) * (overhead + 8 * columns.len()) as u128 + code_bytes as u128
+                        <= limit as u128,
+                    "memory budget exceeded while reading chain {chain}; select fewer parameters or raise --memory-limit"
                 );
             }
-        }
-        if show && states.len().is_multiple_of(8192) {
-            ctx.update("read rows", states.len() as u64, None)?;
-        }
-        Ok(())
-    })?;
+            states.push(row.state);
+            let mut take = true;
+            for condition in &filters {
+                if !condition.test(row.values)? {
+                    take = false;
+                    break;
+                }
+            }
+            accepted.push(take);
+            let width = columns.len();
+            for c in &mut columns {
+                let before = c.codes.len();
+                c.append(row.values[c.index], row.line)?;
+                if c.codes.len() != before {
+                    code_bytes += 2 * row.values[c.index].len() + 128;
+                    ensure!(
+                        code_bytes as u64 + (states.capacity() * (overhead + 8 * width)) as u64
+                            <= limit,
+                        "category dictionary exceeds memory budget in chain {chain}"
+                    );
+                }
+            }
+            if show && states.len().is_multiple_of(8192) {
+                ctx.update("read rows", states.len() as u64, None)?;
+            }
+            Ok(())
+        })?;
+    }
     if show {
         ctx.update("read rows", states.len() as u64, Some(states.len() as u64))?;
     }
@@ -558,14 +574,16 @@ fn load_one(
     let raw_first = states[0];
     let raw_last = states[raw_count - 1];
     let mut indices = Vec::with_capacity(states.len());
-    if r.flag("display-burnin") {
+    if r.flag("display-burnin")
+        || (r.compat == Compat::Tracer && r.opt("panel") == Some("trace") && !r.flag("hide-burnin"))
+    {
         indices.extend(0..burn_count)
     }
     let start = indices.len();
     indices.extend(
         (burn_count..states.len())
             .step_by(r.thin)
-            .filter(|&i| accepted[i]),
+            .filter(|&i| accepted.is_empty() || accepted[i]),
     );
     ensure!(
         indices.len() > start,
@@ -574,8 +592,12 @@ fn load_one(
     // Compact after the sample count is known. The input need not be seekable for
     // a numeric trace. This keeps the burn-in anchor independent of filtering.
     let compact = |v: &mut Vec<f64>| {
-        for (dst, &src) in indices.iter().enumerate() {
-            v[dst] = v[src]
+        if indices[0] + indices.len() == indices[indices.len() - 1] + 1 {
+            v.copy_within(indices[0]..indices[0] + indices.len(), 0);
+        } else {
+            for (dst, &src) in indices.iter().enumerate() {
+                v[dst] = v[src]
+            }
         }
         v.truncate(indices.len());
     };
