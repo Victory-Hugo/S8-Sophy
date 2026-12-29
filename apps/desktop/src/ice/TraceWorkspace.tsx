@@ -54,11 +54,13 @@ function measure(width: number) {
 
 function Header({
   parameter,
+  alias,
   unit,
   burn,
   compact,
 }: {
   parameter: string
+  alias?: string
   unit: string
   burn: string
   compact: () => void
@@ -94,9 +96,9 @@ function Header({
   }
   return (
     <header className="sp-page-head">
-      <h1 id="traceHeading" title={parameter}>
+      <h1 id="traceHeading" title={parameter} data-column={parameter}>
         <span id="paramTitle" className="sp-ellipsis">
-          {parameter ? parameterName(parameter) : "Trace analysis"}
+          {alias || (parameter ? parameterName(parameter) : "Trace analysis")}
         </span>
         {unit && (
           <span className="sp-unit" id="unit">
@@ -245,7 +247,13 @@ export function TraceWorkspace({ dark }: { dark: boolean }) {
   const density = view ? <DensityPlot snapshot={view} /> : blank
   return (
     <section className="sp-page ice-trace" id="trace" aria-labelledby="traceHeading" data-dark={dark}>
-      <Header parameter={parameter} unit={view?.unit || ""} burn={burn} compact={() => setCompact(true)} />
+      <Header
+        parameter={parameter}
+        alias={view?.chains[0].column !== parameter ? view?.chains[0].column : undefined}
+        unit={view?.unit || ""}
+        burn={burn}
+        compact={() => setCompact(true)}
+      />
       <div className="sp-analysis" id="analysis" data-detail={w.detail ? "open" : "closed"}>
         <TraceParameters compact={compact} toggle={setCompact} />
         <Grip pane="params" />

@@ -102,7 +102,7 @@ export function snapshot(data: unknown, column: string, sources: Source[]): Snap
   for (const row of result) {
     const v = row.workspace
     if (
-      row.column !== column ||
+      (row.source_column ?? row.column) !== column ||
       typeof row.chain !== "number" ||
       !isRow(v) ||
       v.version !== 1 ||
@@ -141,6 +141,18 @@ export function burnSummary(settings: (Burnin | null)[]) {
   const labels = [...new Set(settings.map(burnText))]
   return labels.length === 1 ? "Burn-in " + labels[0] : "Per chain"
 }
+export function bracketUnit(unit?: string) {
+  if (!unit) return ""
+  const compact: Record<string, string> = {
+    "years before latest tip": "yr",
+    "calendar year": "year",
+    years: "yr",
+    "per year": "yr⁻¹",
+    "population years": "pop. yr",
+    "log population years": "log pop. yr",
+  }
+  return " (" + (compact[unit] || unit) + ")"
+}
 
 const short = new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 })
 const integer = new Intl.NumberFormat(locale)
@@ -159,6 +171,11 @@ export function interval(bounds?: Interval) {
   let [a, b] = bounds.map(pretty)
   if (a === b && bounds[0] !== bounds[1]) [a, b] = bounds.map(String)
   return a + " – " + b
+}
+const narrow = new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 })
+export function essLabel(value: number | null) {
+  if (value == null || value < 0.001 || value >= 1e6) return pretty(value)
+  return narrow.format(value)
 }
 export function exact(value: unknown) {
   return value == null ? "Unavailable" : Array.isArray(value) ? value.join(" – ") : String(value)

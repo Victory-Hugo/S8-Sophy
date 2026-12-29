@@ -2,7 +2,16 @@ import { useState, type ReactNode } from "react"
 import { ChevronLeft, Info, TriangleAlert } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { chainColor } from "./traceAxis"
-import { burnText, chainTitle, exact, interval, pretty, type Chain, type Snapshot } from "./traceModel"
+import {
+  bracketUnit,
+  burnText,
+  chainTitle,
+  exact,
+  interval,
+  pretty,
+  type Chain,
+  type Snapshot,
+} from "./traceModel"
 
 function Metric({
   id,
@@ -23,7 +32,11 @@ function Metric({
       <TooltipTrigger asChild>
         <div tabIndex={0} aria-label={message}>
           <dt>{label}</dt>
-          <dd id={id} data-value={exact(value)}>
+          <dd
+            id={id}
+            data-value={exact(value)}
+            data-long={typeof children === "string" && children.length > 19}
+          >
             {children}
           </dd>
         </div>
@@ -82,8 +95,9 @@ export function TraceSummary({ snapshot, empty }: { snapshot?: Snapshot; empty: 
   const s = snapshot?.summary,
     diagnostics = snapshot?.diagnostics
   const warn = !!s?.warnings?.length
-  const unit = snapshot?.unit ? " (" + snapshot.unit + ")" : ""
+  const unit = bracketUnit(snapshot?.unit)
   const samples = pretty(s?.count) + " valid samples"
+  const measurement = [snapshot?.unit, samples].filter(Boolean).join(" · ")
   const missing = snapshot?.labels.length ? "Categorical parameter" : "No estimate available"
   const rhat = [
     s?.rhat_method,
@@ -121,14 +135,19 @@ export function TraceSummary({ snapshot, empty }: { snapshot?: Snapshot; empty: 
         <Methods snapshot={snapshot} />
       ) : (
         <dl className="sp-metrics">
-          <Metric id="mean" label={"Mean" + unit} value={s.mean} info={s.mean == null ? missing : samples}>
+          <Metric
+            id="mean"
+            label={"Mean" + unit}
+            value={s.mean}
+            info={s.mean == null ? missing : measurement}
+          >
             {pretty(s.mean)}
           </Metric>
           <Metric
             id="hpd"
             label={"95% HPD" + unit}
             value={s.hpd95}
-            info={s.hpd95 == null ? missing : samples}
+            info={s.hpd95 == null ? missing : measurement}
           >
             {interval(s.hpd95)}
           </Metric>
@@ -224,7 +243,7 @@ export function TraceDetails({
   empty: ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
-  const unit = snapshot?.unit ? " (" + snapshot.unit + ")" : ""
+  const unit = bracketUnit(snapshot?.unit)
   const fields = expanded
     ? [
         "Chain",

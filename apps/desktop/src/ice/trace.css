@@ -1,5 +1,9 @@
 /* Keep layout, material, transitions and the three resizable tracks in the
    approved desktop kit. These rules cover only the interactive trace content. */
+.sp-app .ice-trace .sp-page-head {
+  height: auto;
+  border-bottom: 0;
+}
 .sp-app .ice-trace h1 {
   display: flex;
   align-items: baseline;
@@ -23,10 +27,14 @@
   flex-direction: column;
 }
 .sp-app .ice-params .sp-param-list {
-  grid-auto-rows: minmax(41px, 1fr);
+  grid-auto-rows: minmax(41px, 50px);
+  align-content: start;
   grid-template-columns: minmax(0, 1fr);
   position: relative;
   overscroll-behavior: contain;
+}
+.sp-app .ice-params .sp-param-list[data-empty="true"] {
+  display: block;
 }
 .sp-app .ice-params .sp-search input {
   padding-right: 27px;
@@ -153,10 +161,12 @@
   flex-direction: column;
 }
 .sp-app .ice-trace-scroll {
-  position: relative;
+  /* Keep the virtual rows out of the grid's intrinsic sizing algorithm.
+     A 32-chain document must scroll here without pushing the axis away. */
+  position: absolute;
+  inset: 0 0 44px;
   overflow: auto;
   overflow-x: hidden;
-  flex: 1 1 auto;
   overscroll-behavior: contain;
   min-height: 0;
   scrollbar-width: thin;
@@ -198,8 +208,12 @@
 .sp-app .ice-chain > span {
   padding-left: 15px;
 }
-.sp-app .ice-chain:has(+ .ice-empty-line) {
+.sp-app .ice-chain[data-compact="true"] {
+  max-width: 60px;
   gap: 0;
+}
+.sp-app .ice-chain[data-compact="true"] > span {
+  padding-left: 0;
 }
 .sp-app .ice-grid {
   stroke: var(--sp-line);
@@ -215,9 +229,8 @@
   stroke-dasharray: 3 3;
 }
 .sp-app .ice-trace-plot > svg.ice-axis {
-  position: static;
-  flex: none;
-  align-self: flex-start;
+  position: absolute;
+  inset: auto auto 0 0;
   height: 44px;
   font-size: 12px;
   fill: var(--sp-muted);
@@ -260,7 +273,15 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+.sp-app .ice-trace .sp-metrics {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
 .sp-app .ice-trace .sp-metrics > div {
+  flex: 1 0 auto;
+  min-height: 24px;
+  line-height: 1.2;
   cursor: help;
 }
 .sp-app .ice-trace .sp-metrics dd {
@@ -268,6 +289,9 @@
 }
 .sp-app .ice-trace .sp-metrics dt {
   min-width: 0;
+}
+.sp-app .ice-trace .sp-metrics #hpd[data-long="true"] {
+  font-size: 14px;
 }
 .sp-app .ice-trace #essValue:not([data-value="Unavailable"]),
 .sp-app .ice-trace #rhatValue:not([data-value="Unavailable"]) {
