@@ -5,7 +5,7 @@ import { chooseFiles } from "../lib/hooks"
 import { failure, get, stop, update, useApp } from "../lib/store"
 import { openProject } from "../lib/project"
 import { type Screen } from "../lib/workspace"
-import { Brand, icons, navigate } from "./Shell"
+import { Brand, icons, navigate, toolNames } from "./Shell"
 import { rememberProject } from "../lib/recents"
 
 interface Recent {
@@ -18,7 +18,10 @@ interface Recent {
   remote: boolean
 }
 export function Home() {
-  const { w, host, catalog, modal } = useApp()
+  const host = useApp((s) => s.host)
+  const catalog = useApp((s) => s.catalog)
+  const modal = useApp((s) => s.modal)
+  const hasFiles = useApp((s) => !!(s.w.logs.length || s.w.trees.length))
   const [projects, setProjects] = useState<Recent[]>([])
   const [filter, setFilter] = useState("")
   const [searching, setSearching] = useState(false)
@@ -190,7 +193,7 @@ export function Home() {
                     <span className={item.available ? "sp-muted" : "sp-warning"}>
                       {item.available
                         ? (item.remote ? "SSH · " : "") +
-                          item.screen +
+                          (toolNames[item.screen] ?? item.screen) +
                           " · " +
                           item.chains +
                           " " +
@@ -210,7 +213,7 @@ export function Home() {
             <strong>
               {projects.length
                 ? "No matching projects"
-                : w.logs.length + w.trees.length
+                : hasFiles
                   ? "Save this workspace for later"
                   : "No recent projects"}
             </strong>
@@ -221,12 +224,9 @@ export function Home() {
             </p>
           </div>
           <div className="sp-row">
-            <button
-              className="sp-btn"
-              onClick={() => update({ modal: w.logs.length + w.trees.length ? "save" : "open" })}
-            >
+            <button className="sp-btn" onClick={() => update({ modal: hasFiles ? "save" : "open" })}>
               <FolderOpen className="sp-icon" />
-              {w.logs.length + w.trees.length ? "Save project" : "Open project"}
+              {hasFiles ? "Save project" : "Open project"}
             </button>
             <button className="sp-btn" onClick={() => navigate("Settings")}>
               <Server className="sp-icon" />

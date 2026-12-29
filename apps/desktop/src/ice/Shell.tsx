@@ -1,4 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react"
+import { useShallow } from "zustand/react/shallow"
+import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip"
 import {
   Activity,
   AlignVerticalSpaceAround,
@@ -14,6 +25,8 @@ import {
   Folder,
   FolderOpen,
   House,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRight,
   PanelsTopLeft,
   Plus,
@@ -37,6 +50,7 @@ import { change, get, retry, update, useApp, type Modal } from "../lib/store"
 import { t } from "../lib/i18n"
 import type { SophyPanelController } from "../ui/panels.js"
 import "../ui/panels.js"
+import "./ToolNavigation.css"
 
 export const icons: Record<Screen, LucideIcon> = {
   Dashboard: House,
@@ -50,24 +64,28 @@ export const icons: Record<Screen, LucideIcon> = {
   Demography: Waypoints,
   Settings: SlidersHorizontal,
 }
-const order: Screen[] = [
-  "Dashboard",
-  "Traces",
-  "Monitor",
-  "Combine",
-  "Trees",
-  "Estimates",
-  "Distributions",
-  "Diagnostics",
-  "Demography",
-  "Settings",
-]
-const labels: Partial<Record<Screen, string>> = {
+const tools = ["Combine", "Traces", "Trees", "Estimates", "Monitor", "Demography"] as const
+type Tool = (typeof tools)[number] | "Settings"
+export const toolNames: Record<Screen, string> = {
   Dashboard: "Home",
-  Traces: "Trace analysis",
-  Monitor: "Live monitor",
-  Trees: "Tree summaries and topology",
-  Combine: "Combine logs or trees",
+  Combine: "LogCombiner",
+  Traces: "Tracer",
+  Trees: "TreeAnnotator",
+  Estimates: "LogAnalyzer",
+  Monitor: "Live Monitor",
+  Demography: t("Demography"),
+  Settings: t("Settings"),
+  Distributions: "Tracer · Distributions",
+  Diagnostics: "Tracer · Diagnostics",
+}
+const descriptions: Record<Tool, string> = {
+  Combine: "Merge log files or trees after burn-in and resampling.",
+  Traces: "Inspect traces, posterior estimates and distributions.",
+  Trees: "Summarize posterior trees and annotate a target tree.",
+  Estimates: "Calculate parameter statistics and export a table.",
+  Monitor: "Follow running chains and view live diagnostics.",
+  Demography: "Reconstruct population size through time.",
+  Settings: "Manage computing resources and SSH connections.",
 }
 export function Brand() {
   return (
@@ -89,37 +107,62 @@ export function navigate(screen: Screen) {
   const { w } = get()
   if (screen === w.screen) return
   focusWatch()
-  update({
-    inspector: !["Dashboard", "Traces", "Monitor", "Settings"].includes(screen) && window.innerWidth >= 1040,
-  })
   change({ screen })
 }
-export function Navigation() {
+export const Navigation = memo(function Navigation() {
   const current = useApp((s) => s.w.screen)
-  return (
-    <nav className="sp-rail" aria-label={t("workspaces")}>
-      {order.map((key, i) => {
-        const Icon = icons[key]
-        return (
+  const active = current === "Diagnostics" || current === "Distributions" ? "Traces" : current
+  const [expanded, setExpanded] = useState(() => preference("tool-names") === "on")
+  const Toggle = expanded ? PanelLeftClose : PanelLeftOpen
+  const label = expanded ? "Collapse sidebar" : "Expand sidebar"
+  function tool(key: Tool) {
+    const Icon = icons[key]
+    return (
+      <Tooltip key={key}>
+        <TooltipTrigger asChild>
           <button
-            key={key}
-            className={
-              "sp-rail-item" +
-              (i === 3 || i === 5 ? " group-start" : "") +
-              (key === "Settings" ? " sp-rail-bottom" : "")
-            }
-            title={labels[key] ?? t(key)}
-            aria-label={t(key)}
-            aria-current={key === current ? "page" : undefined}
-            onClick={() => navigate(key)}
+            className={"sp-rail-item" + (key === "Settings" ? " sp-rail-bottom" : "")}
+            data-screen={key}
+            aria-label={toolNames[key]}
+            aria-current={key === active ? "page" : undefined}
+            onClick={() => {
+              if (expanded && window.matchMedia("(max-width: 1099px)").matches) setExpanded(false)
+              navigate(key)
+            }}
           >
             <Icon className="sp-icon" aria-hidden />
+            {expanded && <span>{toolNames[key]}</span>}
           </button>
-        )
-      })}
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={12} className="tool-nav-tip">
+          <strong>{toolNames[key]}</strong>
+          {descriptions[key]}
+        </TooltipContent>
+      </Tooltip>
+    )
+  }
+  return (
+    <nav className="sp-rail tool-nav" aria-label={t("tools")} data-expanded={expanded}>
+      <button
+        className="sp-rail-item"
+        data-tool-toggle="sidebar"
+        title={label}
+        aria-label={label}
+        aria-expanded={expanded}
+        aria-controls="tool-list"
+        onClick={() => {
+          remember("tool-names", expanded ? "off" : "on")
+          setExpanded(!expanded)
+        }}
+      >
+        <Toggle className="sp-icon" aria-hidden />
+        {expanded && <span>{t("tools")}</span>}
+      </button>
+      <div id="tool-list">{tools.map(tool)}</div>
+      {tool("Settings")}
     </nav>
   )
-}
+})
 export function preference(name: string) {
   try {
     return localStorage.getItem("sophy.ui." + name)
@@ -147,7 +190,7 @@ export function useAppearance() {
   useEffect(() => {
     remember("motion", motion ? "on" : "off")
   }, [motion])
-  return { glass, setGlass, motion, setMotion }
+  return useMemo(() => ({ glass, setGlass, motion, setMotion }), [glass, motion])
 }
 export function useDividers(root: RefObject<HTMLDivElement | null>, active: boolean) {
   const api = useRef<SophyPanelController | null>(null)
@@ -166,7 +209,7 @@ export function useDividers(root: RefObject<HTMLDivElement | null>, active: bool
       api.current = null
     }
   }, [root, active])
-  return () => {
+  return useCallback(() => {
     if (api.current) api.current.reset()
     else
       try {
@@ -174,38 +217,82 @@ export function useDividers(root: RefObject<HTMLDivElement | null>, active: bool
       } catch {
         /* ephemeral */
       }
-  }
+  }, [])
 }
 type TopProps = { reset: () => void; appearance: ReturnType<typeof useAppearance> }
-export function Toolbar({ reset, appearance }: TopProps) {
-  const { w, job, result, reading, catalog, manual, inspector, host, mode, error, pending, publication } =
-    useApp()
+function available(frame: unknown) {
+  return isRow(frame) && !rows(frame.chains).some((c) => c.error)
+}
+
+// Selecting another parameter or receiving progress should only affect the
+// toolbar when one of its visible fields or command states actually changed.
+function toolbarState({
+  w,
+  job,
+  result,
+  reading,
+  catalog,
+  manual,
+  inspector,
+  host,
+  mode,
+  error,
+  pending,
+  publication,
+}: ReturnType<typeof get>) {
+  const live = w.screen === "Monitor" && w.follow
+  const trace = w.screen === "Traces" && !publication
+  const ready =
+    !!catalog &&
+    !manual &&
+    !error &&
+    !reading &&
+    !needsInterval(w) &&
+    (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
+    (action(w) !== "trace" || w.selected.length > 0) &&
+    (!trace || (!pending && job?.status === "ready" && !!result)) &&
+    (!live ||
+      (mode === "watch" && available(result?.data) && !!job && ["ready", "watching"].includes(job.status)))
+  const project = w.name === "Untitled project" && !w.logs.length && !w.trees.length ? "Workspace" : w.name
+  return {
+    ready,
+    project,
+    screen: w.screen,
+    compat: w.compat,
+    theme: w.theme,
+    hasSources: w.screen === "Monitor" && w[w.monitorKind].some((s) => s.enabled),
+    catalog,
+    inspector,
+    host,
+    publication,
+  }
+}
+export const Toolbar = memo(function Toolbar({ reset, appearance }: TopProps) {
+  const {
+    project,
+    screen,
+    compat,
+    theme,
+    hasSources,
+    catalog,
+    inspector,
+    host,
+    publication,
+    ready: canExport,
+  } = useApp(useShallow(toolbarState))
   const { glass, setGlass, motion, setMotion } = appearance
   const [menu, setMenu] = useState<"view" | "project" | null>(null)
   const ref = useRef<HTMLElement>(null)
   const focus = useRef<HTMLButtonElement | null>(null)
-  const home = w.screen === "Dashboard"
-  const tools = !home && w.screen !== "Settings"
-  const live = w.screen === "Monitor" && w.follow
-  const trace = w.screen === "Traces" && !publication
-  const hasSources = w[w.monitorKind].some((s) => s.enabled)
-  const follower = useFollowers((s) =>
-    s.focus ? s.items[s.focus] : !hasSources ? (s.items[2] ?? s.items[3]) : undefined,
-  )
-  const pinned = w.screen === "Monitor" ? follower : undefined
-  const available = (frame: unknown) => isRow(frame) && !rows(frame.chains).some((c) => c.error)
+  const home = screen === "Dashboard"
+  const tools = !home && screen !== "Settings"
+  const pinned = useFollowers((s) => {
+    if (screen !== "Monitor") return undefined
+    return s.focus ? s.items[s.focus] : !hasSources ? (s.items[2] ?? s.items[3]) : undefined
+  })
   const ready = pinned
     ? !pinned.error && !pinned.reading && !pinned.exporting && available(pinned.frame)
-    : !!catalog &&
-      !manual &&
-      !error &&
-      !reading &&
-      !needsInterval(w) &&
-      (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
-      (action(w) !== "trace" || w.selected.length > 0) &&
-      (!trace || (!pending && job?.status === "ready" && !!result)) &&
-      (!live ||
-        (mode === "watch" && available(result?.data) && !!job && ["ready", "watching"].includes(job.status)))
+    : canExport
   function dismiss() {
     setMenu(null)
     focus.current?.focus()
@@ -232,15 +319,21 @@ export function Toolbar({ reset, appearance }: TopProps) {
       document.removeEventListener("keydown", onKey)
     }
   }, [menu])
-  useEffect(() => setMenu(null), [w.screen])
-  const project = w.name === "Untitled project" && !w.logs.length && !w.trees.length ? "Workspace" : w.name
+  useEffect(() => setMenu(null), [screen])
   return (
     <header className="sp-top" ref={ref}>
       <div className="sp-row brand-zone">
-        <div className="sp-brand">
+        <button
+          className="sp-brand"
+          data-screen="Dashboard"
+          aria-current={home ? "page" : undefined}
+          aria-label="Sophy home"
+          title="Sophy home"
+          onClick={() => navigate("Dashboard")}
+        >
           <Brand />
           <span>Sophy</span>
-        </div>
+        </button>
         <button
           className="sp-row sp-crumbs project-picker"
           aria-label="Project menu"
@@ -256,7 +349,7 @@ export function Toolbar({ reset, appearance }: TopProps) {
           {!home && (
             <span className="sp-row sp-crumb-model sp-muted">
               <ChevronRight className="sp-icon" />
-              {names[w.compat]}
+              {names[compat]}
             </span>
           )}
           <ChevronDown className="sp-icon" />
@@ -280,11 +373,11 @@ export function Toolbar({ reset, appearance }: TopProps) {
         )}
         <label className="sp-pick theme-picker">
           <Contrast className="sp-icon" />
-          <span aria-hidden>{w.theme.charAt(0).toUpperCase() + w.theme.slice(1)}</span>
+          <span aria-hidden>{theme.charAt(0).toUpperCase() + theme.slice(1)}</span>
           <ChevronDown className="sp-icon sp-caret" />
           <select
             aria-label="Appearance"
-            value={w.theme}
+            value={theme}
             onChange={(e) => change({ theme: e.target.value as Theme })}
           >
             <option value="system">System</option>
@@ -361,7 +454,7 @@ export function Toolbar({ reset, appearance }: TopProps) {
             </button>
           </div>
           <p className="sp-hint sp-row">Drag a divider or use the arrow keys. Enter resets it.</p>
-          {w.screen === "Traces" && (
+          {screen === "Traces" && (
             <button
               className="sp-row sp-btn"
               onClick={() => {
@@ -370,7 +463,7 @@ export function Toolbar({ reset, appearance }: TopProps) {
               }}
             >
               <AlignVerticalSpaceAround className="sp-icon" />
-              {publication ? "Back to chain traces" : "Publication figure"}
+              {publication ? "Back to Tracer" : "Publication figure"}
             </button>
           )}
           <button className="sp-row sp-btn" onClick={() => show("help")}>
@@ -429,4 +522,4 @@ export function Toolbar({ reset, appearance }: TopProps) {
       )}
     </header>
   )
-}
+})
