@@ -153,7 +153,7 @@ fn majority(cat: &Catalog, root: Id, n: usize) -> Result<Tree> {
     )
 }
 
-pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &Settings) -> Result<Target> {
+pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings) -> Result<Target> {
     let method = opt.topology;
     let n = plan.count;
     let req = plan.req;
@@ -213,7 +213,9 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &Settings) -> 
         };
         // Counts are checked again against the observed draws on reduction.
         for &id in &layout.ids {
-            cat.entries[id as usize].count = n;
+            let item = &mut cat.entries[id as usize];
+            item.count = n;
+            item.total_height = 0.;
         }
         return Ok(Target {
             tree,
@@ -227,9 +229,27 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &Settings) -> 
     let mut cache = !opt.low_memory
         && opt.heights != Heights::Keep
         && matches!(method, Topology::Mcc | Topology::Mscc);
-    plan.visit("Count exact clades", |src, t| {
+    // Explicit JSON/TSV diagnostics normally include minority clades. An
+    // automatic switch to target-only indexing is safe only for native output
+    // with no auxiliary request needing the full posterior clade catalogue.
+    let can_spill = matches!(method, Topology::Mcc | Topology::Mscc | Topology::Target)
+        && req.format == sophy_model::Format::Native
+        && req.opt("clade-report").is_none()
+        && req.opt("metrics").is_none();
+    let mut spill = false;
+    let mut first_size = None;
+    let mut identical = true;
+    let counted = plan.visit("Count exact clades", |src, t| {
         let layout = cat.map(&t, true)?;
         root = layout.root();
+        // A valid tree cannot repeat a descendant set. Hence equal node
+        // counts and no new exact IDs prove equality of every rooted clade.
+        let size = *first_size.get_or_insert(layout.ids.len());
+        identical &= size == layout.ids.len() && cat.entries.len() == size;
+        if can_spill && !identical && cat.bytes() > req.memory_limit / 3 {
+            spill = true;
+            anyhow::bail!("switching to external clade selection");
+        }
         if cache {
             // Avoid an extra parse if the postorder stream fits comfortably.
             let needed = (n as u128) * (64 + 4 * layout.ids.len() as u128);
@@ -239,12 +259,26 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &Settings) -> 
             {
                 cache = false;
                 stream = Vec::new();
-            } else {
+            } else if stream.last().is_none_or(|(_, ids)| ids != &layout.ids) {
+                // Exact repetitions in identical postorder have identical
+                // floating-point score evaluation and cannot win a later tie.
                 stream.push((src, layout.ids));
             }
         }
         Ok(())
-    })?;
+    });
+    if spill {
+        drop(stream);
+        *cat = Catalog::new(false, opt.sampled_ancestors, req.memory_limit);
+        opt.external = true;
+        return choose(plan, cat, opt);
+    }
+    counted?;
+    if identical && matches!(method, Topology::Mcc | Topology::Mscc) {
+        drop(stream);
+        opt.fixed = true;
+        return choose(plan, cat, opt);
+    }
     ensure!(
         !cat.has_sa || opt.heights != Heights::Ca,
         "sampled ancestors are incompatible with FX common ancestor heights; choose mean, median, keep or --no-sa"
