@@ -2,7 +2,11 @@
 //! selectable in PDF and is checked against the available fonts before export.
 use super::{Context, Layer, Request};
 use anyhow::{Context as _, Result, ensure};
-use std::{collections::BTreeSet, fmt::Write as _, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    path::Path,
+};
 use svg2pdf::usvg;
 const FONT: &[u8] = include_bytes!("../../assets/NotoSans-Regular.ttf");
 const SET: &[&str] = &[
@@ -118,11 +122,39 @@ fn fonts(r: &Request, labels: &str) -> Result<usvg::Options<'static>> {
     Ok(options)
 }
 
-fn estimate(s: &str, size: f64) -> f64 {
-    s.chars()
-        .map(|c| if c.is_ascii() { 0.73 } else { 1.1 })
-        .sum::<f64>()
-        * size
+/// Reserve the widest advance of each glyph across the loaded faces. SVG
+/// viewers can select a different fallback face from the embedded PDF.
+struct Widths(BTreeMap<char, f64>);
+impl Widths {
+    fn new(options: &usvg::Options<'_>, labels: &str) -> Self {
+        let mut widths: BTreeMap<char, f64> = labels
+            .chars()
+            .chain(' '..='~')
+            .map(|c| (c, if c.is_ascii() { 0.73 } else { 1.1 }))
+            .collect();
+        for info in options.fontdb.faces() {
+            options.fontdb.with_face_data(info.id, |bytes, index| {
+                if let Ok(font) = ttf_parser::Face::parse(bytes, index) {
+                    let em = f64::from(font.units_per_em());
+                    for (&ch, width) in &mut widths {
+                        if let Some(advance) = font
+                            .glyph_index(ch)
+                            .and_then(|id| font.glyph_hor_advance(id))
+                        {
+                            *width = width.max(1.04 * f64::from(advance) / em);
+                        }
+                    }
+                }
+            });
+        }
+        Self(widths)
+    }
+    fn text(&self, s: &str, size: f64) -> f64 {
+        s.chars()
+            .map(|c| self.0.get(&c).copied().unwrap_or(1.1))
+            .sum::<f64>()
+            * size
+    }
 }
 fn number(x: f64) -> String {
     if x == 0. {
@@ -136,6 +168,22 @@ fn number(x: f64) -> String {
             .trim_end_matches('.')
             .to_owned()
     }
+}
+// A narrow range at a large offset can round all six labels to one value.
+// Increase the displayed precision only where that actually happens.
+fn ticks(lo: f64, hi: f64) -> Vec<(f64, String)> {
+    let mut values = (0..=5)
+        .map(|i| lo + (hi - lo) * (i as f64 / 5.))
+        .collect::<Vec<_>>();
+    values.dedup();
+    let mut labels = values.iter().copied().map(number).collect::<Vec<_>>();
+    for precision in 5..=16 {
+        if !labels.windows(2).any(|x| x[0] == x[1]) {
+            break;
+        }
+        labels = values.iter().map(|x| format!("{x:.precision$e}")).collect();
+    }
+    values.into_iter().zip(labels).collect()
 }
 fn title_case(name: &str) -> String {
     match name {
@@ -175,6 +223,72 @@ impl View {
     }
     fn y(self, y: f64) -> f64 {
         self.top + (self.upper - y) / (self.upper - self.bottom) * self.h
+    }
+    // Intersect the visible parameter intervals on the two axes. A segment
+    // can cross the viewport even when both of its endpoints are outside.
+    fn intersects(self, a: (f64, f64), b: (f64, f64)) -> bool {
+        let (mut start, mut end) = (0f64, 1f64);
+        for (p, q, lo, hi) in [
+            (a.0, b.0, self.lo, self.hi),
+            (a.1, b.1, self.bottom, self.upper),
+        ] {
+            if p == q {
+                if p < lo || p > hi {
+                    return false;
+                }
+            } else {
+                let x = (lo - p) / (q - p);
+                let y = (hi - p) / (q - p);
+                start = start.max(x.min(y));
+                end = end.min(x.max(y));
+            }
+        }
+        start <= end
+    }
+    fn visible(self, l: &Layer<'_>, r: &Request) -> bool {
+        if family(l) == "distribution" {
+            let b = l.bounds.unwrap();
+            return b.min <= self.upper && b.max >= self.bottom;
+        }
+        let line = matches!(l.kind, "kde" | "demography" | "diagnostics")
+            || l.kind == "trace" && r.opt("style").unwrap_or("line") == "line";
+        let mut previous = None;
+        for d in l.data.iter() {
+            if !d.x.is_finite() || !d.y.is_finite() {
+                previous = None;
+                continue;
+            }
+            let half = if l.kind == "histogram" {
+                l.width.unwrap_or_default() / 2.
+            } else {
+                0.
+            };
+            let (low, high) = match l.kind {
+                "bar" | "histogram" | "acf" => (d.y.min(0.), d.y.max(0.)),
+                "demography" => (
+                    d.lower.unwrap_or(d.y).min(d.y),
+                    d.upper.unwrap_or(d.y).max(d.y),
+                ),
+                _ => (d.y, d.y),
+            };
+            if d.x + half >= self.lo
+                && d.x - half <= self.hi
+                && low <= self.upper
+                && high >= self.bottom
+            {
+                return true;
+            }
+            if line {
+                if let Some((point, burn)) = previous
+                    && burn == d.burn
+                    && self.intersects(point, (d.x, d.y))
+                {
+                    return true;
+                }
+                previous = Some(((d.x, d.y), d.burn));
+            }
+        }
+        false
     }
 }
 fn range(spec: Option<&str>, mut lo: f64, mut hi: f64, margin: f64) -> Result<(f64, f64)> {
@@ -262,11 +376,19 @@ struct Pane<'a> {
     ylabel: String,
     x: Vec<String>,
     y: Vec<String>,
+    xticks: Vec<(f64, String)>,
+    yticks: Vec<(f64, String)>,
     view: View,
     extra: f64,
+    right_margin: f64,
 }
 impl<'a> Pane<'a> {
-    fn plan(r: &Request, layers: &'a [Layer<'a>], indices: Vec<usize>) -> Result<Self> {
+    fn plan(
+        r: &Request,
+        layers: &'a [Layer<'a>],
+        indices: Vec<usize>,
+        widths: &Widths,
+    ) -> Result<Self> {
         let first = &layers[indices[0]];
         let set = family(first);
         let unit = first.unit.as_str();
@@ -326,7 +448,7 @@ impl<'a> Pane<'a> {
             .parameter
             .split_once(" × ")
             .unwrap_or(("Value 1", "Value 2"));
-        let (xlabel, ylabel) = match set {
+        let (xlabel, ylabel): (String, String) = match set {
             "trace" => {
                 let origin = if let super::Data::Trace { origin, .. } = first.data {
                     origin
@@ -373,16 +495,40 @@ impl<'a> Pane<'a> {
             "scatter" | "bubble" => (labels.0.into(), labels.1.into()),
             _ => ("".into(), "".into()),
         };
-        let margin = y.iter().map(|v| estimate(v, 11.)).fold(76., f64::max) + 48.;
-        let extra = x.iter().map(|v| estimate(v, 11.)).fold(0., f64::max) * 0.82;
-        let w = (x.len() as f64 * if set == "correlation" { 60. } else { 52. }).max(682.);
+        let xticks = if x.is_empty() { ticks(lo, hi) } else { vec![] };
+        let yticks = if y.is_empty() {
+            ticks(bottom, upper)
+        } else {
+            vec![]
+        };
+        let widest_tick = xticks
+            .iter()
+            .map(|(_, s)| widths.text(s, 11.))
+            .fold(0., f64::max);
+        let margin = y
+            .iter()
+            .chain(yticks.iter().map(|(_, s)| s))
+            .map(|v| widths.text(v, 11.))
+            .fold(76., f64::max)
+            + 48.;
+        let tilted = x.iter().map(|v| widths.text(v, 11.)).fold(0., f64::max);
+        let extra = tilted * 0.82;
+        let right_margin = (widest_tick / 2. + 14.).max(52.);
+        let w = (x.len() as f64 * if set == "correlation" { 60. } else { 52. })
+            .max(682.)
+            .max(widths.text(&xlabel, 13.) + 24.)
+            .max(5. * (widest_tick + 12.));
         let h = if set == "correlation" {
             w
         } else {
-            (y.len() as f64 * 38.).max(346.)
+            (y.len() as f64 * 38.)
+                .max(346.)
+                .max(widths.text(&ylabel, 13.) + 24.)
         };
         let view = View {
-            left: margin + extra * 0.35,
+            // A -50 degree category label extends left by cos(50°) of
+            // its advance, plus a small amount for the ascenders.
+            left: margin.max(tilted * 0.65 + 22.).max(right_margin),
             top: 0.,
             w,
             h,
@@ -399,11 +545,14 @@ impl<'a> Pane<'a> {
             ylabel,
             x,
             y,
+            xticks,
+            yticks,
             view,
             extra,
+            right_margin,
         })
     }
-    fn axes(&self, out: &mut String) {
+    fn axes(&self, out: &mut String, chart_x: f64) {
         let v = self.view;
         let right = v.left + v.w;
         let bottom = v.top + v.h;
@@ -414,16 +563,15 @@ impl<'a> Pane<'a> {
         )
         .unwrap();
         if self.x.is_empty() {
-            for i in 0..=5 {
-                let x = v.lo + (v.hi - v.lo) * i as f64 / 5.;
-                let at = v.x(x);
+            for (x, label) in &self.xticks {
+                let at = v.x(*x);
                 write!(
                     out,
                     r##"<path d="M{at:.3} {}V{bottom}" stroke="#dce6ec" stroke-width=".7"/>"##,
                     v.top
                 )
                 .unwrap();
-                text(out, at, bottom + 20., "middle", 11., &number(x));
+                text(out, at, bottom + 20., "middle", 11., label);
             }
         } else {
             for (i, label) in self.x.iter().enumerate() {
@@ -435,16 +583,15 @@ impl<'a> Pane<'a> {
             }
         }
         if self.y.is_empty() {
-            for i in 0..=5 {
-                let y = v.bottom + (v.upper - v.bottom) * i as f64 / 5.;
-                let at = v.y(y);
+            for (y, label) in &self.yticks {
+                let at = v.y(*y);
                 write!(
                     out,
                     r##"<path d="M{} {at:.3}H{right}" stroke="#d3e0e7" stroke-width=".9"/>"##,
                     v.left
                 )
                 .unwrap();
-                text(out, v.left - 12., at + 4., "end", 11., &number(y));
+                text(out, v.left - 12., at + 4., "end", 11., label);
             }
         } else {
             for (i, label) in self.y.iter().enumerate() {
@@ -460,8 +607,9 @@ impl<'a> Pane<'a> {
             &self.xlabel,
         );
         let y = v.top + v.h / 2.;
-        write!(out, r#"<g transform="rotate(-90,23,{y})">"#).unwrap();
-        text(out, 23., y, "middle", 13., &self.ylabel);
+        let x = chart_x + 23.;
+        write!(out, r#"<g transform="rotate(-90,{x},{y})">"#).unwrap();
+        text(out, x, y, "middle", 13., &self.ylabel);
         out.push_str("</g>");
     }
 }
@@ -485,7 +633,15 @@ fn paths(
     let mut last = None;
     let mut pen = false;
     let mut burn = false;
+    let mut isolated = false;
     let mut current = String::new();
+    // A one-sample run otherwise contains only an SVG moveto and has no ink.
+    let dot = |out: &mut String, last: Option<(f64, f64)>, burn: bool| {
+        if let Some((x, y)) = last {
+            let opacity = if burn { 0.32 } else { 1. };
+            write!(out,r#"<circle cx="{x:.3}" cy="{y:.3}" r="2.5" fill="{color}" fill-opacity="{opacity}"/>"#).unwrap();
+        }
+    };
     let flush = |out: &mut String, path: &mut String, burn: bool| {
         if !path.is_empty() {
             let opacity = if burn { 0.32 } else { 1. };
@@ -499,12 +655,20 @@ fn paths(
             ctx.check()?;
         }
         if !d.x.is_finite() || !d.y.is_finite() {
+            if isolated {
+                dot(out, last, burn);
+                isolated = false;
+            }
             pen = false;
             last = None;
             continue;
         }
         let x = v.x(d.x);
         let y = v.y(d.y);
+        if isolated && burn != d.burn {
+            dot(out, last, burn);
+        }
+        isolated = last.is_none() || burn != d.burn;
         if burn != d.burn || current.len() >= 32000 {
             flush(out, &mut current, burn);
             pen = false;
@@ -521,6 +685,9 @@ fn paths(
         last = Some((x, y));
     }
     flush(out, &mut current, burn);
+    if isolated {
+        dot(out, last, burn);
+    }
     Ok(())
 }
 
@@ -756,9 +923,10 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
         }
     }
     let options = fonts(r, &all)?;
+    let widths = Widths::new(&options, &all);
     let mut panes = groups(layers)
         .into_iter()
-        .map(|indices| Pane::plan(r, layers, indices))
+        .map(|indices| Pane::plan(r, layers, indices, &widths))
         .collect::<Result<Vec<_>>>()?;
     let (colors, n) = palette(r, layers);
     let warning = n > 11;
@@ -774,7 +942,7 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
     } else {
         layers
             .iter()
-            .map(|l| estimate(&l.label, 12.))
+            .map(|l| widths.text(&l.label, 12.))
             .fold(56., f64::max)
             + 72.
     };
@@ -796,12 +964,12 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
         let v = &mut pane.view;
         v.top = y;
         v.left += chart_x;
-        chart_w = chart_w.max(v.left + v.w + 52.);
+        chart_w = chart_w.max(v.left + v.w + pane.right_margin);
         y += v.h + pane.extra + 74.;
     }
     let width = (chart_w + if legend == "right" { legend_w } else { 0. })
         .max(legend_w + 40.)
-        .max(estimate(&title, 22.) + 70.);
+        .max(widths.text(&title, 22.) + 70.);
     let height = (y + if legend.starts_with("bottom") {
         legend_h
     } else {
@@ -859,7 +1027,7 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
     }
     for (page, pane) in panes.iter().enumerate() {
         ctx.check()?;
-        pane.axes(&mut svg);
+        pane.axes(&mut svg, chart_x);
         let v = pane.view;
         write!(svg,r##"<clipPath id="pane{page}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath><g clip-path="url(#pane{page})">"##,v.left,v.top,v.w,v.h).unwrap();
         let mut visible = false;
@@ -876,7 +1044,7 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
                     < r.memory_limit / 2,
                 "vector graphic exceeds memory budget"
             );
-            visible |= l.data.iter().any(|d| d.x.is_finite() && d.y.is_finite());
+            visible = visible || v.visible(l, r);
             match l.kind {
                 "box" | "interval" | "violin" => interval(&mut svg, v, l, k, color),
                 "demography" => {
