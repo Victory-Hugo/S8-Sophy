@@ -1,71 +1,68 @@
+//! Posterior topology diagnostics and rooted tree summaries.
+mod clades;
 pub mod frechet;
-use anyhow::{Context as _, Result, ensure};
-use sophy_model::*;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::{Read, Write},
-};
-pub const SPECS: &[Spec] = &[Spec::new("topology", "NAME", "Target topology (mcc)")];
-type Clade = BTreeSet<String>;
-type Heights = BTreeMap<Clade, f64>;
+mod options;
+mod selection;
+mod topology;
+mod treetrace;
+
+use anyhow::{Result, ensure};
+use clades::{Catalog, Lca, NONE};
+pub use options::SPECS;
+use options::{Settings, Topology};
+use selection::Plan;
+use sophy_model::{Action, Context, Format, Request};
+use std::io::Write;
+
 pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
-    ensure!(
-        r.opt("topology").unwrap_or("mcc") == "mcc",
-        "unknown topology"
-    );
-    let mut all = vec![];
-    let mut counts = BTreeMap::<Clade, usize>::new();
-    for (i, p) in r.inputs.iter().enumerate() {
-        let mut s = String::new();
-        reader(p)?.read_to_string(&mut s)?;
-        let trees = sophy_io::newick::parse(&s)?;
-        for (j, t) in trees.iter().enumerate() {
-            c.check()?;
-            if !r.keep(i + 1, j, trees.len(), t.state) {
-                continue;
+    c.check()?;
+    if r.flag("services") {
+        let listed = options::services(r)?;
+        if r.format == Format::Json {
+            serde_json::to_writer(w, &listed)?;
+        } else {
+            for (kind, name, class) in listed {
+                writeln!(w, "{kind}\t{name}\t{class}")?;
             }
-            let mut sets: Vec<Clade> = vec![];
-            let mut heights: Vec<f64> = vec![];
-            let mut map = Heights::new();
-            for node in &t.nodes {
-                let mut clade = Clade::new();
-                let mut h = 0f64;
-                if node.children.is_empty() {
-                    clade.insert(node.label.clone());
-                } else {
-                    for &k in &node.children {
-                        clade.extend(sets[k].iter().cloned());
-                        h = h.max(heights[k] + t.nodes[k].length);
-                    }
-                    map.insert(clade.clone(), h);
-                    *counts.entry(clade.clone()).or_default() += 1;
-                }
-                sets.push(clade);
-                heights.push(h);
-            }
-            all.push(map);
         }
+        return Ok(());
     }
-    let n = all.len() as f64;
-    let score = |t: &Heights| t.keys().map(|s| (counts[s] as f64 / n).ln()).sum::<f64>();
-    let best = all
-        .iter()
-        .rev()
-        .max_by(|a, b| score(a).total_cmp(&score(b)))
-        .context("no trees retained")?;
-    let mut out = vec![];
-    for (s, k) in counts {
-        let mean = all.iter().filter_map(|m| m.get(&s)).sum::<f64>() / k as f64;
-        let mut ca = 0.;
-        for m in &all {
-            ca += m
-                .iter()
-                .filter(|(t, _)| s.is_subset(t))
-                .min_by_key(|(t, _)| t.len())
-                .context("different taxa")?
-                .1;
+    let opt = Settings::read(r)?;
+    let mut plan = Plan::new(r, c)?;
+    if r.action == Action::Treetrace {
+        return treetrace::run(&mut plan, &opt, w);
+    }
+    ensure!(
+        r.action == Action::Annotate,
+        "expected annotate or treetrace"
+    );
+    let keep_splits = matches!(opt.topology, Topology::Hipstr | Topology::Mrhipstr);
+    let mut cat = Catalog::new(keep_splits, opt.sampled_ancestors, r.memory_limit);
+    let target = topology::choose(&mut plan, &mut cat, &opt)?;
+    let mut ca = vec![0.; cat.entries.len()];
+    plan.visit("Calculate MRCA heights", |_, tree| {
+        let layout = cat.map(&tree, false)?;
+        ensure!(
+            ca.len() == cat.entries.len(),
+            "tree input changed during MRCA assignment"
+        );
+        let mapped = Lca::new(&layout).all_clades(&cat);
+        for (i, &node) in mapped.iter().enumerate() {
+            ca[i] += layout.heights[node];
         }
-        out.push(serde_json::json!({"clade":s,"count":k,"support":k as f64/n,"mean":mean,"ca":ca/n,"on_mcc":best.contains_key(&s)}));
+        Ok(())
+    })?;
+    let mut locations = vec![NONE; cat.entries.len()];
+    for (i, &id) in target.layout.ids.iter().enumerate() {
+        locations[id as usize] = i as u32;
+    }
+    let mut out = vec![];
+    for id in cat.internal() {
+        let item = &cat[id];
+        let present = locations[id as usize] != NONE;
+        out.push(serde_json::json!({"clade":cat.labels(id),"count":item.count,
+            "support":item.supports(plan.count),"mean":item.mean(),"ca":ca[id as usize]/plan.count as f64,
+            "on_mcc":present&&opt.topology==Topology::Mcc,"on_target":present}));
     }
     serde_json::to_writer_pretty(w, &out)?;
     Ok(())
