@@ -5,7 +5,7 @@ use crate::options::{Heights, Settings};
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sophy_io::newick::{Node, Tree};
+use sophy_io::newick::PackedTree;
 use sophy_model::Compat;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,22 +28,25 @@ pub(crate) struct Schema {
     edge: BTreeSet<String>,
 }
 impl Schema {
-    pub fn first(t: &Tree) -> Result<Self> {
+    pub fn first(t: &PackedTree<'_>) -> Result<Self> {
         let mut schema = Self::default();
-        for node in &t.nodes {
-            for (attrs, names) in [
-                (&node.node_attrs, &mut schema.node),
-                (&node.edge_attrs, &mut schema.edge),
-            ] {
-                for raw in attrs {
-                    fields(raw, |k, _| {
-                        if !names.contains(k) {
-                            names.insert(k.to_owned());
-                        }
-                        Ok(())
-                    })?;
-                }
+        fn inspect<'a>(
+            attrs: impl Iterator<Item = &'a str>,
+            names: &mut BTreeSet<String>,
+        ) -> Result<()> {
+            for raw in attrs {
+                fields(raw, |k, _| {
+                    if !names.contains(k) {
+                        names.insert(k.to_owned());
+                    }
+                    Ok(())
+                })?;
             }
+            Ok(())
+        }
+        for i in 0..t.nodes.len() {
+            inspect(t.node_attrs(i), &mut schema.node)?;
+            inspect(t.edge_attrs(i), &mut schema.edge)?;
         }
         Ok(schema)
     }
@@ -357,9 +360,9 @@ fn numerical(
 #[derive(Default)]
 struct Traits(BTreeMap<String, Series>);
 impl Traits {
-    fn add(
+    fn add<'a>(
         &mut self,
-        attrs: &[String],
+        attrs: impl Iterator<Item = &'a str>,
         known: &BTreeSet<String>,
         opts: &Settings,
         cap: usize,
@@ -490,9 +493,10 @@ impl Observations {
             ..Default::default()
         }
     }
-    pub fn observe(
+    pub fn observe<'a>(
         &mut self,
-        node: &Node,
+        node_attrs: impl Iterator<Item = &'a str>,
+        edge_attrs: impl Iterator<Item = &'a str>,
         h: f64,
         length: f64,
         schema: &Schema,
@@ -505,9 +509,9 @@ impl Observations {
                 self.lengths.push(length);
             }
             self.node
-                .add(&node.node_attrs, &schema.node, opt, self.cap, seen)?;
+                .add(node_attrs, &schema.node, opt, self.cap, seen)?;
             self.edge
-                .add(&node.edge_attrs, &schema.edge, opt, self.cap, seen)?;
+                .add(edge_attrs, &schema.edge, opt, self.cap, seen)?;
         }
         Ok(())
     }

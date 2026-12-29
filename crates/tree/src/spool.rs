@@ -11,7 +11,7 @@ use crate::selection::Plan;
 use crate::topology::Target;
 use crate::traits::{Observations, Schema};
 use anyhow::{Context as _, Result, ensure};
-use sophy_io::newick::{Node, Tree};
+use sophy_io::newick::{Node, PackedTree};
 use sophy_model::{Compat, Context, Reservation, TempBudget};
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Write};
@@ -34,7 +34,7 @@ pub(crate) struct Spool {
     capacity: usize,
 }
 pub(crate) struct Sample<'a> {
-    pub tree: &'a Tree,
+    pub tree: &'a PackedTree<'a>,
     pub layout: &'a Layout,
     pub mapped: &'a [usize],
     pub ca: Option<&'a [f64]>,
@@ -90,9 +90,10 @@ impl Part {
             if i == usize::MAX {
                 continue;
             }
-            let node = &sample.tree.nodes[i];
-            let has_node = !node.node_attrs.is_empty();
-            let has_edge = !node.edge_attrs.is_empty();
+            let node_attrs = sample.tree.node_attrs(i);
+            let edge_attrs = sample.tree.edge_attrs(i);
+            let has_node = node_attrs.len() != 0;
+            let has_edge = edge_attrs.len() != 0;
             if opt.fixed && !has_node && !has_edge {
                 continue;
             }
@@ -108,10 +109,10 @@ impl Part {
                 }
             }
             if has_node {
-                put_attributes(out, &node.node_attrs)?;
+                put_attributes(out, node_attrs)?;
             }
             if has_edge {
-                put_attributes(out, &node.edge_attrs)?;
+                put_attributes(out, edge_attrs)?;
             }
         }
         out[count_pos..count_pos + 4].copy_from_slice(&count.to_le_bytes());
@@ -161,7 +162,14 @@ impl Part {
                     if attached {
                         get_attributes(&mut input, next, &mut attrs)?;
                     }
-                    draw.observe(&attrs, h[j], branches[j], reader.schema, opt)?;
+                    draw.observe(
+                        attrs.node_attrs.iter().map(String::as_str),
+                        attrs.edge_attrs.iter().map(String::as_str),
+                        h[j],
+                        branches[j],
+                        reader.schema,
+                        opt,
+                    )?;
                     if attached {
                         attrs.node_attrs.clear();
                         attrs.edge_attrs.clear();
@@ -181,7 +189,14 @@ impl Part {
                     let height = get_f64(&mut input)?;
                     let length = if lengths { get_f64(&mut input)? } else { 0. };
                     get_attributes(&mut input, tag, &mut attrs)?;
-                    draw.observe(&attrs, height, length, reader.schema, opt)?;
+                    draw.observe(
+                        attrs.node_attrs.iter().map(String::as_str),
+                        attrs.edge_attrs.iter().map(String::as_str),
+                        height,
+                        length,
+                        reader.schema,
+                        opt,
+                    )?;
                     attrs.node_attrs.clear();
                     attrs.edge_attrs.clear();
                 }
@@ -315,7 +330,10 @@ fn put_u32(out: &mut Vec<u8>, v: u32) {
 fn put_f64(out: &mut Vec<u8>, v: f64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
-fn put_attributes(out: &mut Vec<u8>, attrs: &[String]) -> Result<()> {
+fn put_attributes<'a>(
+    out: &mut Vec<u8>,
+    attrs: impl ExactSizeIterator<Item = &'a str>,
+) -> Result<()> {
     put_u32(out, attrs.len().try_into()?);
     for text in attrs {
         put_u32(out, text.len().try_into()?);

@@ -4,6 +4,7 @@
 //! its leaves even when the posterior contains a deep comb. Fingerprints only
 //! select candidates. Matching children prove equality inductively. For a new
 //! split the proof checks *every* candidate leaf against the current DFS range.
+use crate::view::View;
 use anyhow::{Context as _, Result, ensure};
 use sophy_io::newick::Tree;
 use std::collections::HashMap;
@@ -79,12 +80,10 @@ impl Catalog {
             .copied()
             .context("unexpected leaf; posterior and target taxon sets differ")
     }
-    fn init(&mut self, t: &Tree) -> Result<()> {
-        self.names = t
-            .nodes
-            .iter()
-            .filter(|n| n.children.is_empty())
-            .map(|n| n.label.clone())
+    fn init(&mut self, t: &impl View) -> Result<()> {
+        self.names = (0..t.len())
+            .filter(|&i| t.children(i).is_empty())
+            .map(|i| t.label(i).to_owned())
             .collect();
         self.names.sort_unstable();
         ensure!(
@@ -122,9 +121,9 @@ impl Catalog {
     pub fn map(&mut self, t: &Tree, sample: bool) -> Result<Layout> {
         self.index(t, sample, true)
     }
-    pub fn index(&mut self, t: &Tree, sample: bool, measure: bool) -> Result<Layout> {
-        ensure!(!t.nodes.is_empty(), "empty tree");
-        self.max_nodes = self.max_nodes.max(t.nodes.len());
+    pub fn index(&mut self, t: &impl View, sample: bool, measure: bool) -> Result<Layout> {
+        ensure!(t.len() > 0, "empty tree");
+        self.max_nodes = self.max_nodes.max(t.len());
         ensure!(
             self.max_nodes as u64 * 256 <= self.memory,
             "tree exceeds memory limit before clade indexing ({} nodes)",
@@ -140,18 +139,19 @@ impl Catalog {
             // memberships. Heights are computed on the annotation pass.
             Layout {
                 tips: vec![usize::MAX; self.names.len()],
-                ids: vec![NONE; t.nodes.len()],
+                ids: vec![NONE; t.len()],
                 heights: vec![],
                 parent: vec![],
                 depths: vec![],
             }
         };
-        let mut hashes = vec![0u64; t.nodes.len()];
-        let mut first = vec![0usize; t.nodes.len()];
+        let mut hashes = vec![0u64; t.len()];
+        let mut first = vec![0usize; t.len()];
         let mut kids = Vec::<Id>::with_capacity(2);
-        for (i, node) in t.nodes.iter().enumerate() {
-            let id = if node.children.is_empty() {
-                let id = self.tip(&node.label)?;
+        for i in 0..t.len() {
+            let children = t.children(i);
+            let id = if children.is_empty() {
+                let id = self.tip(t.label(i))?;
                 ensure!(layout.tips[id as usize] == usize::MAX, "duplicate leaf");
                 layout.tips[id as usize] = i;
                 first[i] = i;
@@ -159,7 +159,7 @@ impl Catalog {
                 id
             } else {
                 ensure!(
-                    node.children.len() >= 2,
+                    children.len() >= 2,
                     "unary nodes repeat a descendant set; collapse them explicitly"
                 );
                 let mut start = i;
@@ -167,7 +167,7 @@ impl Catalog {
                 let mut hash = 0u64;
                 let mut ancestor = NONE;
                 kids.clear();
-                for &child in node.children.iter().rev() {
+                for &child in children.iter().rev() {
                     ensure!(
                         child + 1 == start,
                         "tree nodes must be in contiguous DFS postorder"
@@ -176,7 +176,7 @@ impl Catalog {
                     let cid = layout.ids[child];
                     size += self[cid].size;
                     hash ^= hashes[child];
-                    if self.detect_sa && self[cid].leaf() && t.nodes[child].length.abs() < 1e-16 {
+                    if self.detect_sa && self[cid].leaf() && t.length(child).abs() < 1e-16 {
                         ensure!(
                             ancestor == NONE,
                             "multiple zero-length tips on one node; specify --no-sa for an ordinary polytomy"
@@ -312,26 +312,27 @@ pub(crate) struct Layout {
     pub depths: Vec<usize>,
 }
 impl Layout {
-    pub(crate) fn shape(t: &Tree, n: usize) -> Result<Self> {
-        let len = t.nodes.len();
+    pub(crate) fn shape(t: &impl View, n: usize) -> Result<Self> {
+        let len = t.len();
         let mut parent = vec![usize::MAX; len];
         let mut heights = vec![0.; len];
         let mut depths = vec![0; len];
         let mut max_distance = f64::NEG_INFINITY;
         parent[len - 1] = len - 1;
-        for (i, node) in t.nodes.iter().enumerate().rev() {
+        for i in (0..t.len()).rev() {
+            let children = t.children(i);
             ensure!(parent[i] != usize::MAX, "disconnected tree");
-            ensure!(node.length.is_finite(), "non-finite edge length");
-            if node.children.is_empty() {
+            ensure!(t.length(i).is_finite(), "non-finite edge length");
+            if children.is_empty() {
                 max_distance = max_distance.max(heights[i]);
             }
-            for &child in &node.children {
+            for &child in children {
                 ensure!(
                     child < i && parent[child] == usize::MAX,
                     "invalid postorder tree"
                 );
                 parent[child] = i;
-                heights[child] = heights[i] + t.nodes[child].length;
+                heights[child] = heights[i] + t.length(child);
                 depths[child] = depths[i] + 1;
             }
         }

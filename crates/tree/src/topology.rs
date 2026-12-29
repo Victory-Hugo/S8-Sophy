@@ -239,7 +239,7 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
     let mut first_size = None;
     let mut identical = true;
     let measure = req.format != sophy_model::Format::Native || req.opt("clade-report").is_some();
-    let counted = plan.visit("Count exact clades", |src, t| {
+    let counted = plan.packed("Count exact clades", false, |src, t| {
         let layout = cat.index(&t, true, measure)?;
         root = layout.root();
         // A valid tree cannot repeat a descendant set. Hence equal node

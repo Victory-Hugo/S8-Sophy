@@ -14,6 +14,7 @@ mod storage;
 mod topology;
 mod traits;
 mod treetrace;
+mod view;
 
 use anyhow::{Result, ensure};
 use clades::Catalog;

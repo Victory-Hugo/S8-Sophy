@@ -7,7 +7,7 @@
 use crate::clades::{Catalog, Id, Layout, NONE};
 use crate::topology::Target;
 use anyhow::{Result, ensure};
-use sophy_io::newick::Tree;
+use sophy_io::newick::PackedTree;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -55,7 +55,13 @@ impl Matcher {
             detect_sa,
         }
     }
-    pub fn map(&self, cat: &Catalog, target: &Target, tree: &Tree, fixed: bool) -> Result<Layout> {
+    pub fn map(
+        &self,
+        cat: &Catalog,
+        target: &Target,
+        tree: &PackedTree<'_>,
+        fixed: bool,
+    ) -> Result<Layout> {
         let len = tree.nodes.len();
         ensure!(len > 0, "empty posterior tree");
         let same_len = len == target.tree.nodes.len();
@@ -68,44 +74,39 @@ impl Matcher {
         // A fixed tree sampler usually preserves node order as well. Check
         // every arity, child, tip and direct-ancestor status before reusing it.
         if same_len
-            && tree
-                .nodes
-                .iter()
-                .zip(&target.tree.nodes)
-                .all(|(node, other)| {
-                    node.children == other.children
-                        && (!node.children.is_empty()
-                            || node.label == other.label
-                                && (!self.detect_sa
-                                    || (node.length.abs() < 1e-16) == (other.length.abs() < 1e-16)))
-                })
+            && target.tree.nodes.iter().enumerate().all(|(i, other)| {
+                tree.children(i) == other.children
+                    && (!other.children.is_empty()
+                        || tree.label(i) == other.label
+                            && (!self.detect_sa
+                                || (tree.nodes[i].length.abs() < 1e-16)
+                                    == (other.length.abs() < 1e-16)))
+            })
         {
             layout.ids.copy_from_slice(&target.layout.ids);
             layout.tips.copy_from_slice(&target.layout.tips);
             return Ok(layout);
         }
         let mut spans: Vec<Span> = Vec::with_capacity(len);
-        for (i, node) in tree.nodes.iter().enumerate() {
-            if node.children.is_empty() {
-                let id = cat.tip(&node.label)?;
+        for i in 0..len {
+            let children = tree.children(i);
+            if children.is_empty() {
+                let id = cat.tip(tree.label(i))?;
                 let previous = &mut layout.tips[id as usize];
                 ensure!(*previous == usize::MAX, "duplicate leaf");
                 *previous = i;
                 layout.ids[i] = id;
                 spans.push(Span::singleton(self.ranks[id as usize]));
             } else {
-                ensure!(
-                    node.children.len() >= 2,
-                    "unary nodes repeat a descendant set"
-                );
-                let mut span = spans[node.children[0]];
+                ensure!(children.len() >= 2, "unary nodes repeat a descendant set");
+                let mut span = spans[children[0]];
                 let mut ancestor = NONE;
-                for (index, &child) in node.children.iter().enumerate() {
+                for (index, &child) in children.iter().enumerate() {
                     if index > 0 {
                         span.merge(spans[child]);
                     }
                     if self.detect_sa
-                        && tree.nodes[child].children.is_empty()
+                        && tree.children(child).is_empty()
                         && tree.nodes[child].length.abs() < 1e-16
                     {
                         ensure!(
