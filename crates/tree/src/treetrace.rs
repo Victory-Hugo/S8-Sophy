@@ -65,7 +65,7 @@ struct Report<'a> {
     children: Option<Vec<&'a [Id]>>,
 }
 
-pub(crate) fn run(plan: &mut Plan<'_>, opt: &Settings, w: &mut dyn Write) -> Result<()> {
+pub(crate) fn run(plan: &mut Plan<'_>, opt: &mut Settings, w: &mut dyn Write) -> Result<()> {
     let req = plan.req;
     let ctx = plan.ctx;
     let mut cat = Catalog::new(false, opt.sampled_ancestors, req.memory_limit);
@@ -83,6 +83,10 @@ pub(crate) fn run(plan: &mut Plan<'_>, opt: &Settings, w: &mut dyn Write) -> Res
         groups[source.chain - 1].push(Sample { source, splits });
         Ok(())
     })?;
+    if cat.names.len() > 4096 || cat.entries.iter().map(|c| c.size as u64).sum::<u64>() > 2_000_000
+    {
+        opt.compact = true;
+    }
     let mut reference = None;
     let reference_splits = if let Some(file) = req.opt("reference") {
         cat.map(&single(file, ctx)?, false)?.splits(cat.names.len())
@@ -102,6 +106,13 @@ pub(crate) fn run(plan: &mut Plan<'_>, opt: &Settings, w: &mut dyn Write) -> Res
         block: opt.block,
         total,
         threads: req.threads,
+        pool: (req.threads > 1)
+            .then(|| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(req.threads)
+                    .build()
+            })
+            .transpose()?,
     };
     for (i, g) in groups.iter().enumerate() {
         let (hist, sums) = pool.compare(g, g, true, &mut done)?;
@@ -290,6 +301,7 @@ struct Pairs<'a> {
     block: usize,
     total: u64,
     threads: usize,
+    pool: Option<rayon::ThreadPool>,
 }
 impl Pairs<'_> {
     /// Parallelize disjoint row tiles. A tile only needs the lags
@@ -333,7 +345,10 @@ impl Pairs<'_> {
                 Ok((local, lag))
             };
             let results = if rows.len() > 1 {
-                rows.par_iter().map(tile).collect::<Result<Vec<_>>>()?
+                self.pool
+                    .as_ref()
+                    .unwrap()
+                    .install(|| rows.par_iter().map(tile).collect::<Result<Vec<_>>>())?
             } else {
                 vec![tile(&rows[0])?]
             };

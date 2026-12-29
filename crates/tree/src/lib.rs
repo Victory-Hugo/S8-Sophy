@@ -9,6 +9,7 @@ mod matching;
 mod metrics;
 mod options;
 mod selection;
+mod storage;
 mod topology;
 mod traits;
 mod treetrace;
@@ -37,7 +38,7 @@ pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
     let mut opt = Settings::read(r)?;
     let mut plan = Plan::new(r, c)?;
     if r.action == Action::Treetrace {
-        return treetrace::run(&mut plan, &opt, w);
+        return treetrace::run(&mut plan, &mut opt, w);
     }
     ensure!(
         r.action == Action::Annotate,
