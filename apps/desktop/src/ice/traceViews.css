@@ -1,0 +1,405 @@
+/* Preserve the ice glass material without re-blurring the moving plots. */
+.sp-app .ice-trace {
+  --sp-gap: 10px;
+  --sp-detail-height: clamp(176px, 25vh, 290px);
+}
+.sp-app .ice-trace .sp-card {
+  border-radius: 14px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow:
+    inset 0 1px var(--sp-shine),
+    0 2px 7px rgba(3, 43, 54, 0.045);
+}
+.sp-app .ice-trace .sp-page-head {
+  padding: 7px 2px 9px;
+  min-height: 54px;
+}
+.sp-app .ice-trace h1 {
+  flex: 1;
+  font-size: clamp(20px, 1.65vw, 26px);
+  letter-spacing: -0.03em;
+}
+.sp-app .ice-trace .sp-actions {
+  gap: 7px;
+}
+.sp-app .ice-trace .sp-actions :is(.sp-btn, .sp-pick) {
+  font-size: 12.5px;
+  min-height: 31px;
+  padding-inline: 11px;
+  border-radius: 10px;
+}
+.sp-app .ice-trace .sp-chart,
+.sp-app .ice-trace .sp-summary,
+.sp-app .ice-trace .sp-detail,
+.sp-app .tracer-compare {
+  gap: 7px;
+  padding: 10px 15px 12px;
+}
+.sp-app .ice-trace .sp-board h2 {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.sp-app .ice-trace .sp-analysis[data-detail="open"] {
+  min-height: calc(405px + var(--sp-detail-height));
+}
+.sp-app .ice-trace .sp-more,
+.sp-app .ice-trace .sp-card {
+  transition: none;
+}
+.sp-app .ice-trace .sp-detail .sp-table {
+  height: auto;
+  font-size: 12px;
+}
+.sp-app .ice-trace .sp-detail .sp-table :is(td, th) {
+  height: 26px;
+  padding-block: 4px;
+}
+.sp-app .ice-trace .sp-board {
+  gap: 0;
+}
+.sp-app .ice-trace #tracer-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.sp-app .ice-trace .sp-board .sp-field {
+  width: auto;
+  font-size: 12px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+}
+.sp-app .tracer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  flex: none;
+  margin-bottom: 9px;
+  min-width: 0;
+  border-bottom: 1px solid var(--sp-line);
+}
+.sp-app .tracer-tabs [role="tablist"] {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  height: 100%;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sp-app .tracer-tabs [role="tab"],
+.sp-app .tracer-advanced {
+  position: relative;
+  padding: 0 clamp(7px, 0.88vw, 17px);
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--sp-muted);
+  outline-offset: -2px;
+  border-radius: 7px 7px 0 0;
+}
+.sp-app .tracer-tabs .sp-icon {
+  width: 15px;
+  height: 15px;
+}
+.sp-app .tracer-tabs [role="tab"]:hover,
+.sp-app .tracer-advanced:hover {
+  background: var(--sp-hover);
+}
+.sp-app .tracer-tabs [role="tab"][aria-selected="true"] {
+  background: var(--sp-control);
+  color: var(--sp-accent);
+  box-shadow: inset 0 -2px var(--sp-accent);
+}
+.sp-app .tracer-advanced {
+  height: 100%;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.sp-app .tracer-advanced select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.sp-app .tracer-advanced:focus-within {
+  outline: 2px solid var(--sp-focus);
+}
+.sp-app .tracer-pager {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--sp-muted);
+}
+.sp-app .tracer-estimates {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-rows: clamp(152px, 21vh, 196px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-gap);
+}
+.sp-app .tracer-estimates .sp-summary {
+  display: flex;
+  gap: 3px;
+  padding-block: 8px 10px;
+}
+.sp-app .ice-trace .tracer-estimates .sp-metrics {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(48px, 1fr));
+  column-gap: 12px;
+}
+.sp-app .ice-trace .tracer-estimates .sp-metrics > div {
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  border-top: 1px solid var(--sp-line);
+}
+.sp-app .tracer-estimates .sp-metrics [data-metric="hpd"] {
+  grid-column: span 2;
+}
+.sp-app .ice-trace .tracer-estimates .sp-metrics :is(dd, dt) {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sp-app .ice-trace .tracer-estimates .sp-metrics dd {
+  font-size: clamp(14px, 1.18vw, 18px);
+}
+.sp-app .ice-trace .tracer-estimates .sp-metrics dt {
+  font-size: 12px;
+}
+.sp-app .tracer-legend {
+  display: flex;
+  gap: 5px 13px;
+  align-items: center;
+  height: 21px;
+  min-height: 18px;
+  overflow: auto;
+  scrollbar-width: thin;
+  font-size: 12px;
+  color: var(--sp-muted);
+}
+.sp-app .tracer-legend span {
+  white-space: nowrap;
+}
+.sp-app .tracer-legend .sp-dot {
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+}
+.sp-app .tracer-panel,
+.sp-app .tracer-compare {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sp-app .tracer-panel :is(label, .sp-chart-head) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.sp-app .tracer-panel [type="checkbox"] {
+  accent-color: var(--sp-accent);
+}
+.sp-app .tracer-panel .sp-chart-head {
+  flex-wrap: wrap;
+}
+.sp-app .tracer-panel .sp-hint,
+.sp-app .tracer-compare .sp-hint {
+  flex: none;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.sp-app .tracer-canvas,
+.sp-app .tracer-distributions {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  contain: layout paint;
+}
+.sp-app .tracer-distributions {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.sp-app .tracer-matrix {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 2px;
+  border-collapse: separate;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.sp-app .tracer-matrix th {
+  background: var(--sp-paper);
+  position: sticky;
+  font-weight: 400;
+}
+.sp-app .tracer-matrix tr > :first-child {
+  width: 160px;
+  text-align: left;
+  left: 0;
+  z-index: 1;
+}
+.sp-app .tracer-matrix thead th {
+  top: 0;
+  z-index: 2;
+  height: 29px;
+}
+.sp-app .tracer-matrix thead th:first-child {
+  z-index: 3;
+}
+.sp-app .tracer-matrix td {
+  height: clamp(32px, 5vh, 60px);
+}
+.sp-app .tracer-matrix td:hover {
+  outline: 2px solid var(--sp-accent);
+}
+.sp-app .tracer-matrix [data-r="NA"] {
+  color: var(--sp-muted);
+  background: var(--sp-neutral);
+}
+.sp-app #estimateComparison {
+  height: auto;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.sp-app #estimateComparison :is(td, th) {
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.sp-app #estimateComparison th {
+  height: 30px;
+  font-weight: 700;
+}
+.sp-app #estimateComparison tr > :first-child .sp-row {
+  max-width: 208px;
+  gap: 4px;
+}
+.sp-app #estimateComparison .tracer-forest {
+  width: 25%;
+  min-width: 176px;
+  padding-inline: 26px;
+}
+.sp-app .tracer-interval-axis {
+  position: relative;
+  height: 17px;
+  font-size: 10.5px;
+}
+.sp-app .tracer-interval-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.sp-app #estimateComparison svg {
+  display: block;
+  overflow: visible;
+}
+.sp-app .tracer-estimates .tracer-compare .sp-hint {
+  display: none;
+}
+.sp-app .ice-trace .sp-topplots {
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) var(--sp-gap) clamp(238px, var(--tracer-side, 34%), 50%);
+}
+.sp-app .ice-trace .sp-sideplots {
+  grid-template-rows: clamp(170px, var(--tracer-density, 54%), calc(100% - 176px)) var(--sp-gap) minmax(
+      0,
+      1fr
+    );
+}
+.sp-app .ice-trace .sp-sideplots .sp-metrics dt {
+  font-size: 12px;
+}
+.sp-app .ice-trace .sp-sideplots .sp-metrics dd {
+  font-size: 14px;
+}
+.sp-app .ice-trace .sp-sideplots .sp-metrics #hpd[data-long="true"] {
+  font-size: 12px;
+}
+.sp-app .tracer-multi {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-gap);
+}
+.sp-app .tracer-multi .sp-chart {
+  flex: 1 0 305px;
+}
+@media (max-width: 1210px) {
+  .sp-app .tracer-tabs [role="tab"] {
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+  .sp-app .tracer-tabs [role="tab"] .sp-icon {
+    display: none;
+  }
+}
+@media (max-width: 815px) {
+  .sp-app .ice-trace .sp-analysis {
+    display: flex;
+    flex: 1 0 480px;
+    flex-direction: column;
+  }
+  .sp-app .ice-trace .sp-board {
+    flex: 1;
+  }
+  .sp-app .ice-trace[data-tab="trace"] .sp-analysis {
+    min-height: 768px;
+  }
+  .sp-app .ice-trace .sp-sideplots {
+    grid-template-rows: 260px;
+  }
+}
+@media (max-width: 650px) {
+  .sp-app .ice-trace h1 {
+    flex-basis: 100%;
+  }
+  .sp-app .ice-trace .sp-actions {
+    flex-wrap: wrap;
+  }
+  .sp-app .ice-trace .tracer-estimates .sp-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(44px, 1fr);
+  }
+  .sp-app .tracer-estimates {
+    grid-template-rows: 238px minmax(230px, 1fr);
+  }
+  .sp-app .ice-trace .sp-analysis[data-detail="closed"] {
+    min-height: 555px;
+  }
+  .sp-app .ice-trace .sp-analysis[data-detail="open"] {
+    min-height: calc(555px + var(--sp-detail-height));
+  }
+  .sp-app .ice-trace .sp-sideplots {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 230px 180px;
+  }
+  .sp-app .ice-trace[data-tab="trace"] .sp-analysis {
+    min-height: 985px;
+  }
+}

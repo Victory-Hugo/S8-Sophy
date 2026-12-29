@@ -110,18 +110,24 @@ function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: b
           type: "scatter",
           data: layer.samples.flatMap(([index, probability]) => {
             if (!stride || probability == null || probability <= 0) return []
-            const x = Math.floor(index / stride), y = index % stride
-            return [{name:layer.x_labels[x]+" × "+layer.y_labels[y]+" · P = "+exact(probability),value:[x,y,probability]}]
+            const x = Math.floor(index / stride),
+              y = index % stride
+            return [
+              {
+                name: layer.x_labels[x] + " × " + layer.y_labels[y] + " · P = " + exact(probability),
+                value: [x, y, probability],
+              },
+            ]
           }),
-          symbolSize:(point:number[])=>Math.max(2,Math.sqrt(point[2])*80),
-          itemStyle:{opacity:.55},
+          symbolSize: (point: number[]) => Math.max(2, Math.sqrt(point[2]) * 80),
+          itemStyle: { opacity: 0.55 },
         }
       }
       if (scatter)
         return {
           ...series,
           type: "scatter",
-          symbolSize:4,
+          symbolSize: 4,
           itemStyle: { opacity: 0.53 },
         }
       return {
@@ -364,7 +370,7 @@ export function TracePanels({
   const together = useApp((s) => s.w.tracerCombined !== false)
   const trace = useApp((s) => s.w.options.trace)
   const display = useApp((s) => s.w.distribution)
-  const distribution = ["density","histogram","violin","box"].includes(display) ? display : "density"
+  const distribution = ["density", "histogram", "violin", "box"].includes(display) ? display : "density"
   const legend = useTracerUI((s) => s.labels)
   const matrixLayer = useTracerUI((s) => s.jointLayer)
   const visible = useMemo(() => {
@@ -446,7 +452,7 @@ export function TracePanels({
               Legend
             </label>
           )}
-          {(matrix||bubble) && visible.length > 1 && (
+          {(matrix || bubble) && visible.length > 1 && (
             <select
               className="sp-field"
               value={visible.indexOf(current)}
@@ -477,7 +483,9 @@ export function TracePanels({
               ? "Box shows quartiles · Line shows median · Dot shows mean"
               : "Line shows 95% HPD · Dot shows mean"
             : joint
-              ? bubble ? "Bubble area shows joint probability" : "Each point represents a pair of retained values"
+              ? bubble
+                ? "Bubble area shows joint probability"
+                : "Each point represents a pair of retained values"
               : "Scroll to zoom · Select legend entries to isolate layers"}
         {omitted > 0 && (
           <span className="sp-warning"> · {omitted} layers omitted from preview. Select fewer chains.</span>
