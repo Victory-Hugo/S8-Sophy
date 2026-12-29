@@ -51,6 +51,50 @@ class TraceDriver {
             frame.getClass().getName(),name(TracerApp.class),name(TraceDistribution.class),name(TraceCorrelation.class),System.getProperty("java.version"),startup);
         System.out.flush();
     }
+    static void launch(String mode,File file,long burn,Path target)throws Exception{
+        String name="Synthetic reference";
+        if(mode.equals("argv")){
+            TracerApp.main(new String[]{file.getAbsolutePath()});
+        }else if(mode.equals("embedded")){
+            InstantiableTracerApp.loadNonExitingTracerInstance(name,file.getAbsolutePath(),burn);
+        }else{
+            InstantiableTracerApp.loadExitingTracerInstance(name,file.getAbsolutePath(),burn);
+        }
+        waitUntil(mode,()->{
+            for(Frame window:Frame.getFrames()){
+                if(window instanceof TracerFrame){
+                    frame=(TracerFrame)window;
+                    if(!files().isEmpty() && ready(files().get(0)))return true;
+                }
+            }
+            return false;
+        },20000);
+        LogFileTraces t=edt(()->files().get(0));
+        save(t,target);
+        System.out.println("LAUNCH\t"+mode+"\t"+t.getBurnIn()+"\t"+t.getBurninStateCount()+"\t"+t.getTraceCount());
+    }
+    static void rename(File file,long burn,Path target)throws Exception{
+        openFile(file);
+        waitUntil("load original parameters",()->!files().isEmpty()&&ready(files().get(0)),30000);
+        LogFileTraces t=edt(()->files().get(0));
+        edt(()->{frame.setBurnIn(0,burn);return null;});
+        waitUntil("rename burn-in",()->ready(t)&&t.getBurnIn()==burn,30000);
+        selected(0);
+        try{
+            edt(()->{
+                JTable table=(JTable)field(frame,"statisticTable");
+                if(!table.isCellEditable(0,0))throw new IOException("trace name should be editable");
+                table.setValueAt("Posterior scale",0,0);
+                return null;
+            });
+        }catch(java.util.concurrent.ExecutionException e){
+            // Store the stock failure as well as the mutated log model.
+            if(!(e.getCause() instanceof IndexOutOfBoundsException))throw e;
+            e.getCause().printStackTrace();
+        }
+        save(t,target);
+        System.out.println("RENAME\t"+t.getTraceName(0)+"\t"+t.getTraceIndex("Posterior scale"));
+    }
     static void save(TraceList t,Path path) throws Exception {
         try(BufferedWriter w=Files.newBufferedWriter(path,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW)){
             w.write("column\ttype\tcount\tmean\tmcse\tsd\tvariance\tmedian\thpd95_low\thpd95_high\thpd50_low\thpd50_high\tact\tess\tgeometric_mean\tmin\tmax\tq1\tq3\tcpd95_low\tcpd95_high\n");
@@ -134,6 +178,15 @@ class TraceDriver {
     static void menuState(String phase)throws Exception{
         inspectMenu(phase,frame);
         inspect(phase,frame);
+        edt(()->{
+            JTable statistics=(JTable)field(frame,"statisticTable");
+            JTable traces=(JTable)field(frame,"traceTable");
+            log(phase,"cell","parameter name",statistics.getRowCount()>0&&statistics.isCellEditable(0,0),statistics.getRowCount(),"");
+            log(phase,"cell","file burn-in",traces.getRowCount()>0&&traces.isCellEditable(0,2),traces.getRowCount(),"");
+            if(traces.getRowCount()>files().size()&&!files().isEmpty())
+                log(phase,"cell","combined burn-in",traces.isCellEditable(files().size(),2),traces.getRowCount(),"");
+            return null;
+        });
     }
     static void inspectMenu(String phase,JFrame owner)throws Exception{
         edt(()->{
@@ -235,6 +288,34 @@ class TraceDriver {
         waitUntil("write "+key,()->Files.exists(target)&&Files.size(target)>0,5000);
         log("single","file",key,true,Files.size(target),target.getFileName());
     }
+    static void rejected(String key,Action action)throws Exception{
+        if(!action.isEnabled())throw new IOException("unexpected disabled action "+key);
+        FutureTask<Void> task=new FutureTask<>(()->{
+            action.actionPerformed(new java.awt.event.ActionEvent(frame,0,key));
+            return null;
+        });
+        SwingUtilities.invokeLater(task);
+        // Lineages and Time Density warn but continue into a second dialog.
+        waitUntil(key,()->{
+            for(Window w:Window.getWindows())if(w instanceof Dialog&&w.isShowing()){
+                Dialog d=(Dialog)w;
+                inspect(key,d);
+                log("dialog","open",key,true,d.getTitle(),"cancel");
+                for(Component child:children(d))if(child instanceof JOptionPane&&((JOptionPane)child).getMessage() instanceof String)
+                    log("dialog","message",key,true,d.getTitle(),((JOptionPane)child).getMessage());
+                for(String label:new String[]{"Cancel","No","Close","OK"})for(Component child:children(d)){
+                    if(child instanceof JButton&&label.equals(((JButton)child).getText())&&child.isEnabled()){
+                        ((JButton)child).doClick(0);
+                        return false;
+                    }
+                }
+                d.dispose();
+                return false;
+            }
+            return task.isDone();
+        },5000);
+        task.get();
+    }
     static void dialog(String key,Action action,boolean confirm)throws Exception{
         if(!action.isEnabled()){log("dialog","disabled",key,false,"","");return;}
         SwingUtilities.invokeLater(()->action.actionPerformed(new java.awt.event.ActionEvent(frame,0,key)));
@@ -259,6 +340,8 @@ class TraceDriver {
                     }
                 }
                 inspect(key,d);
+                for(Component child:children(d))if(child instanceof JOptionPane&&((JOptionPane)child).getMessage() instanceof String)
+                    log("dialog","message",key,true,d.getTitle(),((JOptionPane)child).getMessage());
                 log("dialog","open",key,true,d.getTitle(),confirm?"confirm":"cancel");
                 String[] labels=confirm?new String[]{"OK","Create","Continue"}:new String[]{"Cancel","Close","OK"};
                 for(String s:labels)for(Component child:children(d)){
@@ -531,12 +614,20 @@ class TraceDriver {
         waitUntil("second burn-in",()->files().get(1).getBurnIn()==burn&&ready(files().get(1))&&ready((TraceList)field(frame,"combinedTraces")),30000);
         edt(()->{((JTable)field(frame,"traceTable")).setRowSelectionInterval(0,1);return null;});
         menuState("multiple");
+        rejected("multiple-demographic",frame.getDemographicAction());
+        rejected("multiple-skyline",frame.getBayesianSkylineAction());
+        rejected("multiple-skyride",frame.getGMRFSkyrideAction());
+        rejected("multiple-skygrid",frame.getSkyGridAction());
+        rejected("multiple-lineages",frame.getLineagesThroughTimeAction());
+        rejected("multiple-density",frame.getAddTimeDensityAction());
+        rejected("multiple-conditional",frame.getConditionalPosteriorDistAction());
         selected(0);exportPanel(0,"multiple");exportPanel(3,"multiple");
         exportPanel(2,"across");
         selected(0,1);exportPanel(2,"across-matrix");exportMatrix("across-matrix");
         selected(0);
         edt(()->{((JTable)field(frame,"traceTable")).setRowSelectionInterval(2,2);return null;});
         menuState("combined");
+        rejected("combined-conditional",frame.getConditionalPosteriorDistAction());
         save((TraceList)field(frame,"combinedTraces"),output.resolve("combined.tsv"));
         edt(()->{
             ((JTable)field(frame,"traceTable")).setRowSelectionInterval(1,1);
@@ -548,11 +639,16 @@ class TraceDriver {
     }
     public static void main(String[] args){
         try{
-            if(args.length!=4)throw new IllegalArgumentException("bench|gui input.log burnInStates output.tsv|dir");
-            start();
+            if(args.length!=4)throw new IllegalArgumentException("bench|gui|rename|argv|embedded|embedded-exit input.log burnInStates output.tsv|dir");
             File f=new File(args[1]).getAbsoluteFile();
             long burn=Long.parseLong(args[2]);Path target=Paths.get(args[3]);
+            if(Set.of("argv","embedded","embedded-exit").contains(args[0])){
+                launch(args[0],f,burn,target);
+                System.exit(0);
+            }
+            start();
             if("bench".equals(args[0]))bench(f,burn,target);
+            else if("rename".equals(args[0]))rename(f,burn,target);
             else if("gui".equals(args[0]))gui(f,burn,target);
             else throw new IllegalArgumentException("unknown mode");
             System.exit(0);

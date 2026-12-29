@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Differential reference runs on synthetic logs only. Run from the repository root."""
 from __future__ import annotations
-import argparse, csv, hashlib, json, math, os, pathlib, random, re, shlex, subprocess, sys
+import argparse, csv, hashlib, json, math, os, pathlib, random, re, shlex, subprocess, sys, zipfile
 from datetime import datetime, timezone
 from statistics import mean
 P=pathlib.Path
@@ -330,6 +330,60 @@ class Check:
                 self.observations.append(f'Tracer {e["phase"]} data-table export: {e["details"]}')
         raw=(folder/"raw.tsv").read_text().splitlines()
         if len(raw)!=91:self.observations.append(f"Tracer raw export retained {len(raw)-1} of 90 draws (step 1000).")
+        for phase,name,enabled in [
+                ("single","parameter name",True),("multiple","parameter name",False),
+                ("combined","parameter name",True),("single","file burn-in",True),
+                ("combined","combined burn-in",False),("multiple","combined burn-in",False)]:
+            self.compare("gui."+phase,name,next(e["enabled"] for e in events if e["phase"]==phase and e["kind"]=="cell" and e["name"]==name),str(enabled).lower())
+        for name in ["demographic","skyline","skyride","skygrid","lineages","density","conditional"]:
+            msg=[e["value"] for e in events if e["name"]=="multiple-"+name and e["kind"]=="open"]
+            self.compare("gui.multiple",name,msg[0],"Invalid Action" if name=="conditional" else "Unable to perform analysis")
+            self.compare("gui.multiple",name+" dialogs",len(msg),2 if name in ("lineages","density") else 1,True)
+        self.compare("gui.combined","conditional",next(e["value"] for e in events if e["kind"]=="message" and e["name"]=="combined-conditional"),"Combined Traces Detected")
+        for edit in ("Cut","Paste","Delete","Select All","Find"):
+            menus=[e["enabled"] for e in events if e["kind"]=="menu" and e["name"].startswith("Edit/"+edit)]
+            self.compare("gui.edit",edit,",".join(menus),",".join(["false"]*7))
+    def entrypoints(self):
+        with zipfile.ZipFile(self.tracer) as jar:
+            classes=sorted(n[:-6].replace("/",".") for n in jar.namelist() if n.startswith("tracer/") and n.endswith(".class"))
+            self.compare("jar-access","classes",len(classes),181,True)
+            self.compare("jar-access","services",sum(n.startswith("META-INF/services/") for n in jar.namelist()),0,True)
+            self.compare("jar-access","main","Main-Class: tracer.application.TracerApp" in jar.read("META-INF/MANIFEST.MF").decode(),True)
+        code=self.run("jar-all",[self.jdk/"javap","-classpath",self.tracer,"-p","-c",*classes])
+        self.compare("jar-access","main methods",code.count("public static void main(java.lang.String[]);"),1,True)
+        access=[]
+        for method,n in [("getExtendedBayesianSkylineAction",0),("getAddExtendedBayesianSkylineAction",0),
+                        ("getTraitThroughTimeAction",0),("getExportFullStatisticsAction",0),("getAddBayesianSkylineAction",2)]:
+            calls=len(re.findall(r"\binvoke\w*\s+.*\b"+method+r"\b",code))
+            self.compare("jar-access",method,calls,n,True)
+            access.append([method,code.count(method+"();"),calls])
+        write_tsv(self.root/"jar-entries.tsv",["method","declarations","calls"],access)
+        log=self.root/"ui.log"
+        for mode in ("argv","embedded","embedded-exit","rename"):
+            target=self.root/(mode+".tsv")
+            stdout=self.java(mode,[self.tracer],"tracer.application.TraceDriver",mode,log,0 if mode=="rename" else 2500,target,gui=True)
+            if mode=="rename":
+                self.compare(mode,"label","RENAME\tPosterior scale\t0" in stdout,True)
+                if "IndexOutOfBoundsException" in stdout:
+                    self.observations.append("Tracer 1.7.2 saved the changed name but FrequencyPanel failed on the stale index.")
+                rows=self.rust(mode+"-rust","tracer",[log],"--burnin-states","0","--rename","theta=Posterior scale")
+                self.compare(mode,"source",rows[0]["source_column"],"theta")
+            else:
+                self.compare(mode,"effective burn",f"LAUNCH\t{mode}\t8900\t8\t16" in stdout,True)
+                if mode!="argv":
+                    self.observations.append(mode+": the requested 2500 state burn-in was reset to 8900 during log loading.")
+                rows=self.rust(mode+"-rust","tracer",[log])
+            with target.open() as stream:
+                ref=list(csv.DictReader(stream,delimiter="\t"))
+            self.compare(mode,"columns",len(rows),len(ref),True)
+            for row,t in zip(rows,ref):
+                case=mode+"."+t["column"]
+                self.compare(case,"column",row["column"],t["column"])
+                if t["type"]!="real":continue
+                self.compare(case,"count",row["count"],int(t["count"]),True)
+                for k in KEYS:
+                    key=k.replace(".0","_low").replace(".1","_high")
+                    self.compare(case,k,select(row,k),float(t[key]))
     def panels(self):
         log=self.root/"ui.log"
         for panel,columns,file in [
@@ -427,6 +481,7 @@ class Check:
         self.aliases()
         self.posterior(groups)
         self.gui()
+        self.entrypoints()
         self.panels()
     def save(self):
         write_tsv(self.root/"commands.tsv",["case","command","exit","stdout_sha256","stderr_sha256"],self.cmds)
