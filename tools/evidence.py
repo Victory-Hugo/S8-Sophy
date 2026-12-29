@@ -380,6 +380,44 @@ def verify_native_files(folder,win,verify):
         require(a==b,'Windows CLI interoperability '+key)
 
 
+def license_locks(locks):
+    """The lock inventory stores records, including counts for dependency manifests."""
+    expected={'Cargo.lock','apps/desktop/src-tauri/Cargo.lock','fuzz/Cargo.lock',
+              'apps/desktop/package-lock.json','apps/desktop/shadcn-sources.tsv','specs/ui-kit.sha256'}
+    require(isinstance(locks,dict) and locks.keys()==expected,'incomplete license lock inventory')
+    for path,record in locks.items():
+        require(isinstance(record,dict) and isinstance(record.get('sha256'),str)
+                and re.fullmatch('[0-9a-f]{64}',record['sha256']),'invalid license digest '+path)
+        if path.endswith(('Cargo.lock','package-lock.json')):
+            require(type(record.get('entries')) is int and type(record.get('external')) is int
+                    and 0<record['external']<=record['entries'],'invalid lock counts '+path)
+        ref(path,record['sha256'])
+
+
+def check_license_inventory(base,platform):
+    audit=passed(base/'summary.json')
+    inventory=read(base/'inventory.json')
+    target={'linux':'x86_64-unknown-linux-gnu','windows':'x86_64-pc-windows-gnu'}[platform]
+    require(not audit['issues'] and audit['target']==inventory['target']==target and
+            audit['locks']==inventory['locks'] and audit['entries']==len(inventory['dependencies']) and
+            audit['selected']==sum(row['selected'] is True for row in inventory['dependencies'])>0
+            and audit['packaged_texts']>0,'license inventory mismatch '+platform)
+    ref(base/'package/THIRD-PARTY-NOTICES.txt',audit['notice_sha256'])
+    ref('tools/dependency_licenses.py',audit['driver_sha256'])
+    locks=audit['locks']
+    license_locks(locks)
+    # Exercise the same reader on deliberately corrupted in-memory metadata.
+    # Preserve both on-disk inventories and all lock files for independent review.
+    item=locks['Cargo.lock']
+    altered=dict(item,sha256=('1' if item['sha256'][0]=='0' else '0')+item['sha256'][1:])
+    for bad in [altered,item['sha256'],dict(item,external=-1),dict(item,sha256=None),{}]:
+        try:
+            license_locks({**locks,'Cargo.lock':bad})
+        except RuntimeError:
+            continue
+        raise RuntimeError('undetected lock mutation '+platform)
+
+
 def delivery(head,settings,env):
     doc=passed(E/'delivery.json')
     require(doc['commit']==head,'package commit')
@@ -410,11 +448,7 @@ def delivery(head,settings,env):
     for name,arc in archives.items():
         ref(Path('dist')/name,arc['sha256'])
     for platform in platforms:
-        base=E/('licenses-'+platform)
-        audit=passed(base/'summary.json')
-        require(not audit['issues'] and audit['selected']>0 and audit['packaged_texts']>0,'license issues')
-        ref(base/'package/THIRD-PARTY-NOTICES.txt',audit['notice_sha256'])
-        for path,h in audit['locks'].items():ref(path,h)
+        check_license_inventory(E/('licenses-'+platform),platform)
     unpack=passed(E/'unpacked/summary.json')
     require(unpack['archive_sha256']==archives['sophy-linux-x86_64.tar.gz']['sha256'] and
             unpack['phase']=='complete' and unpack['runtime']=='PASS' and not unpack['private_path_members']
