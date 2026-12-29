@@ -31,6 +31,7 @@ const workspace = z.strictObject({
   }),
   treeAction: z.enum(["annotate", "treetrace"]),
   combineKind: z.enum(["logs", "trees"]),
+  monitorKind: z.enum(["logs", "trees"]).default("logs"),
   distribution: z.string().min(1),
   diagnosticPanel: z.enum(["acf", "diagnostics"]),
   useAll: z.boolean(), combineAll: z.boolean(), follow: z.boolean(),

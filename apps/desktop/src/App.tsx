@@ -169,7 +169,7 @@ export function App() {
     window.addEventListener("keydown", down)
     return () => window.removeEventListener("keydown", down)
   }, [modal])
-  const hasParams = ["analyse", "trace", "monitor"].includes(action(w)) ||
+  const hasParams = ["analyse", "trace"].includes(action(w)) || (action(w) === "monitor" && w.monitorKind === "logs") ||
     (action(w) === "combine" && !w.combineAll && w.combineKind === "logs")
   const loaded = w[kind(w)].some(s => s.enabled) || w.options[action(w)]?.services === "true"
   usePreview()

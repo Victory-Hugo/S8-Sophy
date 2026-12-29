@@ -1,65 +1,117 @@
 import {useMemo, useState} from "react"
 import {RotateCcw, Table2} from "lucide-react"
-import {Figure, PlotMode, ViewSelect} from "./Views"
 import {Chart, layers} from "./Chart"
 import {IconButton, Pager} from "./Common"
-import {display} from "@/lib/format"
+import {DataTable, Diagnostics, Warnings, type Labels} from "./Table"
+import {MergeReport, Services, TreeSummary, TreeTrace} from "./Files"
+import {Monitoring} from "./Monitoring"
+import {History} from "./History"
+import {Figure, PlotMode, ViewSelect} from "./Views"
+import {display, number} from "@/lib/format"
 import {useApp} from "@/lib/store"
 import {isRow, rows, type Row} from "@/lib/engine"
 
-const fields: Record<string, string> = {
+const fields: Labels = {
   chain: "Chain", column: "Parameter", count: "Count", ess: "ESS", mean: "Mean", median: "Median",
   hpd95: "95% HPD", sd: "SD", mcse: "MCSE", act: "ACT", first_state: "From state",
   last_state: "To state", removed: "Burn-in", retained: "Retained", missing: "Missing",
 }
-export function DataTable({data, labels}: {data: Row[]; labels: Record<string, string>}) {
-  return <div className="table-wrap" data-testid="results">
-    <table>
-      <thead><tr>{Object.entries(labels).map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
-      <tbody>{data.map((row, i) => <tr key={i}>{Object.keys(labels).map(key => <td key={key}
-        data-field={key} title={display(row[key], false)}>{display(row[key])}</td>)}</tr>)}</tbody>
-    </table>
-  </div>
+const diagnosticFields: Labels = {
+  chain: "Chain", column: "Parameter", ess: "ESS", ess_sum: "ESS sum",
+  act: "ACT", act_unit: "Unit", mcse: "MCSE", cutoff: "Cutoff", last_lag: "Last lag",
+  ess_per_hour: "ESS / h", runtime_source: "Timing basis", retained: "Retained",
+}
+const fullFields: Labels = {
+  ...fields, min: "Minimum", max: "Maximum", q1: "Q1", q3: "Q3", hpd50: "50% HPD", cpd95: "95% CPD",
+  variance: "Variance", geometric_mean: "Geometric mean", kind: "Type", mode: "Mode",
+  mode_probability: "Mode probability", unique: "Unique", step_states: "Step", file: "Source",
+}
+interface Props {data: Row[]; dark: boolean; id: string; reset: number}
+function Estimates({data, dark, id, reset}: Props) {
+  const screen = useApp(s => s.w.screen)
+  const [detail, setDetail] = useState("summary")
+  const [index, setIndex] = useState(0)
+  const first = data[0]
+  const selected = data[index] ?? first
+  const series = useMemo(() => layers(data), [data])
+  const chart = series.length > 0
+  const panel = first.panel
+  const origin = rows(first.layers)[0]?.state_origin
+  const state = origin && origin !== "0" ? "State offset from " + String(origin) : "MCMC state"
+  const axis = panel === "trace" || panel === "diagnostics" ? state : panel === "acf" ? "Lag" : "Value"
+  const labels = screen === "Estimates" ? fullFields : screen === "Diagnostics" ? diagnosticFields : fields
+  const options: Record<string,[string,Labels]> = {
+    acf: ["Lag pairs", {lag: "Lag", pairs: "Pairs", covariance: "Covariance", correlation: "Correlation"}],
+    diagnostic_series: ["Diagnostic history", {state: "State", cutoff: "Cutoffs", ess: "ESS", diagnostics: "Diagnostics"}],
+    frequencies: ["Category counts", {label: "Category", frequency: "Frequency", probability: "Probability"}],
+  }
+  const available = Object.entries(options).filter(([key]) => Array.isArray(selected[key]))
+  const show = available.some(([key]) => key === detail)
+  return <>
+    {chart && <Chart series={series} dark={dark} reset={reset} xLabel={axis} dataId={id}/>}
+    {!!first.preview_omitted_layers && <div className="warnings">{display(first.preview_omitted_layers)} layers omitted from the interactive preview. Export the complete figure to see all layers.</div>}
+    {(available.length > 0 || data.length > 1 && data.some(r => isRow(r.diagnostics))) &&
+      <div className="row detail-selector">
+        {data.length > 1 && <select className="view" aria-label="Detail parameter and chain" value={data.indexOf(selected)} onChange={e => setIndex(+e.target.value)}>
+          {data.map((r, i) => <option key={i} value={i}>{display(r.chain)} · {display(r.column)}</option>)}
+        </select>}
+        {available.length > 0 && <select className="view" aria-label="Detail table" value={show ? detail : "summary"} onChange={e => setDetail(e.target.value)}>
+          <option value="summary">Summary</option>
+          {available.map(([name, [label]]) => <option key={name} value={name}>{label}</option>)}
+        </select>}
+      </div>}
+    <Diagnostics value={selected.diagnostics ?? data.find(r => r.column === selected.column)?.diagnostics}/>
+    <div className={chart ? "summary" : "summary full"}>
+      {show ? <DataTable key={detail} name={options[detail][0]} data={rows(selected[detail])} labels={options[detail][1]}/>
+        : <DataTable name="Estimate" data={data} labels={labels}/>}
+    </div>
+    <Warnings data={data}/>
+  </>
 }
 export function Results({dark}: {dark: boolean}) {
   const result = useApp(s => s.result)
+  const w = useApp(s => s.w)
   const job = useApp(s => s.job)
+  const page = useApp(s => s.page)
   const [raw, setRaw] = useState(false)
   const [reset, setReset] = useState(0)
   const data = useMemo(() => rows(result?.data), [result])
   const first = data[0]
-  const series = useMemo(() => first ? layers(first) : [], [first])
-  const d = first?.diagnostics
-  const chart = !raw && series.length > 0
-  const panel = first?.panel
-  const origin = rows(first?.layers)[0]?.state_origin
-  const stateLabel = origin && origin !== "0" ? "State offset from " + String(origin) : "MCMC state"
-  const axis = panel === "trace" || panel === "diagnostics" ? stateLabel : panel === "acf" ? "Lag" : "Value"
+  const args = {dark, id: String(job?.id) + "/" + page, reset}
+  const original = <pre className="source-code">{result?.text ?? (raw ? JSON.stringify(result?.data, null, 2) : "")}</pre>
+  function view() {
+    if (!result) return <div className="center hint">{job?.status === "failed" ? "Adjust settings and retry" : "Waiting for results"}</div>
+    if (raw) return original
+    if (result.text != null) return <>
+      <div className="explainer">Large record · byte offset {number.format(result.offset)}. Use the page arrows to inspect the stream, or export the full result.</div>{original}
+    </>
+    if (typeof first?.svg === "string") return <Figure svg={first.svg}/>
+    if (Array.isArray(result.data) && Array.isArray(result.data[0])) return <Services services={result.data}/>
+    if (!first) return <div className="center hint">No records returned</div>
+    switch (w.screen) {
+      case "Monitor": return <Monitoring frame={first} {...args}/>
+      case "Combine": return <MergeReport report={first}/>
+      case "Demography": return <History data={data} {...args}/>
+      case "Trees": return w.treeAction === "treetrace"
+        ? <TreeTrace report={first} {...args}/>
+        : <TreeSummary data={data}/>
+      default: return <Estimates data={data} {...args}/>
+    }
+  }
+  const chart = !raw && !first?.svg && (Array.isArray(first?.preview) || w.screen === "Monitor" || w.screen === "Demography" || first?.distance_trace || first?.metric)
   return <div className="analysis">
     <div className="tools">
       <ViewSelect/>
       <div className="spacer"/>
       <Pager/>
       <PlotMode/>
-      {chart && <IconButton label="Reset chart zoom" onClick={() => setReset(reset + 1)}><RotateCcw/></IconButton>}
+      {!!chart && <IconButton label="Reset chart zoom" onClick={() => setReset(reset + 1)}><RotateCcw/></IconButton>}
       <IconButton label="Inspect original result" aria-pressed={raw} onClick={() => setRaw(!raw)}><Table2/></IconButton>
     </div>
-    {!result ? <div className="center hint">{job?.status === "failed" ? "Adjust settings and retry" : "Waiting for results"}</div>
-      : !raw && typeof first?.svg === "string" ? <Figure svg={first.svg}/>
-      : raw || result.text != null || !first || !("column" in first)
-        ? <pre className="source-code">{result.text ?? JSON.stringify(result.data, null, 2)}</pre>
-        : <>
-          {chart && <Chart series={series} dark={dark} reset={reset} xLabel={axis} dataId={String(job?.id)}/>}
-          {isRow(d) && <div className="metrics">
-            {Object.entries({rhat: "R̂", ess_bulk: "Bulk ESS", ess_tail: "Tail ESS", mcse_mean: "Mean MCSE"}).map(([key, label]) =>
-              <span key={key}>{label} <b data-field={key} title={display(d[key], false)}>{display(d[key])}</b></span>)}
-            {!!d.reason && <span className="warning">{String(d.reason)}</span>}
-          </div>}
-          <div className={chart ? "summary" : "summary full"}>
-            <DataTable data={data} labels={fields}/>
-          </div>
-          {data.some(row => Array.isArray(row.warnings) && row.warnings.length) &&
-            <div className="warnings">{[...new Set(data.flatMap(row => Array.isArray(row.warnings) ? row.warnings : []))].join(" · ")}</div>}
-        </>}
+    {!!result?.slices?.length && <details className="slice">
+      <summary>Partial arrays · offset {number.format(result.offset)} · use page arrows to move through records</summary>
+      {result.slices.map((s, i) => <span key={i}>{s.name} · {number.format(s.offset)} / {number.format(s.total)}</span>)}
+    </details>}
+    {view()}
   </div>
 }

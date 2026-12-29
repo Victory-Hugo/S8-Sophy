@@ -63,12 +63,13 @@ export function addFiles(paths: string[], force?: Kind) {
     else list.push({ path, enabled: true })
   }
   if (!paths.length) return
-  const stay = ["Combine", "Monitor", "Demography"].includes(w.screen)
+  const stay = ["Combine", "Monitor", "Demography"].includes(w.screen) || log && ["Traces", "Estimates", "Distributions", "Diagnostics"].includes(w.screen)
   const screen = stay ? w.screen : log ? "Traces" : "Trees"
   const first = (s: Source[]) => s.find(v => v.enabled)?.path
   change({
     logs, trees, screen, selected: first(logs) !== first(w.logs) ? [] : w.selected,
-    combineKind: stay && !log ? "trees" : w.combineKind,
+    combineKind: w.screen === "Combine" ? log ? "logs" : "trees" : w.combineKind,
+    monitorKind: w.screen === "Monitor" && !log && !logs.length ? "trees" : w.monitorKind,
   })
   update({error: "", notice: "", modal: null, inspector: true})
 }

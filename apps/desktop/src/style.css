@@ -261,3 +261,29 @@ select.view {width: auto; max-width: 195px; font-weight: 550;}
   .project-name,.separator {display: none;}
   header {gap: 5px;}
 }
+.table-area {display: flex; min-height: 0; min-width: 0; flex: 1; flex-direction: column;}
+.table-footer {border-top: 1px solid var(--edge); padding: 0 12px; font-size: 11px; color: var(--muted);}
+th button {display: inline-flex; gap: 4px; align-items: center;}
+th button svg {color: var(--brand); height: 12px; width: 12px;}
+td {max-width: 240px; text-overflow: ellipsis; overflow: hidden;}
+td:last-child button {display: flex; color: var(--muted);}
+tr.clickable {cursor: pointer;}
+.empty-table {display: grid; place-items: center; padding: 45px 14px; color: var(--muted);}
+.detail {max-height: 54vh; border-block: 1px solid var(--edge);}
+.explainer, .slice {padding: 9px 14px; color: var(--muted); font-size: 12px; background: var(--paper);}
+.explainer {border-top: 1px solid var(--edge);}
+.slice {max-height: 95px; overflow: auto;}
+.slice summary {cursor: pointer;}
+.slice span {display: inline-block; margin: 3px 10px 0 0;}
+.subtools, .detail-selector {padding: 7px 14px; border-top: 1px solid var(--edge); flex-wrap: wrap;}
+.detail-selector select {height: 25px; padding: 1px 6px; font-size: 11px; color: var(--muted);}
+.analysis {overflow-y: auto;}
+.analysis > .table-area {min-height: 155px;}
+.analysis > .metrics, .analysis > .summary, .analysis > .explainer {flex-shrink: 0;}
+.analysis > .summary.full {min-height: 135px;}
+.analysis > .chart {min-height: 240px;}
+@media (max-height: 680px) {
+  .metrics {padding-block: 6px;}
+  .analysis > .chart {min-height: 210px;}
+  .analysis > .summary:not(.full) {max-height: 126px;}
+}
