@@ -1,0 +1,6 @@
+component	license	registry	retrieved_utc	registry_sha256	source	source_sha256
+button	MIT	https://ui.shadcn.com/r/styles/new-york-v4/button.json	2026-12-29	4b8d7d848742727973c1b088af8d15f0b628272a1316f2d2fa344e73ddff9e9c	src/components/ui/button.tsx	d7c193bad9eb45ffb4ff28bbe8fce84358f3f796277b2c656c5789ea7d0d24d9
+dialog	MIT	https://ui.shadcn.com/r/styles/new-york-v4/dialog.json	2026-12-29	0115e3a57aa55a978c5fed0d77f7e98edd694215aae3e569def3fff722ba9f26	src/components/ui/dialog.tsx	39204ac4b97beb7d0fcc44d0ac6ae28f66e2931fa4c7e1af632eb2acca58066f
+input	MIT	https://ui.shadcn.com/r/styles/new-york-v4/input.json	2026-12-29	b1fffa12ba72ce30a291749012b47235eda110648b8106725ced22b5b31c8f1b	src/components/ui/input.tsx	d26cd13434bc0d663e63e7033e51331a98fceef7995dea2473127869c9448520
+switch	MIT	https://ui.shadcn.com/r/styles/new-york-v4/switch.json	2026-12-29	cc526c3a4827be315be746355a988e22dacc99d663ed31924fd30c2507cdc005	src/components/ui/switch.tsx	cc0124794550bd584d5fadd741bb9589876b7845ac3b40dac43b1316933f135c
+tooltip	MIT	https://ui.shadcn.com/r/styles/new-york-v4/tooltip.json	2026-12-29	1b7b452b34beab05b22bd653963abd1c88ebd8e9ebcc89dcaebf4ac4938c929e	src/components/ui/tooltip.tsx	2ff16f2e0bc37ff40edc020e7a7310a23098e81adf4f7c4595dbafe646d38a7f

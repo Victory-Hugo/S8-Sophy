@@ -1,8 +1,16 @@
 // All computation runs in Rust. This file is the single IPC boundary.
 import { invoke } from "@tauri-apps/api/core"
 
-export const actions = ["analyse", "trace", "demography", "annotate", "treetrace", "combine", "monitor"] as const
-export type Action = typeof actions[number]
+export const actions = [
+  "analyse",
+  "trace",
+  "demography",
+  "annotate",
+  "treetrace",
+  "combine",
+  "monitor",
+] as const
+export type Action = (typeof actions)[number]
 export type Compat = "sophy" | "tracer" | "beastx" | "beast2"
 export type InputFormat = Exclude<Compat, "sophy" | "tracer"> | "auto" | "delphy"
 export type Burnin = { percent: number } | { samples: number } | { states: number | string }
@@ -25,7 +33,11 @@ export interface Task {
   temp_limit: number
   options: Options
 }
-export interface Spec { name: string; value: string; help: string }
+export interface Spec {
+  name: string
+  value: string
+  help: string
+}
 export interface Catalog {
   version: string
   actions: Record<Action, Spec[]>
@@ -34,7 +46,11 @@ export interface Catalog {
 }
 export type Mode = "preview" | "export" | "watch"
 export type Row = Record<string, unknown>
-export interface Progress { stage: string; done: number; total: number | null }
+export interface Progress {
+  stage: string
+  done: number
+  total: number | null
+}
 export interface Job {
   id: number
   status: "running" | "ready" | "watching" | "written" | "failed" | "cancelled"
@@ -46,13 +62,17 @@ export interface Job {
   error: string | null
 }
 export interface Page {
-  slices?: {name: string; offset: number; total: number}[]
+  slices?: { name: string; offset: number; total: number }[]
   data: unknown
   text: string | null
   offset: number
   pages: number
 }
-interface Columns { names: string[]; total: number; delphy: boolean }
+interface Columns {
+  names: string[]
+  total: number
+  delphy: boolean
+}
 function rpc<T>(op: string, args: Row = {}) {
   return invoke<T>("rpc", { request: { op, ...args } })
 }
@@ -60,15 +80,16 @@ export const engine = {
   catalog: () => rpc<Catalog>("catalog"),
   columns: (task: Task, offset: number, limit: number, search: string) =>
     rpc<Columns>("columns", { task, offset, limit, search }),
-  start: (task: Task, mode: Mode) => rpc<{id: number}>("start", { task, mode }),
+  start: (task: Task, mode: Mode) => rpc<{ id: number }>("start", { task, mode }),
   poll: (id: number) => rpc<Job>("poll", { id }),
   page: (id: number, index: number) => rpc<Page>("page", { id, index }),
-  cancel: (id: number) => rpc<{cancelled: true}>("cancel", { id }),
-  snapshot: (id: number, output: string, generation: number) => rpc<{id: number}>("snapshot", { id, output, generation }),
-  render: (task: Task) => rpc<{id: number}>("render", {task}),
+  cancel: (id: number) => rpc<{ cancelled: true }>("cancel", { id }),
+  snapshot: (id: number, output: string, generation: number) =>
+    rpc<{ id: number }>("snapshot", { id, output, generation }),
+  render: (task: Task) => rpc<{ id: number }>("render", { task }),
   connect: (host: string, executable: string) => rpc<Catalog>("connect", { host, executable }),
   disconnect: () => rpc<Catalog>("disconnect"),
-  save: (path: string, project: object) => rpc<{saved: true}>("save_project", { path, project }),
+  save: (path: string, project: object) => rpc<{ saved: true }>("save_project", { path, project }),
   open: (path: string) => rpc<unknown>("open_project", { path }),
 }
 export function isRow(item: unknown): item is Row {

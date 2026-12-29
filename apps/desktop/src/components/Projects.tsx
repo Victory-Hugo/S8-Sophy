@@ -1,66 +1,115 @@
-import {useState} from "react"
-import {FolderOpen, Globe2, HardDrive, Save, Server, Unplug} from "lucide-react"
-import {Button} from "./ui/button"
-import {Input} from "./ui/input"
-import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "./ui/dialog"
-import {DialogError, PathField} from "./Options"
-import {Field} from "./Common"
-import {engine} from "@/lib/engine"
-import {change, get, stop, update, useApp} from "@/lib/store"
-import {openProject} from "@/lib/project"
-import {initial, type Theme, type Workspace} from "@/lib/workspace"
+import { useState } from "react"
+import { FolderOpen, Globe2, HardDrive, Save, Server, Unplug } from "lucide-react"
+import { Button } from "./ui/button"
+import { Input } from "./ui/input"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog"
+import { DialogError, PathField } from "./Options"
+import { Field } from "./Common"
+import { engine } from "@/lib/engine"
+import { change, get, stop, update, useApp } from "@/lib/store"
+import { openProject } from "@/lib/project"
+import { initial, type Theme, type Workspace } from "@/lib/workspace"
 
-const close = () => update({modal: null})
+const close = () => update({ modal: null })
 export function ProjectDialog() {
-  const {w, modal, host, catalog} = useApp()
+  const { w, modal, host, catalog } = useApp()
   const [path, setPath] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [name, setName] = useState(modal === "new" ? "Untitled project" : w.name)
-  const create = modal === "new", save = modal === "save"
+  const create = modal === "new",
+    save = modal === "save"
   async function submit() {
     if (!catalog) return
     setError("")
     setBusy(true)
     try {
       if (save) {
-        const workspace = {...w, name}
-        await engine.save(path, {host, workspace})
-        update({w: workspace, notice: "Project saved", modal: null})
+        const workspace = { ...w, name }
+        const { nav, rail, inspector, publication } = get()
+        await engine.save(path, { host, workspace, layout: { nav, rail, inspector, publication } })
+        update({ w: workspace, notice: "Project saved", modal: null })
       } else {
-        const workspace = create ? {...initial, name, theme: w.theme, resources: w.resources}
+        const restored = create
+          ? { w: { ...initial, name, theme: w.theme, resources: w.resources }, layout: undefined }
           : openProject(await engine.open(path), catalog, host)
         stop()
-        update(s => ({w: workspace, error: "", notice: "", publication: false, modal: null, reload: s.reload + 1}))
+        update((s) => ({
+          w: restored.w,
+          error: "",
+          notice: "",
+          publication: false,
+          ...restored.layout,
+          modal: null,
+          reload: s.reload + 1,
+        }))
       }
-    } catch (e) {setError(String(e))}
-    finally {setBusy(false)}
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
   }
-  return <Dialog open onOpenChange={open => {if (!open && !busy) close()}}>
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>{create ? "New project" : save ? "Save project as" : "Open project"}</DialogTitle>
-        <DialogDescription>{save
-          ? "Stores paths and settings locally. No samples or credentials are copied. Choose a new JSON file."
-          : "This will replace the active workspace. Save your current settings first if you need them."}</DialogDescription>
-      </DialogHeader>
-      {(save || create) && <Field label="Name"><Input aria-label="Project name" value={name} onChange={e => setName(e.target.value)}/></Field>}
-      {!create && <PathField label="Project path" local output={save} suggested="project.sophy.json" value={path} set={setPath}/>}
-      <DialogError message={error}/>
-      <DialogFooter>
-        <Button variant="outline" disabled={busy} onClick={close}>Cancel</Button>
-        <Button disabled={busy || !catalog || (!create && !path) || ((create || save) && !name.trim())}
-          onClick={submit}>{busy ? "Working…" : create ? "Create project" : save ? "Save project" : "Open project"}</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close()
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{create ? "New project" : save ? "Save project as" : "Open project"}</DialogTitle>
+          <DialogDescription>
+            {save
+              ? "Stores paths and settings locally. No samples or credentials are copied. Choose a new JSON file."
+              : "This will replace the active workspace. Save your current settings first if you need them."}
+          </DialogDescription>
+        </DialogHeader>
+        {(save || create) && (
+          <Field label="Name">
+            <Input aria-label="Project name" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+        )}
+        {!create && (
+          <PathField
+            label="Project path"
+            local
+            output={save}
+            suggested="project.sophy.json"
+            value={path}
+            set={setPath}
+          />
+        )}
+        <DialogError message={error} />
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            disabled={busy || !catalog || (!create && !path) || ((create || save) && !name.trim())}
+            onClick={submit}
+          >
+            {busy ? "Working…" : create ? "Create project" : save ? "Save project" : "Open project"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 // Never resolve a local path against a remote home, or vice versa. Switching
 // engines parks the old workspace in memory. Project I/O always remains local.
 const parked = new Map<string, Workspace>()
 function Connection() {
-  const {host} = useApp()
+  const { host } = useApp()
   const [target, setTarget] = useState("")
   const [exe, setExe] = useState("sophy")
   const [busy, setBusy] = useState(false)
@@ -71,86 +120,192 @@ function Connection() {
     try {
       const next = host ? "" : target.trim()
       const catalog = host ? await engine.disconnect() : await engine.connect(next, exe)
-      const {w} = get()
+      const { w } = get()
       parked.set(host, w)
       stop()
-      const workspace = {...(parked.get(next) ?? initial), theme: w.theme, screen: "Settings" as const}
-      update({host: next, w: workspace, catalog, error: "", notice: host ? "Disconnected" : "Connected", publication: false})
-    } catch (err) {setError(String(err))}
-    finally {setBusy(false)}
+      const workspace = { ...(parked.get(next) ?? initial), theme: w.theme, screen: "Settings" as const }
+      update({
+        host: next,
+        w: workspace,
+        catalog,
+        error: "",
+        notice: host ? "Disconnected" : "Connected",
+        publication: false,
+      })
+    } catch (err) {
+      setError(String(err))
+    } finally {
+      setBusy(false)
+    }
   }
-  return <section className="section setting">
-    <h3>{host ? <Server/> : <HardDrive/>}Compute location</h3>
-    <div>
-      <p className="engine-name">{host || "This computer"}</p>
-      <p className="hint">The server keeps its data and generated files. Connect using an existing OpenSSH configuration and key or agent. Server workspaces use server paths.</p>
-      {!host && <>
-        <Field label="SSH host"><Input disabled={busy} placeholder="Alias or user@host" autoComplete="off" value={target} onChange={e => setTarget(e.target.value)}/></Field>
-        <Field label="Executable">
-          <Input disabled={busy} aria-label="Server executable" placeholder="sophy" value={exe} onChange={e => setExe(e.target.value)}/>
-        </Field>
-      </>}
-      <DialogError message={error}/>
-      <Button size="sm" variant={host ? "outline" : "default"} disabled={busy || (!host && (!target.trim() || !exe))} onClick={connect}>
-        {host ? <Unplug/> : <Globe2/>}{busy ? "Working…" : host ? "Disconnect" : "Connect via SSH"}
-      </Button>
-    </div>
-  </section>
+  return (
+    <section className="section setting">
+      <h3>{host ? <Server /> : <HardDrive />}Compute location</h3>
+      <div>
+        <p className="engine-name">{host || "This computer"}</p>
+        <p className="hint">
+          The server keeps its data and generated files. Connect using an existing OpenSSH configuration and
+          key or agent. Server workspaces use server paths.
+        </p>
+        {!host && (
+          <>
+            <Field label="SSH host">
+              <Input
+                disabled={busy}
+                placeholder="Alias or user@host"
+                autoComplete="off"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              />
+            </Field>
+            <Field label="Executable">
+              <Input
+                disabled={busy}
+                aria-label="Server executable"
+                placeholder="sophy"
+                value={exe}
+                onChange={(e) => setExe(e.target.value)}
+              />
+            </Field>
+          </>
+        )}
+        <DialogError message={error} />
+        <Button
+          size="sm"
+          variant={host ? "outline" : "default"}
+          disabled={busy || (!host && (!target.trim() || !exe))}
+          onClick={connect}
+        >
+          {host ? <Unplug /> : <Globe2 />}
+          {busy ? "Working…" : host ? "Disconnect" : "Connect via SSH"}
+        </Button>
+      </div>
+    </section>
+  )
 }
 function ResourcesForm() {
-  const defaults = useApp(s => s.catalog?.defaults)
-  const resources = useApp(s => s.w.resources)
-  const host = useApp(s => s.host)
-  const [v, set] = useState({...defaults, ...resources})
+  const defaults = useApp((s) => s.catalog?.defaults)
+  const resources = useApp((s) => s.w.resources)
+  const host = useApp((s) => s.host)
+  const [v, set] = useState({ ...defaults, ...resources })
   if (!defaults) return null
-  const valid = Number.isSafeInteger(v.threads) && v.threads! > 0 && v.threads! <= 1024 &&
-    Number.isSafeInteger(v.memory_limit) && v.memory_limit! >= 65536 &&
-    Number.isSafeInteger(v.temp_limit) && v.temp_limit! >= 0 && !!v.temp_dir
+  const valid =
+    Number.isSafeInteger(v.threads) &&
+    v.threads! > 0 &&
+    v.threads! <= 1024 &&
+    Number.isSafeInteger(v.memory_limit) &&
+    v.memory_limit! >= 65536 &&
+    Number.isSafeInteger(v.temp_limit) &&
+    v.temp_limit! >= 0 &&
+    !!v.temp_dir
   const submit = () => {
     if (!valid) return
-    const resources = {threads: v.threads, memory_limit: v.memory_limit, temp_dir: v.temp_dir, temp_limit: v.temp_limit}
-    change({resources})
-    update({notice: "Resource settings applied"})
+    const resources = {
+      threads: v.threads,
+      memory_limit: v.memory_limit,
+      temp_dir: v.temp_dir,
+      temp_limit: v.temp_limit,
+    }
+    change({ resources })
+    update({ notice: "Resource settings applied" })
   }
-  return <section className="section setting">
-    <h3><HardDrive/>Compute limits</h3>
-    <div>
-      {(["threads", "memory_limit", "temp_limit"] as const).map(key => <Field key={key} label={key === "threads" ? "Worker threads" : key === "memory_limit" ? "Memory (MiB)" : "Scratch space (MiB)"}>
-        <Input type="number" min={key === "threads" ? 1 : 0} step={key === "threads" ? 1 : "any"}
-          value={key === "threads" ? v.threads : (v[key] ?? 0) / 1048576}
-          onChange={e => set({...v, [key]: Number(e.target.value) * (key === "threads" ? 1 : 1048576)})}/>
-      </Field>)}
-      <div className="field"><span>Scratch directory</span>
-        <PathField label={host ? "Server scratch directory" : "Scratch directory"} directory value={v.temp_dir || ""} set={temp_dir => set({...v, temp_dir})}/>
-      </div>
-      {!valid && <DialogError message="Choose 1–1024 workers, at least 0.0625 MiB of memory and a scratch directory."/>}
-      <div className="row">
-        <Button size="sm" disabled={!valid} onClick={submit}>Apply limits</Button>
-        <Button size="sm" variant="outline" onClick={() => {change({resources: {}}); set({...defaults})}}>Engine defaults</Button>
-      </div>
-    </div>
-  </section>
-}
-
-export function Preferences() {
-  const {w, catalog, host} = useApp()
-  return <div className="settings">
-    <h2>Preferences</h2>
+  return (
     <section className="section setting">
-      <h3><FolderOpen/>Workspace</h3>
+      <h3>
+        <HardDrive />
+        Compute limits
+      </h3>
       <div>
-        <Field label="Project name"><Input value={w.name} onChange={e => change({name: e.target.value})}/></Field>
-        <Field label="Theme"><select value={w.theme} onChange={e => change({theme: e.target.value as Theme})}>
-          <option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option>
-        </select></Field>
+        {(["threads", "memory_limit", "temp_limit"] as const).map((key) => (
+          <Field
+            key={key}
+            label={
+              key === "threads"
+                ? "Worker threads"
+                : key === "memory_limit"
+                  ? "Memory (MiB)"
+                  : "Scratch space (MiB)"
+            }
+          >
+            <Input
+              type="number"
+              min={key === "threads" ? 1 : 0}
+              step={key === "threads" ? 1 : "any"}
+              value={key === "threads" ? v.threads : (v[key] ?? 0) / 1048576}
+              onChange={(e) =>
+                set({ ...v, [key]: Number(e.target.value) * (key === "threads" ? 1 : 1048576) })
+              }
+            />
+          </Field>
+        ))}
+        <div className="field">
+          <span>Scratch directory</span>
+          <PathField
+            label={host ? "Server scratch directory" : "Scratch directory"}
+            directory
+            value={v.temp_dir || ""}
+            set={(temp_dir) => set({ ...v, temp_dir })}
+          />
+        </div>
+        {!valid && (
+          <DialogError message="Choose 1–1024 workers, at least 0.0625 MiB of memory and a scratch directory." />
+        )}
         <div className="row">
-          <Button size="sm" variant="outline" onClick={() => update({modal: "open"})}><FolderOpen/>Open project</Button>
-          <Button size="sm" variant="outline" onClick={() => update({modal: "save"})}><Save/>Save as</Button>
+          <Button size="sm" disabled={!valid} onClick={submit}>
+            Apply limits
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              change({ resources: {} })
+              set({ ...defaults })
+            }}
+          >
+            Engine defaults
+          </Button>
         </div>
       </div>
     </section>
-    <Connection/>
-    {catalog && <ResourcesForm key={host}/>}
-    <p className="hint">Sophy v{catalog?.version} · English · Tauri 2</p>
-  </div>
+  )
+}
+
+export function Preferences() {
+  const { w, catalog, host } = useApp()
+  return (
+    <div className="settings">
+      <h2>Preferences</h2>
+      <section className="section setting">
+        <h3>
+          <FolderOpen />
+          Workspace
+        </h3>
+        <div>
+          <Field label="Project name">
+            <Input value={w.name} onChange={(e) => change({ name: e.target.value })} />
+          </Field>
+          <Field label="Theme">
+            <select value={w.theme} onChange={(e) => change({ theme: e.target.value as Theme })}>
+              <option value="system">System</option>
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+            </select>
+          </Field>
+          <div className="row">
+            <Button size="sm" variant="outline" onClick={() => update({ modal: "open" })}>
+              <FolderOpen />
+              Open project
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => update({ modal: "save" })}>
+              <Save />
+              Save as
+            </Button>
+          </div>
+        </div>
+      </section>
+      <Connection />
+      {catalog && <ResourcesForm key={host} />}
+      <p className="hint">Sophy v{catalog?.version} · English · Tauri 2</p>
+    </div>
+  )
 }

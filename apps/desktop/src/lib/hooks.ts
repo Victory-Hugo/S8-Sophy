@@ -1,32 +1,42 @@
-import {useEffect, useMemo, useState} from "react"
-import {getCurrentWebview} from "@tauri-apps/api/webview"
-import {open} from "@tauri-apps/plugin-dialog"
+import { useEffect, useMemo, useState } from "react"
+import { getCurrentWebview } from "@tauri-apps/api/webview"
+import { open } from "@tauri-apps/plugin-dialog"
 import { engine, type Task } from "./engine"
 import { addFiles, change, failure, get, run, stop, update, useApp } from "./store"
 import { action, makeTask, type Kind } from "./workspace"
 
 export async function chooseFiles(kind?: Kind) {
-  if (get().host) { update({modal: "paths", forcedKind: kind}); return }
+  if (get().host) {
+    update({ modal: "paths", forcedKind: kind })
+    return
+  }
   try {
     const files = await open({ multiple: true, title: "Add posterior files" })
     if (files) addFiles(files, kind)
-  } catch (err) { failure(err) }
+  } catch (err) {
+    failure(err)
+  }
 }
 export function useDrop() {
   const [over, setOver] = useState(false)
   useEffect(() => {
-    const ready = getCurrentWebview().onDragDropEvent(e => {
-      setOver(e.payload.type === "enter" || e.payload.type === "over")
-      if (e.payload.type !== "drop") return
-      if (get().host) failure("Use server paths while connected to SSH.")
-      else addFiles(e.payload.paths)
-    }).catch(failure)
-    return () => { void ready.then(cancel => cancel?.()) }
+    const ready = getCurrentWebview()
+      .onDragDropEvent((e) => {
+        setOver(e.payload.type === "enter" || e.payload.type === "over")
+        if (e.payload.type !== "drop") return
+        if (get().modal) return
+        if (get().host) failure("Use server paths while connected to SSH.")
+        else addFiles(e.payload.paths)
+      })
+      .catch(failure)
+    return () => {
+      void ready.then((cancel) => cancel?.())
+    }
   }, [])
   return over
 }
 export function useTheme() {
-  const theme = useApp(s => s.w.theme)
+  const theme = useApp((s) => s.w.theme)
   const [dark, setDark] = useState(false)
   useEffect(() => {
     const matcher = window.matchMedia("(prefers-color-scheme: dark)")
@@ -42,21 +52,24 @@ export function useTheme() {
   return dark
 }
 export function useTask() {
-  const w = useApp(s => s.w)
-  const catalog = useApp(s => s.catalog)
+  const w = useApp((s) => s.w)
+  const catalog = useApp((s) => s.catalog)
   return useMemo(() => catalog && makeTask(w, catalog), [w, catalog])
 }
 export function usePreview() {
   const task = useTask()
-  const w = useApp(s => s.w)
-  const reload = useApp(s => s.reload)
-  const publication = useApp(s => s.publication)
-  const render = publication && !!task && ["trace", "analyse", "demography"].includes(task.action)
-  const watch = w.screen === "Monitor" && w.follow
-  const ready = task && !["Dashboard", "Settings"].includes(w.screen) &&
+  const w = useApp((s) => s.w)
+  const reload = useApp((s) => s.reload)
+  const manual = useApp((s) => s.manual)
+  const publication = useApp((s) => s.publication)
+  const render = !manual && publication && !!task && ["trace", "analyse", "demography"].includes(task.action)
+  const watch = !manual && w.screen === "Monitor" && w.follow
+  const ready =
+    task &&
+    !["Dashboard", "Settings"].includes(w.screen) &&
     (task.inputs.length || task.options.services === "true") &&
     (action(w) !== "trace" || w.selected.length)
-  const key = ready ? JSON.stringify(task) : ""
+  const key = manual ? JSON.stringify(manual) : ready ? JSON.stringify(task) : ""
   useEffect(() => {
     // Changes are coalesced before dispatch, including slider drags.
     stop()
@@ -64,34 +77,52 @@ export function usePreview() {
     const next: Task = JSON.parse(key)
     const timer = setTimeout(() => run(next, watch ? "watch" : "preview", render ? "render" : undefined), 230)
     return () => clearTimeout(timer)
-  }, [key, reload, render, watch])
+  }, [key, reload, render, watch, manual])
 }
 
 const pageSize = 100
 export function useColumns(search: string, offset: number) {
-  const reload = useApp(s => s.reload)
-  const [result, setResult] = useState({names: [] as string[], total: 0})
+  const reload = useApp((s) => s.reload)
+  const [result, setResult] = useState({ names: [] as string[], total: 0, delphy: false })
   const task = useTask()
-  const key = task?.inputs.length ? JSON.stringify({
-    ...task, options: task.options.recursive ? { recursive: "true" } : {},
-    columns: [], burnin: null, chain_burnin: {}, thin: 1,
-  }) : ""
+  const key = task?.inputs.length
+    ? JSON.stringify({
+        ...task,
+        options: task.options.recursive ? { recursive: "true" } : {},
+        columns: [],
+        burnin: null,
+        chain_burnin: {},
+        thin: 1,
+      })
+    : ""
   useEffect(() => {
     let old = false
-    if (!key) {setResult({names: [], total: 0}); return}
-    const timer = setTimeout(() => {
-      engine.columns(JSON.parse(key), offset, pageSize, search).then(res => {
-        if (old) return
-        setResult(res)
-        if (res.names.length && !get().w.selected.length && !search && offset === 0)
-          change({selected: [res.names[0]]})
-      }).catch(err => {
-        if (old) return
-        setResult({names: [], total: 0})
-        if (get().w.screen !== "Monitor") failure(err)
-      })
-    }, search ? 160 : 0)
-    return () => {old = true; clearTimeout(timer)}
+    if (!key) {
+      setResult({ names: [], total: 0, delphy: false })
+      return
+    }
+    const timer = setTimeout(
+      () => {
+        engine
+          .columns(JSON.parse(key), offset, pageSize, search)
+          .then((res) => {
+            if (old) return
+            setResult(res)
+            if (res.names.length && !get().w.selected.length && !search && offset === 0)
+              change({ selected: [res.names[0]] })
+          })
+          .catch((err) => {
+            if (old) return
+            setResult({ names: [], total: 0, delphy: false })
+            if (get().w.screen !== "Monitor") failure(err)
+          })
+      },
+      search ? 160 : 0,
+    )
+    return () => {
+      old = true
+      clearTimeout(timer)
+    }
   }, [key, offset, search, reload])
-  return {...result, pageSize}
+  return { ...result, pageSize }
 }
