@@ -30,6 +30,11 @@ pub const SPECS: &[Spec] = &[
         "Export eight X tree distances to the final annotated target",
     ),
     Spec::new(
+        "burnin-trees",
+        "N",
+        "X annotate only. Skip the first N trees per chain in addition to a state threshold",
+    ),
+    Spec::new(
         "limit-frequency",
         "PROB",
         "Minimum posterior probability for trait summaries in [0,1], default 0",
@@ -37,7 +42,7 @@ pub const SPECS: &[Spec] = &[
     Spec::new(
         "limit-count",
         "N",
-        "Minimum observations for trait summaries, default 1",
+        "Minimum observations for trait summaries, default 1 (X 0)",
     ),
     Spec::new(
         "hpd-intervals",
@@ -130,6 +135,11 @@ pub const SPECS: &[Spec] = &[
         "List tree topology and height services with no analysis",
     ),
     Spec::new(
+        "include-plugins",
+        "",
+        "With --services, identify registered but unavailable CCD 1.1.0 providers",
+    ),
+    Spec::new(
         "version-file",
         "XML",
         "Read a BEAST.app 2.7.8 service allowlist; external plugins are not loaded",
@@ -202,7 +212,34 @@ const SERVICES: &[(&str, &str, &str)] = &[
     ("height", "CA", "CommonAncestorNodeHeigtService"),
 ];
 
+// Names and provider identities from the CCD 1.1.0 service registry.
+// These IDs are discoverable but never dispatch to any built-in algorithm.
+const PLUGINS: &[(&str, &str, &str)] = &[
+    ("CCD0", "MAP (CCD0)", "ccd.tools.CCD0PointEstimate"),
+    ("CCD1", "MAP (CCD1)", "ccd.tools.CCD1PointEstimate"),
+    ("CCD2", "MAP (CCD2)", "ccd.tools.CCD2PointEstimate"),
+    (
+        "CCD0Approx",
+        "MAP (Approximate CCD0)",
+        "ccd.tools.CCD0ApproxPointEstimate",
+    ),
+    (
+        "HIPSTR",
+        "HIPSTR (CCD0 without expansion)",
+        "ccd.tools.HIPSTR",
+    ),
+];
+const DISABLED: &str = "external-unavailable";
+
 pub(crate) fn services(r: &Request) -> Result<Vec<(&'static str, &'static str, &'static str)>> {
+    let mut listed = SERVICES.to_vec();
+    if r.flag("include-plugins") {
+        listed.extend(
+            PLUGINS
+                .iter()
+                .map(|&(name, _, class)| (DISABLED, name, class)),
+        );
+    }
     if let Some(file) = r.opt("version-file") {
         let data = std::fs::read_to_string(file).context("read tree service allowlist")?;
         let xml =
@@ -220,27 +257,22 @@ pub(crate) fn services(r: &Request) -> Result<Vec<(&'static str, &'static str, &
                 _ => continue,
             };
             for provider in service.children().filter(|n| n.has_tag_name("provider")) {
-                if let Some(class) = provider
-                    .attribute("classname")
-                    .and_then(|s| s.strip_prefix("beastfx.app.treeannotator.services."))
-                {
-                    providers.insert((kind, class));
+                if let Some(class) = provider.attribute("classname") {
+                    if let Some(local) = class.strip_prefix("beastfx.app.treeannotator.services.") {
+                        providers.insert((kind, local));
+                    } else if kind == "topology" && class.starts_with("ccd.tools.") {
+                        providers.insert((DISABLED, class));
+                    }
                 }
             }
         }
-        let listed: Vec<_> = SERVICES
-            .iter()
-            .copied()
-            .filter(|&(kind, _, class)| providers.contains(&(kind, class)))
-            .collect();
+        listed.retain(|&(kind, _, class)| providers.contains(&(kind, class)));
         ensure!(
             !listed.is_empty(),
             "no recognized BEAST.app topology or height service in version file"
         );
-        Ok(listed)
-    } else {
-        Ok(SERVICES.to_vec())
     }
+    Ok(listed)
 }
 
 impl Settings {
@@ -287,6 +319,15 @@ impl Settings {
         } else {
             "mcc"
         });
+        if let Some(&(id, _, class)) = PLUGINS.iter().find(|&&(id, description, class)| {
+            ((id != "HIPSTR" || fx) && method.eq_ignore_ascii_case(id))
+                || method.eq_ignore_ascii_case(description)
+                || method.eq_ignore_ascii_case(class)
+        }) {
+            bail!(
+                "external topology service {id} ({class}, CCD 1.1.0) is registered but unavailable; use --services --include-plugins for provider status"
+            );
+        }
         let topology = match method.to_ascii_lowercase().as_str() {
             "mcc" | "maximum clade credibility tree" => Topology::Mcc,
             "mscc" | "maximum sum of clade credibilities" => Topology::Mscc,
@@ -416,7 +457,7 @@ impl Settings {
             topology,
             heights,
             min_frequency,
-            min_count: number("limit-count", 1, 0)?,
+            min_count: number("limit-count", if x { 0 } else { 1 }, 0)?,
             hpd: levels("hpd-intervals", "0.95", true)?,
             min_hpd: number("hpd-limit", if x { 10 } else { 1 }, 1)?,
             kde: r.flag("kde") || r.opt("kde-count").is_some() || r.opt("kde-limit").is_some(),

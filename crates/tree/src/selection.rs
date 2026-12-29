@@ -21,6 +21,8 @@ pub(crate) struct Chain {
     pub first: Option<Source>,
     pub last: Option<Source>,
     pub burnin: Burnin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub burnin_trees: Option<usize>,
     pub initial_step: Option<u128>,
     pub step_changes: usize,
 }
@@ -44,6 +46,25 @@ impl<'a> Plan<'a> {
             "provide one or more posterior tree inputs"
         );
         ensure!(req.thin > 0, "--thin must be positive");
+        let burnin_trees = req
+            .opt("burnin-trees")
+            .map(str::parse::<usize>)
+            .transpose()
+            .context("invalid --burnin-trees")?;
+        if burnin_trees.is_some() {
+            ensure!(
+                req.compat == Compat::Beastx && req.action == Action::Annotate,
+                "--burnin-trees is specific to --compat beastx annotate; use --burnin-samples"
+            );
+            ensure!(
+                req.burnin
+                    .iter()
+                    .chain(req.chain_burnin.values())
+                    .all(|b| matches!(b, Burnin::States(_))),
+                "--burnin-trees only combines with a state threshold, not sample or percent burn-in"
+            );
+        }
+        let floor = burnin_trees.unwrap_or(0);
         let mut chains = Vec::new();
         let mut count = 0;
         // TreeAnnotator X uses no burn-in by default. The FX default is ten percent.
@@ -81,14 +102,14 @@ impl<'a> Plan<'a> {
                 }
                 previous=Some(state);
 
-                if matches!(burnin,Burnin::States(s) if state>=s) {
+                if index>=floor && matches!(burnin,Burnin::States(s) if state>=s) {
                     eligible += 1
                 }
                 Ok(())
             })
             .with_context(|| format!("index tree chain {chain}"))?;
             if !matches!(burnin, Burnin::States(_)) {
-                eligible = total.saturating_sub(burnin.removed(total, false));
+                eligible = total.saturating_sub(burnin.removed(total, false).max(floor));
             }
             let retained = eligible.div_ceil(req.thin);
             ensure!(
@@ -103,6 +124,7 @@ impl<'a> Plan<'a> {
                 first: None,
                 last: None,
                 burnin,
+                burnin_trees,
                 initial_step,
                 step_changes,
             });
@@ -164,7 +186,10 @@ impl<'a> Plan<'a> {
         self.ctx.update(stage, 0, Some(self.count as u64))?;
         for (chain, p) in self.chains.iter_mut().zip(&self.req.inputs) {
             let k = chain.chain;
-            let start = chain.burnin.removed(chain.total, false);
+            let start = chain
+                .burnin
+                .removed(chain.total, false)
+                .max(chain.burnin_trees.unwrap_or(0));
             let mut eligible = 0usize;
             let mut first = None;
             let mut last = None;

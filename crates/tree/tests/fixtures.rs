@@ -241,3 +241,34 @@ fn fixed_trace_checks_root_ancestor_even_when_rf_excludes_it() {
     r.options.insert("no-sa".into(), "true".into());
     assert_eq!(json(&r)["settings"]["fixed"], true);
 }
+
+#[test]
+fn beastx_uses_intersection_of_tree_and_state_thresholds_before_thinning() {
+    let d = tempfile::TempDir::new().unwrap();
+    let mut r = base(Action::Annotate, false);
+    r.compat = Compat::Beastx;
+    r.options.insert("topology".into(), "mcc".into());
+    r.options.insert("burnin-trees".into(), "2".into());
+    r.thin = 2;
+    for (pass, threshold) in [None, Some(1000), Some(3000)].into_iter().enumerate() {
+        r.burnin = threshold.map(Burnin::States);
+        let path = d.path().join(format!("report-{pass}.json"));
+        r.options
+            .insert("tree-summary".into(), path.to_string_lossy().into_owned());
+        let _ = json(&r);
+        let summary: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let chain = &summary["chains"][0];
+        assert_eq!(chain["burnin_trees"], 2);
+        assert_eq!(chain["first_index"], if pass == 2 { 3 } else { 2 });
+        assert_eq!(chain["retained"], if pass == 2 { 1 } else { 2 });
+        assert_eq!(summary["settings"]["min_count"], 0);
+    }
+    r.options.remove("tree-summary");
+    for b in [Burnin::Samples(1), Burnin::Percent(5)] {
+        r.burnin = Some(b);
+        assert!(sophy_tree::run(&r, &Context::default(), &mut Vec::new()).is_err());
+    }
+    r.burnin = None;
+    r.compat = Compat::Beast2;
+    assert!(sophy_tree::run(&r, &Context::default(), &mut Vec::new()).is_err());
+}

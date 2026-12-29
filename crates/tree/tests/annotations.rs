@@ -560,3 +560,59 @@ fn late_vector_width_and_duplicate_attributes_reject_with_original_record() {
         }
     }
 }
+
+#[test]
+fn external_provider_registry_preserves_builtins_and_rejects_aliases() {
+    let d = TempDir::new().unwrap();
+    let mut r = fixture(&d, "((A:1,B:1):1,C:2);", Compat::Beast2);
+    r.options.insert("services".into(), "true".into());
+    let original: Vec<Value> = serde_json::from_str(&run(&r)).unwrap();
+    assert_eq!(original.len(), 7);
+    r.options.insert("include-plugins".into(), "true".into());
+    let all: Vec<Value> = serde_json::from_str(&run(&r)).unwrap();
+    assert_eq!(&all[..7], &original);
+    assert_eq!(all.len(), 12);
+    let file = d.path().join("ccd.xml");
+    std::fs::write(
+        &file,
+        r#"<package name="CCD" version="1.1.0">
+      <service type="beastfx.app.treeannotator.services.TopologySettingService">
+        <provider classname="ccd.tools.CCD0PointEstimate"/>
+        <provider classname="ccd.tools.CCD1PointEstimate"/>
+      </service>
+      <service type="beastfx.app.treeannotator.services.NodeHeightSettingService">
+        <provider classname="ccd.tools.CCD2PointEstimate"/>
+      </service></package>"#,
+    )
+    .unwrap();
+    output(&mut r, "version-file", &file);
+    let selected: Vec<Value> = serde_json::from_str(&run(&r)).unwrap();
+    assert_eq!(selected, all[7..9]);
+    r.options.remove("version-file");
+    r.options.remove("services");
+    assert!(sophy_tree::run(&r, &Context::default(), &mut Vec::new()).is_err());
+    r.options.remove("include-plugins");
+    for (row, description) in all[7..].iter().zip([
+        "MAP (CCD0)",
+        "MAP (CCD1)",
+        "MAP (CCD2)",
+        "MAP (Approximate CCD0)",
+        "HIPSTR (CCD0 without expansion)",
+    ]) {
+        assert_eq!(row[0], "external-unavailable");
+        for method in [
+            row[1].as_str().unwrap(),
+            row[2].as_str().unwrap(),
+            description,
+        ] {
+            r.options.insert("topology".into(), method.into());
+            let mut out = vec![];
+            let err = sophy_tree::run(&r, &Context::default(), &mut out).unwrap_err();
+            assert!(format!("{err:#}").contains("registered but unavailable"));
+            assert!(out.is_empty());
+        }
+    }
+    r.compat = Compat::Beastx;
+    r.options.insert("topology".into(), "HIPSTR".into());
+    assert!(run(&r).contains("posterior"));
+}
