@@ -1,10 +1,12 @@
 //! Streaming rooted Newick and NEXUS. Each decoded tree is an independent,
 //! flat postorder arena. Child indices are smaller than parent indices.
 mod lexer;
+mod parallel;
 use anyhow::{Context as _, Result, bail, ensure};
 use lexer::{Cursor, Statements};
+pub use parallel::{visit_parallel, visit_topologies};
 use sophy_model::{Context, reader};
-use std::{collections::HashMap, io::BufRead, path::Path};
+use std::{collections::HashMap, io::BufRead, path::Path, sync::Arc};
 
 #[derive(Clone, Debug, Default)]
 pub struct Node {
@@ -20,15 +22,31 @@ pub struct Tree {
     pub nodes: Vec<Node>,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct Taxa {
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Namespace {
     pub names: Vec<String>,
     ids: HashMap<String, usize>,
     translate: HashMap<String, usize>,
     dense: Vec<usize>,
     declared: Option<usize>,
-    seen: Vec<usize>,
+    label_bytes: usize,
     frozen: bool,
+}
+#[derive(Debug, Default)]
+pub(crate) struct Taxa {
+    namespace: Arc<Namespace>,
+    seen: Vec<usize>,
+}
+impl std::ops::Deref for Taxa {
+    type Target = Namespace;
+    fn deref(&self) -> &Self::Target {
+        &self.namespace
+    }
+}
+impl std::ops::DerefMut for Taxa {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.namespace)
+    }
 }
 impl Taxa {
     fn add(&mut self, name: &str) -> Result<usize> {
@@ -38,6 +56,7 @@ impl Taxa {
             self.ids.insert(name.to_owned(), next).is_none(),
             "duplicate taxon label"
         );
+        self.label_bytes += name.len();
         self.names.push(name.to_owned());
         self.seen.push(0);
         Ok(next)
@@ -81,13 +100,14 @@ impl Taxa {
         }
         self.check()?;
         self.frozen = true;
-        self.dense = vec![usize::MAX; self.translate.len() + 1];
-        for (k, &id) in &self.translate {
+        let scope = Arc::make_mut(&mut self.namespace);
+        scope.dense = vec![usize::MAX; scope.translate.len() + 1];
+        for (k, &id) in &scope.translate {
             if let Ok(index) = k.parse::<usize>()
-                && index < self.dense.len()
+                && index < scope.dense.len()
                 && k == &index.to_string()
             {
-                self.dense[index] = id
+                scope.dense[index] = id
             }
         }
         Ok(())
@@ -267,7 +287,7 @@ pub(crate) enum Token {
     Length(f64),
 }
 
-pub(crate) fn decode<const BUILD: bool>(
+pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
     rec: Record<'_>,
     taxa: &mut Taxa,
     mut token: impl FnMut(usize, usize, Token) -> Result<()>,
@@ -298,7 +318,7 @@ pub(crate) fn decode<const BUILD: bool>(
                     "unrooted tree is unsupported"
                 );
                 token(pos, c.pos, Token::Comment)?;
-                if BUILD && !comment.eq_ignore_ascii_case("[&R]") {
+                if BUILD && ATTRS && !comment.eq_ignore_ascii_case("[&R]") {
                     pending.push(comment.to_owned())
                 }
                 c.spaces();
@@ -327,7 +347,7 @@ pub(crate) fn decode<const BUILD: bool>(
             c.spaces();
             if !matches!(c.peek(), Some(b':' | b'[' | b',' | b')' | b';')) {
                 let text = c.word()?;
-                if BUILD {
+                if BUILD && ATTRS {
                     node.label = text.into_owned();
                 }
             }
@@ -337,7 +357,7 @@ pub(crate) fn decode<const BUILD: bool>(
             let start = c.pos;
             let comment = c.comment()?;
             token(start, c.pos, Token::Comment)?;
-            if BUILD {
+            if BUILD && ATTRS {
                 node.node_attrs.push(comment.to_owned())
             }
             c.spaces();
@@ -348,7 +368,7 @@ pub(crate) fn decode<const BUILD: bool>(
                 let start = c.pos;
                 let comment = c.comment()?;
                 token(start, c.pos, Token::Comment)?;
-                if BUILD {
+                if BUILD && ATTRS {
                     node.edge_attrs.push(comment.to_owned())
                 }
                 c.spaces();
@@ -369,7 +389,7 @@ pub(crate) fn decode<const BUILD: bool>(
                 let start = c.pos;
                 let comment = c.comment()?;
                 token(start, c.pos, Token::Comment)?;
-                if BUILD {
+                if BUILD && ATTRS {
                     node.edge_attrs.push(comment.to_owned())
                 }
                 c.spaces();
@@ -397,7 +417,9 @@ pub(crate) fn decode<const BUILD: bool>(
     );
     taxa.check()?;
     ensure!(leaves == taxa.names.len(), "missing leaf in tree");
-    taxa.frozen = true;
+    if !taxa.frozen {
+        taxa.frozen = true;
+    }
     Ok(Tree {
         state: rec.state,
         nodes,
@@ -459,7 +481,7 @@ impl Decoder {
     /// A live writer need not have written End yet.
     pub fn push(&mut self, bytes: &[u8], mut f: impl FnMut(Tree) -> Result<()>) -> Result<()> {
         self.records(bytes, |rec, taxa| {
-            f(decode::<true>(rec, taxa, |_, _, _| Ok(()))?)
+            f(decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?)
         })
     }
     pub fn finish(&self) -> Result<()> {
@@ -501,7 +523,10 @@ pub fn visit(
     mut f: impl FnMut(usize, Tree) -> Result<()>,
 ) -> Result<usize> {
     records(path, ctx, u64::MAX, |rec, taxa| {
-        f(rec.index, decode::<true>(rec, taxa, |_, _, _| Ok(()))?)
+        f(
+            rec.index,
+            decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?,
+        )
     })
 }
 /// Index-only pass. The body is checked in the subsequent visit.
