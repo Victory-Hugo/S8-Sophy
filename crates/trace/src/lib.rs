@@ -68,6 +68,11 @@ pub const SPECS: &[Spec] = &[
         "Override auto types with real, integer, categorical, boolean or time",
     ),
     Spec::new(
+        "rename",
+        "NAME=LABEL,..",
+        "Label selected parameters in summaries, exports and plots. Select by original name",
+    ),
+    Spec::new(
         "filter",
         "RULES",
         "Intersect conditions: x=1..3;group=red|green (inclusive)",
@@ -446,7 +451,11 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     if batch::run(r, ctx, w)? {
         return Ok(());
     }
-    let frames = data::load(r, ctx)?;
+    ensure!(
+        r.action != Action::Demography || r.opt("rename").is_none(),
+        "rename is available for parameter reports"
+    );
+    let mut frames = data::load(r, ctx)?;
     ctx.mark("input_parsed");
     if r.action == Action::Demography {
         return demography::run(r, ctx, &frames, w);
@@ -467,6 +476,7 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     }
     let mut rows = report::summaries(r, ctx, &frames)?;
     ctx.mark("statistics_ready");
+    report::relabel(r, &mut frames, &mut rows)?;
     panel::run(r, ctx, &frames, &mut rows)?;
     ctx.check()?;
     export::traces(r, ctx, &frames)?;
