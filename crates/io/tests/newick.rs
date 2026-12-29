@@ -190,3 +190,57 @@ fn logical_seek_retains_translation_and_stops_early() -> Result<()> {
     assert!(read_at(&p, &Context::default(), 2, 65536).is_err());
     Ok(())
 }
+
+#[test]
+fn snapshot_distinguishes_open_block_from_partial_record() -> anyhow::Result<()> {
+    let start = "#NEXUS\nBegin trees; tree STATE_0=(A:0,B:1);\n";
+    for (tail, expected) in [
+        ("", Some(true)),
+        ("End;", Some(false)),
+        ("tree STATE_1=(A:", None),
+        ("[&unclosed", None),
+        ("'partial", None),
+    ] {
+        let mut decoder = sophy_io::newick::Decoder::default();
+        decoder.push(format!("{start}{tail}").as_bytes(), |_| Ok(()))?;
+        assert_eq!(decoder.finish_snapshot().ok(), expected);
+        assert_eq!(decoder.finish().is_ok(), expected == Some(false));
+    }
+    Ok(())
+}
+
+#[test]
+fn borrowed_visitor_matches_owned_postorder() -> anyhow::Result<()> {
+    use sophy_io::newick;
+    let dir = tempfile::tempdir()?;
+    for (index,text) in [
+        "#NEXUS\nBegin trees;Translate 1 'A;B', 2 C;tree STATE_12=[&R] (1[&a=1]:[&e=1]0,2:0.1)'N''Q'[&root=1];tree STATE_18=(2:1,1:2)R;End;",
+        "[&z=0](a:1,b:2); [pre](b:2, [mid]a:1)[post]:0[edge];",
+    ].iter().enumerate(){
+        let path=dir.path().join(index.to_string());
+        std::fs::write(&path,text)?;
+        let owned=newick::parse(text)?;
+        for threads in [1,3] {
+            for attrs in [false,true] {
+                let count=newick::visit_packed(&path,&Default::default(),threads,1<<20,attrs,|i,t| {
+                    assert_eq!(t.state,owned[i].state);
+                    assert_eq!(t.nodes.len(),owned[i].nodes.len());
+                    for (j,node) in owned[i].nodes.iter().enumerate(){
+                        assert_eq!(t.nodes[j].length,node.length);
+                        assert_eq!(t.children(j),node.children);
+                        if attrs || node.children.is_empty(){assert_eq!(t.label(j),node.label)} else {assert!(t.label(j).is_empty())}
+                        if attrs {
+                            assert!(t.node_attrs(j).eq(node.node_attrs.iter()));
+                            assert!(t.edge_attrs(j).eq(node.edge_attrs.iter()));
+                        } else {
+                            assert_eq!(t.node_attrs(j).len()+t.edge_attrs(j).len(),0);
+                        }
+                    }
+                    Ok(())
+                })?;
+                assert_eq!(count,owned.len());
+            }
+        }
+    }
+    Ok(())
+}
