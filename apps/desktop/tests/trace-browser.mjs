@@ -153,20 +153,46 @@ const compat = async (method) => {
 }
 const value = (v) => (v == null ? "Unavailable" : Array.isArray(v) ? v.join(" – ") : String(v))
 const ready = async (column, count = 1) => {
-  await wait(
-    ({ column, count }) =>
-      document.querySelector("#traceHeading")?.title === column &&
-      document.querySelector(".sp-board")?.getAttribute("aria-busy") === "false" &&
-      document.querySelectorAll("#rows tr").length === count &&
-      !!document.querySelector("#mean"),
+  // Resizing the plot can schedule a new worker between two Playwright
+  // calls. Read the job, all summary values and the chain cells in a single
+  // task while the visible plot and its exact column are committed.
+  const handle = await wait(
+    ({ column, count }) => {
+      const rows = [...document.querySelectorAll("#rows tr")]
+      const plot = document.querySelector("#trace[data-ready=true] .ice-trace-row")
+      if (
+        document.querySelector("#traceHeading")?.title !== column ||
+        document.querySelector(".sp-board")?.getAttribute("aria-busy") !== "false" ||
+        rows.length !== count ||
+        !document.querySelector("#mean") ||
+        !plot?.getClientRects().length ||
+        getComputedStyle(plot).visibility !== "visible"
+      )
+        return false
+      return {
+        job: document.querySelector("footer[role=status]")?.dataset.jobId,
+        values: Object.fromEntries(
+          ["mean", "hpd", "essValue", "rhatValue"].map((id) => [
+            id,
+            document.getElementById(id)?.dataset.value,
+          ]),
+        ),
+        fields: rows.map((row) =>
+          Object.fromEntries(
+            [...row.querySelectorAll("[data-field]")].map((td) => [td.dataset.field, td.dataset.value]),
+          ),
+        ),
+      }
+    },
     { column, count },
   )
-  await page.locator(".ice-trace-row").first().waitFor()
+  const frame = await handle.jsonValue()
+  await handle.dispose()
   // The last network reply can belong to a different selection. A cache
   // hit must match the original Rust pages of the displayed job exactly.
-  latestId = Number(await attr("footer[role=status]", "data-job-id"))
+  latestId = Number(frame.job)
   latest = received.get(latestId)
-  assert.ok(latest, "no Rust response for the displayed job")
+  assert.ok(latest, "no Rust response for the displayed job " + frame.job)
   assert.equal(latest[0].column, column)
   assert.equal(latest.length, count)
   const expected = latest[0].workspace.summary
@@ -176,19 +202,11 @@ const ready = async (column, count = 1) => {
     ["essValue", "ess"],
     ["rhatValue", "rhat"],
   ]) {
-    assert.equal(await attr("#" + id, "data-value"), value(expected[key]), key)
+    assert.equal(frame.values[id], value(expected[key]), key)
   }
-  const fields = await page
-    .locator("#rows tr")
-    .evaluateAll((rows) =>
-      rows.map((row) =>
-        Object.fromEntries(
-          [...row.querySelectorAll("[data-field]")].map((td) => [td.dataset.field, td.dataset.value]),
-        ),
-      ),
-    )
   for (const [i, row] of latest.entries()) {
-    for (const [key, v] of Object.entries(fields[i])) assert.equal(v, value(row[key]), key)
+    assert.ok(Object.keys(frame.fields[i]).length > 0, "empty statistics row")
+    for (const [key, v] of Object.entries(frame.fields[i])) assert.equal(v, value(row[key]), key)
   }
 }
 const waitEss = () =>

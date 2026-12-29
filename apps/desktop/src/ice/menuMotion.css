@@ -192,16 +192,34 @@ select option:disabled {
   }
 }
 
-@keyframes sophy-picker-in {
-  from {
-    opacity: 0.68;
-    transform: translateY(-4px);
-  }
-}
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (appearance: base-select) and selector(select::picker(select)) {
-    body:has(.sp-app[data-motion="on"]) select:open::picker(select) {
-      animation: sophy-picker-in 180ms ease-out;
+    /* The picker is a top-layer popover. It needs a starting style when
+       display changes from none, and must leave the top layer only after
+       its exit transition. Closing never blocks a click on another control. */
+    @supports (transition-behavior: allow-discrete) {
+      body:has(.sp-app[data-motion="on"]) select::picker(select) {
+        opacity: 0;
+        transform: translateY(-7px);
+        pointer-events: none;
+        transition:
+          opacity 135ms ease-out,
+          transform 135ms ease-out,
+          display 135ms allow-discrete,
+          overlay 135ms allow-discrete;
+      }
+      body:has(.sp-app[data-motion="on"]) select:open::picker(select) {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+        transition-duration: 215ms;
+      }
+      @starting-style {
+        body:has(.sp-app[data-motion="on"]) select:open::picker(select) {
+          opacity: 0;
+          transform: translateY(-9px);
+        }
+      }
     }
     .sp-app[data-motion="on"] .sp-pick .sp-caret {
       transition: transform 125ms var(--sp-ease);
