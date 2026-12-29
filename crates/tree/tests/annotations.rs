@@ -320,6 +320,7 @@ fn automatic_fixed_detection_and_external_fallback_are_lossless() {
     let expected = run(&r);
     let meta: Value = serde_json::from_slice(&std::fs::read(&summary).unwrap()).unwrap();
     assert_eq!(meta["settings"]["fixed"], true);
+    assert_eq!(meta["passes"], 3); // index + count + annotate, without rereading the winner
     r.options.remove("tree-summary");
     r.options.insert("fixed-topology".into(), "true".into());
     assert_eq!(run(&r), expected);
