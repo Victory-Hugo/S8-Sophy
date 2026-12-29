@@ -209,3 +209,62 @@ fn combine_header_matches_chain_discovery_and_particles() -> Result<()> {
     assert!(s.call(q).unwrap_err().to_string().contains("particle 2"));
     Ok(())
 }
+
+#[test]
+fn live_state_markers_history_and_tree_matches_are_exact_on_the_wire() -> Result<()> {
+    use sophy_model::{Context, Request};
+    use sophy_service::monitor::Monitor;
+
+    let temp = tempfile::tempdir()?;
+    let log = temp.path().join("large.log");
+    let trees = temp.path().join("paired.trees");
+    for start in [9007199254740993_i128, -(1i128 << 90), i128::MAX - 38] {
+        let mut text = String::from("state\tx\n");
+        for i in 0..20 {
+            text.push_str(&format!("{}\t{}\n", start + 2 * i, i % 7));
+        }
+        fs::write(&log, text)?;
+        let mut text = String::new();
+        for offset in [1, 2, 38] {
+            text.push_str(&format!("tree STATE_{} = (a:1,b:1);\n", start + offset));
+        }
+        fs::write(&trees, text)?;
+        let task = json!({"action":"monitor","inputs":[log],"columns":["x"],"burnin":{"samples":0},
+            "options":{"snapshots":"1","curve-points":"5","trees":serde_json::to_string(&[&trees])?}});
+        let native = Monitor::new(&Request::decode_config(task.clone())?)?
+            .poll(&Context::default())?
+            .unwrap();
+        let mut session = Session::new()?;
+        let id = session.call(json!({"op":"start","task":task,"mode":"watch"}))?["id"].clone();
+        wait(&mut session, &id, "ready")?;
+        let response = session.call(json!({"op":"page","id":id,"index":0}))?;
+        let wire: Value = serde_json::from_slice(&serde_json::to_vec(&response)?)?;
+        let chain = &wire["data"]["chains"][0];
+        let last = (start + 38).to_string();
+        for key in ["latest", "cutoff", "tree_latest"] {
+            assert_eq!(chain[key], last);
+            assert!(native.chains[0][key].is_number());
+            assert_eq!(native.chains[0][key].to_string(), last);
+        }
+        assert_eq!(chain["first"], start.to_string());
+        assert_eq!(chain["pairing"]["first_unmatched_log"], start.to_string());
+        assert_eq!(
+            chain["pairing"]["first_unmatched_tree"],
+            (start + 1).to_string()
+        );
+        let parameter = &wire["data"]["parameters"][0];
+        assert_eq!(parameter["chains"][0]["preview"][0][0], start.to_string());
+        for i in 0..5 {
+            assert_eq!(
+                parameter["history"][i]["state"],
+                (start + 6 + i as i128 * 8).to_string()
+            );
+            assert!(native.parameters[0]["history"][i]["state"].is_number());
+        }
+        assert_eq!(
+            parameter["history"][4]["diagnostics"],
+            parameter["diagnostics"]
+        );
+    }
+    Ok(())
+}
