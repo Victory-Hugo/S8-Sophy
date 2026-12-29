@@ -7,12 +7,11 @@
 use crate::clades::{Catalog, Layout};
 use crate::collect::Batch;
 use crate::options::{Heights, Settings};
-use crate::selection::Plan;
 use crate::topology::Target;
 use crate::traits::{Observations, Schema};
 use anyhow::{Context as _, Result, ensure};
 use sophy_io::newick::{Node, PackedTree};
-use sophy_model::{Compat, Context, Reservation, TempBudget};
+use sophy_model::{Compat, Context, Request, Reservation, TempBudget};
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Write};
 use std::ops::Range;
@@ -42,9 +41,26 @@ pub(crate) struct Sample<'a> {
 pub(crate) struct Reader<'a> {
     pub target: &'a Target,
     pub opt: &'a Settings,
-    pub schema: &'a Schema,
+    pub schema: &'a mut Schema,
     pub ctx: &'a Context,
+    pub chains: &'a [crate::selection::Chain],
+    pub thin: usize,
     pub n: usize,
+}
+impl Reader<'_> {
+    fn location(&self, mut retained: usize) -> String {
+        for chain in self.chains {
+            if retained < chain.retained {
+                return format!(
+                    "chain {}, tree {} (draw partition)",
+                    chain.chain,
+                    chain.first_index + retained * self.thin + 1
+                );
+            }
+            retained -= chain.retained;
+        }
+        "posterior draw partition".into()
+    }
 }
 impl Part {
     fn flush(&mut self) -> Result<()> {
@@ -124,7 +140,7 @@ impl Part {
         Ok(())
     }
 
-    fn read(&mut self, reader: &Reader<'_>, draws: &mut [Observations]) -> Result<()> {
+    fn read(&mut self, reader: &mut Reader<'_>, draws: &mut [Observations]) -> Result<()> {
         self.flush()?;
         self.buffer = Vec::new();
         let mut input = BufReader::with_capacity(128 << 10, File::open(&self.path)?);
@@ -169,7 +185,8 @@ impl Part {
                         branches[j],
                         reader.schema,
                         opt,
-                    )?;
+                    )
+                    .with_context(|| reader.location(sample))?;
                     if attached {
                         attrs.node_attrs.clear();
                         attrs.edge_attrs.clear();
@@ -196,7 +213,8 @@ impl Part {
                         length,
                         reader.schema,
                         opt,
-                    )?;
+                    )
+                    .with_context(|| reader.location(sample))?;
                     attrs.node_attrs.clear();
                     attrs.edge_attrs.clear();
                 }
@@ -220,7 +238,8 @@ impl Part {
 
 impl Spool {
     pub fn new(
-        plan: &Plan<'_>,
+        req: &Request,
+        retained: usize,
         cat: &Catalog,
         target: &Target,
         opt: &Settings,
@@ -231,7 +250,7 @@ impl Spool {
             target.layout.ids.len() <= NODE as usize,
             "too many target nodes in draw partition"
         );
-        let n = plan.count as u128;
+        let n = retained as u128;
         let count = target.layout.ids.len() as u128;
         let lengths = opt.compat != Compat::Beastx;
         let mut minimum = n * groups.len() as u128 * 4;
@@ -272,7 +291,7 @@ impl Spool {
         );
         let directory = tempfile::Builder::new()
             .prefix("sophy-draws-")
-            .tempdir_in(&plan.req.temp_dir)?;
+            .tempdir_in(&req.temp_dir)?;
         let mut parts = Vec::with_capacity(groups.len());
         for (i, g) in groups.iter().enumerate() {
             parts.push(Part {
@@ -284,7 +303,7 @@ impl Spool {
         }
         // A buffer per group avoids thousands of file descriptors. Flushes
         // open only one private append-only file at a time.
-        let capacity = (plan.req.memory_limit as usize / 32 / groups.len()).clamp(512, 512 << 10);
+        let capacity = (req.memory_limit as usize / 32 / groups.len()).clamp(512, 512 << 10);
         Ok(Self {
             parts,
             directory,
@@ -313,7 +332,7 @@ impl Spool {
     pub fn read(
         &mut self,
         index: usize,
-        reader: &Reader<'_>,
+        reader: &mut Reader<'_>,
         draws: &mut [Observations],
     ) -> Result<()> {
         self.parts[index].read(reader, draws)

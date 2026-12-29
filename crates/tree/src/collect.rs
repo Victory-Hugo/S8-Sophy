@@ -11,7 +11,7 @@ use crate::topology::Target;
 use crate::traits::{Observations, Schema};
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
-use sophy_model::{Compat, Format};
+use sophy_model::{Compat, Format, Request};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -35,10 +35,21 @@ impl Annotations {
 pub(crate) struct Batch {
     pub nodes: Range<usize>,
     estimated: u64,
+    trait_allowance: u64,
 }
-fn batches(plan: &Plan<'_>, cat: &Catalog, target: &Target, opt: &Settings) -> Result<Vec<Batch>> {
-    let available = plan.req.memory_limit;
-    let overhead = cat.bytes() + available / 3 + target.layout.ids.len() as u64 * 384;
+fn batches(
+    req: &Request,
+    n: usize,
+    cat: &Catalog,
+    target: &Target,
+    opt: &Settings,
+    schema: &Schema,
+) -> Result<Vec<Batch>> {
+    let available = req.memory_limit;
+    let overhead = cat.bytes()
+        + available / 3
+        + target.layout.ids.len() as u64 * 384
+        + schema.dictionary_bytes;
     ensure!(
         overhead < available,
         "tree summary index and output require at least {overhead} bytes (limit {available})"
@@ -49,39 +60,44 @@ fn batches(plan: &Plan<'_>, cat: &Catalog, target: &Target, opt: &Settings) -> R
     }
     let mut groups = Vec::new();
     let mut start = 0;
-    let mut bytes = 0;
+    let mut bytes = 0u64;
+    let mut fixed = 0u64;
     for (k, &id) in target.layout.ids.iter().enumerate() {
-        let count = if opt.external {
-            plan.count
-        } else {
-            cat[id].count
-        } as u64;
-        let mut estimate = 1152 + count * if opt.compat == Compat::Beastx { 24 } else { 32 };
+        let count = if opt.external { n } else { cat[id].count } as u64;
+        let mut core = std::mem::size_of::<Observations>() as u64
+            + 64
+            + count * if opt.compat == Compat::Beastx { 8 } else { 16 };
         if opt.heights == Heights::Ca && !opt.fixed {
-            estimate += plan.count as u64 * 8;
+            core += n as u64 * 8;
         }
         if opt.kde {
-            estimate = estimate.saturating_add((opt.kde_steps as u64).saturating_mul(128));
+            core = core.saturating_add((opt.kde_steps as u64).saturating_mul(128));
         }
+        let estimate = core.saturating_add(schema.estimate(k, count));
         ensure!(
             estimate <= available - overhead,
             "one exact node reduction needs {estimate} bytes beyond the tree index; increase --memory-limit"
         );
         if k != start
-            && (bytes + estimate > budget || opt.low_memory && k == target.layout.ids.len() / 2)
+            && (bytes.saturating_add(estimate) > budget
+                || opt.low_memory && k == target.layout.ids.len() / 2)
         {
             groups.push(Batch {
                 nodes: start..k,
                 estimated: bytes,
+                trait_allowance: budget.max(bytes) - fixed,
             });
             start = k;
             bytes = 0;
+            fixed = 0;
         }
         bytes += estimate;
+        fixed += core;
     }
     groups.push(Batch {
         nodes: start..target.layout.ids.len(),
         estimated: bytes,
+        trait_allowance: budget.max(bytes) - fixed,
     });
     Ok(groups)
 }
@@ -114,8 +130,10 @@ pub(crate) fn collect(
         && (plan.req.format != Format::Native || plan.req.opt("clade-report").is_some());
     let matcher = Matcher::new(cat, target, opt.sampled_ancestors);
     let mut common = report_all.then(|| vec![0.; cat.entries.len()]);
-    let partitions = batches(plan, cat, target, opt)?;
-    let max_batch_bytes = partitions.iter().map(|b| b.estimated).max().unwrap_or(0);
+    // Delay partition sizing until the first retained tree provides a
+    // metadata schema. The same callback also records its observations.
+    let req = plan.req;
+    let mut partitions = Vec::new();
     let mut schema = None;
     let allocate = |batch: &Batch, cat: &Catalog, target: &Target, unknown: bool| {
         batch
@@ -127,14 +145,8 @@ pub(crate) fn collect(
             })
             .collect::<Vec<_>>()
     };
-    let mut spool = if partitions.len() > 1 {
-        Some(Spool::new(plan, cat, target, opt, &partitions, &temp)?)
-    } else {
-        None
-    };
-    let mut direct = spool
-        .is_none()
-        .then(|| allocate(&partitions[0], cat, target, opt.external));
+    let mut spool = None;
+    let mut direct = None;
     let mut mapped = vec![usize::MAX; node_count];
     let mut ca = need_ca.then(|| vec![0.; node_count]);
     plan.packed("Collect target clade attributes", true, |_, tree| {
@@ -151,9 +163,21 @@ pub(crate) fn collect(
             );
         }
         if schema.is_none() {
-            schema = Some(Schema::first(&tree)?);
+            let mut info = Schema::first(&tree, opt, req.memory_limit / 12, node_count, |i| {
+                let id = layout.ids[i];
+                (id != NONE).then(|| positions[id as usize] as usize)
+            })?;
+            partitions = batches(req, n, cat, target, opt, &info)?;
+            info.release_widths();
+            if partitions.len() > 1 {
+                spool = Some(Spool::new(req, n, cat, target, opt, &partitions, &temp)?);
+            } else {
+                info.start_batch(partitions[0].trait_allowance);
+                direct = Some(allocate(&partitions[0], cat, target, opt.external));
+            }
+            schema = Some(info);
         }
-        let schema = schema.as_ref().unwrap();
+        let schema = schema.as_mut().unwrap();
         if spool.is_some() {
             mapped.fill(usize::MAX);
         }
@@ -224,19 +248,23 @@ pub(crate) fn collect(
     drop(matcher);
     drop(mapped);
     drop(ca);
-    let schema = schema.as_ref().unwrap();
+    let schema = schema.as_mut().unwrap();
+    let max_batch_bytes = partitions.iter().map(|b| b.estimated).max().unwrap_or(0);
     for (pass, batch) in partitions.iter().enumerate() {
         let start = batch.nodes.start;
         let draws = if let Some(spool) = &mut spool {
             let mut draws = allocate(batch, cat, target, false);
-            let reader = Reader {
+            schema.start_batch(batch.trait_allowance);
+            let mut reader = Reader {
                 target,
                 opt,
                 schema,
                 ctx: plan.ctx,
+                chains: &plan.chains,
+                thin: plan.req.thin,
                 n,
             };
-            spool.read(pass, &reader, &mut draws)?;
+            spool.read(pass, &mut reader, &mut draws)?;
             draws
         } else {
             direct.take().unwrap()

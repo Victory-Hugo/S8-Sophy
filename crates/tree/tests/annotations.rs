@@ -502,3 +502,61 @@ fn external_selection_reports_minimum_disk_before_consuming_a_whole_posterior() 
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
     assert!(result.is_empty());
 }
+
+#[test]
+fn large_vectors_are_partitioned_without_overcharging_sparse_nodes() {
+    let d = TempDir::new().unwrap();
+    let temp = TempDir::new().unwrap();
+    let vector = format!("[&v={{{}}}]", vec!["0.125"; 256].join(","));
+    for sparse in [true, false] {
+        let x = if sparse { "" } else { &vector };
+        let data = format!("((A{vector}:1,B{x}:1){x}:1,(C{x}:1,D{x}:1){x}:1){x};").repeat(100);
+        let mut r = fixture(&d, &data, Compat::Sophy);
+        r.temp_dir = temp.path().to_owned();
+        r.format = Format::Native;
+        r.options.insert("fixed-topology".into(), "true".into());
+        let expected = run(&r);
+        let summary = d.path().join(format!("wide-{sparse}.json"));
+        output(&mut r, "tree-summary", &summary);
+        r.memory_limit = 1 << 20;
+        assert_eq!(run(&r), expected);
+        let meta: Value = serde_json::from_slice(&std::fs::read(summary).unwrap()).unwrap();
+        assert_eq!(meta["batches"].as_u64().unwrap() > 1, !sparse);
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn late_vector_width_and_duplicate_attributes_reject_with_original_record() {
+    let d = TempDir::new().unwrap();
+    let temp = TempDir::new().unwrap();
+    for (attr, reason) in [
+        (
+            format!("[&v={{{}}}]", vec!["0.25"; 1024].join(",")),
+            "trait reduction needs",
+        ),
+        ("[&v=1.0][&v=2.0]".to_owned(), "duplicate metadata key"),
+        ("[&x=1,v=2,v=3]".to_owned(), "duplicate metadata key"),
+    ] {
+        let data = format!(
+            "((A:1,B:1):1,C:2);((A{attr}:1,B:1):1,C:2);{}",
+            "((A:1,B:1):1,C:2);".repeat(98)
+        );
+        let mut r = fixture(&d, &data, Compat::Sophy);
+        r.temp_dir = temp.path().to_owned();
+        r.memory_limit = 1 << 20;
+        r.options.insert("fixed-topology".into(), "true".into());
+        for low in ["true", "false"] {
+            r.options.insert("low-memory".into(), low.into());
+            let mut result = vec![];
+            let err = sophy_tree::run(&r, &Context::default(), &mut result).unwrap_err();
+            let message = format!("{err:#}");
+            assert!(
+                message.contains(reason) && message.contains("chain 1, tree 2"),
+                "{message}"
+            );
+            assert!(result.is_empty());
+            assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+        }
+    }
+}
