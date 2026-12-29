@@ -12,7 +12,7 @@ import {
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
 import { chainTitle, exact, essLabel, type Chain, type Snapshot } from "./traceModel"
 
-function useBox() {
+export function useBox() {
   const element = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState({ width: 0, height: 0, dpr: 1 })
   useLayoutEffect(() => {
