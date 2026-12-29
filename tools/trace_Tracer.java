@@ -64,7 +64,11 @@ class TraceDriver {
             for(Frame window:Frame.getFrames()){
                 if(window instanceof TracerFrame){
                     frame=(TracerFrame)window;
-                    if(!files().isEmpty() && ready(files().get(0)))return true;
+                    // An embedded frame is registered by AWT before the
+                    // constructor initializes traceLists. Wait on the EDT
+                    // until the actual analysis has finished loading.
+                    List<LogFileTraces> loaded=files();
+                    if(loaded!=null && !loaded.isEmpty() && ready(loaded.get(0)))return true;
                 }
             }
             return false;
