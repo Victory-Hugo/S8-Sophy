@@ -1,0 +1,90 @@
+id	upstream	default	cli	tui	output	tests
+UP-X-COMB-CLI-INPUT	LogCombiner INPUT... OUTPUT	至少一个输入，最后一个参数为输出	sophy combine --compat beastx a.log b.log -o out.log	combine / beastx / Settings / inputs, output	按参数顺序读链并写一份原生日志	X-pair,X-single,X-missing
+UP-X-COMB-CLI-LOG	LogCombiner INPUT.log OUTPUT.log	日志，烧入零条	sophy combine --compat beastx a.log -o out.log	combine / beastx / Settings / inputs	打印一次表头，保留原数值拼写，首个输出状态为零	X-default,X-burn-zero,X-empty-input
+UP-X-COMB-CLI-WIDTH	LogCombiner A.log B.log OUTPUT.log	表头取首文件	sophy combine --compat beastx a.log b.log	combine / beastx / Settings / inputs	按标签检查列数、类型和顺序，拒绝不兼容表头	X-pair,X-mismatch
+UP-X-COMB-CLI-ORDER	LogCombiner INPUT.log OUTPUT.log / states	状态按文件顺序	sophy combine --compat beastx a.log --mapping selected.tsv	combine / beastx / Settings / mapping	保留原始状态映射，重复状态默认拒绝	X-default,X-repeat,X-single
+UP-X-COMB-CLI-TREES	LogCombiner -trees	关闭	sophy combine --compat beastx --trees	combine / beastx / Settings / trees	合并 NEXUS，保留属性，支持单棵树	X-tree,X-tree-single,X-tree-empty
+UP-X-COMB-CLI-T	LogCombiner -t	-trees 的短选项	sophy combine --compat beastx -t	combine / beastx / Settings / trees	等价于 -trees	X-alias-t,X-tree-empty
+UP-X-COMB-CLI-TRANSLATE	LogCombiner -trees PART1 PART2 OUT	直写路径使用首文件翻译表	sophy combine --compat beastx --trees --renumber	combine / beastx / Settings / trees, renumber	同码表保持标签，异码表逐源恢复后重编码，避免原版错标	X-paired-tree,X-translate
+UP-X-COMB-CLI-STATES	LogCombiner -burnin S	未给定时不弃样	sophy combine --compat beastx --burnin-states 1500	combine / beastx / Settings / burnin	每链删去状态小于 S 的记录，边界包含	X-states,X-tree-states,X-burn-zero
+UP-X-COMB-CLI-B	LogCombiner -b S	-burnin 的短选项	sophy combine --compat beastx -b 1500	combine / beastx / Settings / burnin	按状态阈值筛选，非记录数	X-alias-b,X-burn-zero
+UP-X-COMB-CLI-SAMPLES	LogCombiner -burninTrees N	未给定时不弃样	sophy combine --compat beastx --burnin-samples 2	combine / beastx / Settings / burnin	每个文件从头删除 N 个样本或树	X-samples,X-tree-samples,X-single
+UP-X-COMB-CLI-BT	LogCombiner -bt N	-burninTrees 的短选项	sophy combine --compat beastx -bt 3	combine / beastx / Settings / burnin	逐文件按记录筛选	X-alias-bt,X-burnin-conflict
+UP-X-COMB-CLI-PERCENT	LogCombiner -burninPercent P	0%，合法范围 0..100	sophy combine --compat beastx --burnin-percent 10	combine / beastx / Settings / burnin	每链分别按 Math.round(n × (P / 100.0)) 取整	X-percent15,X-percent100,X-percent10005,X-per-file,X-discard-all
+UP-X-COMB-CLI-BP	LogCombiner -bp P	-burninPercent 的短选项	sophy combine --compat beastx -bp 10	combine / beastx / Settings / x-burnin-percent	正百分比逐链四舍五入	X-alias-bp,X-burnin-negative,X-over100
+UP-X-COMB-CLI-REAL	LogCombiner -burninPercent REAL	实数先舍入为整数百分比	sophy combine --compat beastx --x-burnin-percent 14.5	combine / beastx / Settings / x-burnin-percent	百分比自身先四舍五入，再逐链计算数量	X-fractional,X-over100
+UP-X-COMB-CLI-EXCLUSIVE	LogCombiner -burnin | -burninTrees | -burninPercent	最多选一种	sophy combine --compat beastx --burnin-states 1000 --burnin-samples 2	combine / beastx / Settings / burnin	冲突、越界或未知选项拒绝执行	X-states,X-burnin-conflict,X-burnin-negative,X-unknown
+UP-X-COMB-CLI-RESAMPLE	LogCombiner -resample S	关闭	sophy combine --compat beastx --resample 2000	combine / beastx / Settings / resample	每链以首个过烧入状态为锚点，按状态差取模	X-resample,X-resample-unit,X-tree-resample,X-resample-invalid
+UP-X-COMB-CLI-R	LogCombiner -r S	-resample 的短选项	sophy combine --compat beastx -r 2000	combine / beastx / Settings / resample	保留抽稀锚点及其后符合间隔的状态	X-alias-r,X-zero-interval
+UP-X-COMB-CLI-STEP	LogCombiner -resample S / frequency guard	首个正状态作为原始间隔	sophy combine --compat beastx --resample 2000	combine / beastx / Settings / resample	间隔应为原始间隔的正整数倍，否则拒绝	X-resample,X-resample-invalid,X-zero-interval
+UP-X-COMB-CLI-NUMBER	LogCombiner INPUT... OUTPUT / numbering	关闭连续重编号	sophy combine --compat beastx a.log b.log	combine / beastx / Settings / inputs	从 0 开始，链内按原差，跨文件采用抽稀间隔或首个正状态	X-pair,X-default,X-single
+UP-X-COMB-CLI-RENUMBER	LogCombiner -renumber	关闭	sophy combine --compat beastx --renumber	combine / beastx / Settings / renumber	先筛选，后从零按单位步长连续编号	X-renumber,X-resample-unit,X-paired-tree,X-single
+UP-X-COMB-CLI-N	LogCombiner -n	-renumber 的短选项	sophy combine --compat beastx -n	combine / beastx / Settings / renumber	连续重编号，不消耗后续数值参数	X-alias-n,X-tree-resample
+UP-X-COMB-CLI-DECIMAL	LogCombiner -decimal	关闭	sophy combine --compat beastx --decimal	combine / beastx / Settings / decimal	按 X 数字词法转换带小数点的数，最多 12 位小数	X-decimal,X-scale-decimal
+UP-X-COMB-CLI-D	LogCombiner -d	-decimal 的短选项	sophy combine --compat beastx -d	combine / beastx / Settings / decimal	小数格式等价于 -decimal	X-alias-d,X-scale-decimal
+UP-X-COMB-CLI-TREED	LogCombiner -trees -decimal	关闭	sophy combine --compat beastx --trees --decimal	combine / beastx / Settings / trees, decimal	重写枝长为小数，保留节点与树级属性	X-tree-decimal,X-strip-decimal
+UP-X-COMB-CLI-STRIP	LogCombiner -trees -strip	保留注释	sophy combine --compat beastx --trees --strip	combine / beastx / Settings / trees, strip	剥离枝与节点属性，保留等号前的树级属性和有根标记	X-strip,X-strip-decimal
+UP-X-COMB-CLI-SCALE	LogCombiner -scale F	不缩放，F 为正有限数	sophy combine --compat beastx --scale 2	combine / beastx / Settings / scale	clock.rate 与 skyline.popSize 前缀列除以 F，treeModel.rootHeight 乘以 F	X-scale,X-scale-decimal
+UP-X-COMB-CLI-S	LogCombiner -s F	-scale 的短选项	sophy combine --compat beastx -s 2	combine / beastx / Settings / scale	按列名匹配时间换算，其他列不变	X-alias-s,X-scale-decimal
+UP-X-COMB-CLI-SCALED	LogCombiner -scale F -decimal	先按列匹配	sophy combine --compat beastx --scale 2 --decimal	combine / beastx / Settings / scale, decimal	同时启用时只对匹配的列作数字转换	X-scale-decimal,X-decimal,X-scale
+UP-X-COMB-CLI-SCALET	LogCombiner -trees -scale F	未调用 rescaleTree	sophy combine --compat beastx --trees --scale 2	combine / beastx / Settings / trees, scale	该版本树枝长原样保留，预览提示	X-tree-scale,X-tree
+UP-X-COMB-CLI-HELP	LogCombiner -help	打印参数说明	sophy combine --compat beastx --help	combine / beastx / ?	显示选项，不生成数据	X-help,X-unknown
+UP-X-COMB-CLI-H	LogCombiner -h	-help 的短选项	sophy combine --compat beastx -h	combine / beastx / ?	显示帮助并退出	X-short-help,X-unknown
+UP-X-COMB-GUI-TYPE	LogCombiner / File type / Log Files	Log Files	sophy combine --compat beastx a.log	combine / beastx / Settings / inputs	默认日志路径，不启用转换、抽稀或重编号	X-dialog-drop,X-dialog-cancel
+UP-X-COMB-GUI-TREES	LogCombiner / File type / Tree Files	需选择 Tree Files	sophy combine --compat beastx --trees	combine / beastx / Settings / trees	切换树读写路径并传入选项	X-dialog-tree,X-dialog-drop
+UP-X-COMB-GUI-ADD	LogCombiner / Select input files / +	空表，可添加单个文件	sophy combine --compat beastx a.log b.log	combine / beastx / Settings / inputs	依次添加文件，默认每行烧入为 0	X-dialog-samples,X-dialog-drop
+UP-X-COMB-GUI-REMOVE	LogCombiner / Select input files / -	无选择时禁用	sophy combine --compat beastx a.log	combine / beastx / Settings / inputs	删除选中行，余下顺序保持	X-dialog-drop,X-dialog-cancel
+UP-X-COMB-GUI-DROP	LogCombiner / Select input files / drop	可拖入文件	sophy combine --compat beastx a.log	combine / beastx / Settings / inputs	拖放文件进入表格，沿用相同输入顺序和烧入	X-dialog-drop,X-dialog-tree
+UP-X-COMB-GUI-EDIT	LogCombiner / Select input files / Burnin	仅烧入列可编辑	sophy combine --compat beastx --chain-burnin 1:states:1000 --chain-burnin 2:states:2000	combine / beastx / Settings / chain-burnin	按表格次序读取每个文件独立的烧入值	X-dialog-states,X-dialog-drop
+UP-X-COMB-GUI-STATES	LogCombiner / Burn-in given as / MCMC states	默认单位为状态	sophy combine --compat beastx --chain-burnin 1:states:1000	combine / beastx / Settings / chain-burnin	逐文件应用状态阈值	X-dialog-states,X-dialog-tree
+UP-X-COMB-GUI-SAMPLES	LogCombiner / Burn-in given as / Trees / samples	选中后列头随单位变化	sophy combine --compat beastx --chain-burnin 1:samples:1 --chain-burnin 2:samples:2	combine / beastx / Settings / chain-burnin	逐文件应用记录数	X-dialog-samples,X-dialog-drop
+UP-X-COMB-GUI-PERCENT	LogCombiner / Burn-in given as / Percentage of file	选中后列头随单位变化	sophy combine --compat beastx --chain-burnin 1:percent:10 --chain-burnin 2:percent:20	combine / beastx / Settings / chain-burnin	逐文件应用百分比并四舍五入	X-dialog-percent,X-dialog-drop
+UP-X-COMB-GUI-DECIMAL	LogCombiner / Convert numbers from scientific to decimal notation	未选	sophy combine --compat beastx --decimal	combine / beastx / Settings / decimal	选中转换日志数字或树枝长	X-dialog-states,X-dialog-tree,X-dialog-drop
+UP-X-COMB-GUI-NUMBER	LogCombiner / Renumber output states	未选	sophy combine --compat beastx --renumber	combine / beastx / Settings / renumber	选中后输出单位步长	X-dialog-states,X-dialog-drop
+UP-X-COMB-GUI-RESAMPLE	LogCombiner / Resample states at lower frequency	关闭时输入框禁用	sophy combine --compat beastx --resample 2000	combine / beastx / Settings / resample	选中后按原状态筛选，最后重编号	X-dialog-states,X-dialog-tree,X-dialog-drop
+UP-X-COMB-GUI-SAVE	LogCombiner / Output File / Choose File...	初始为空，显示框只读	sophy combine --compat beastx -o out.log	combine / beastx / Settings / output	经文件选择器写指定输出	X-dialog-states,X-dialog-tree,X-dialog-cancel
+UP-X-COMB-GUI-RUN	LogCombiner / Run	等待选择	sophy combine --compat beastx a.log -o out.log	combine / beastx / Settings / inputs, output	运行合并并关闭文件，核对保留行与属性	X-dialog-states,X-dialog-tree,X-dialog-cancel
+UP-X-COMB-GUI-QUIT	LogCombiner / Quit	等待选择	取消	combine / beastx / q	取消后不产生输出	X-dialog-cancel,X-dialog-drop
+UP-FX-COMB-CLI-LOG	LogCombiner -log A -log B	按出现顺序输入	sophy combine --compat beast2 -log a.log -log b.log	combine / beast2 / Settings / inputs	重复选项追加文件，逐链烧入后写一份表头	FX-pair,FX-single,FX-missing
+UP-FX-COMB-CLI-MANY	LogCombiner -log A B	读取到下一个选项	sophy combine --compat beast2 -log a.log b.log	combine / beast2 / Settings / inputs	一次接收多个文件，输出顺序与多次 -log 一致	FX-many-log,FX-pair,FX-mismatch
+UP-FX-COMB-CLI-HEADER	LogCombiner -log INPUT / preamble	保留首文件前导注释	sophy combine --compat beast2 a.log	combine / beast2 / Settings / inputs	原始表头后保留尾制表符，首个输出状态为零	FX-default,FX-single,FX-empty-input
+UP-FX-COMB-CLI-WIDTH	LogCombiner -log A B / columns	原版只检查宽度	sophy combine --compat beast2 a.log b.log	combine / beast2 / Settings / inputs	按列名匹配并校验类型，拒绝不兼容输入	FX-pair,FX-mismatch
+UP-FX-COMB-CLI-TREE	LogCombiner -log INPUT.trees	按首行 #NEXUS 识别	sophy combine --compat beast2 --trees a.trees	combine / beast2 / Settings / trees	保留 NEXUS 元数据并写一个 End	FX-tree,FX-tree-single,FX-tree-empty
+UP-FX-COMB-CLI-TRANSLATE	LogCombiner -log PART1.trees PART2.trees	直写路径使用首文件翻译表	sophy combine --compat beast2 --trees --renumber	combine / beast2 / Settings / trees, renumber	同码表保持标签，异码表按文件重编码并核对后代集合	FX-paired-tree,FX-translate
+UP-FX-COMB-CLI-DIR	LogCombiner -dir DIR -n N -log FILE	未指定目录时读普通文件	sophy combine --compat beast2 --particle-dir run --particles 2 chain.log	combine / beast2 / Settings / particle-dir, particles, inputs	按 particle0 到 particleN-1 查找同名输入，检查缺失目录	FX-particles,FX-particle-missing
+UP-FX-COMB-CLI-N	LogCombiner -n N	有目录时指定粒子数	sophy combine --compat beast2 -dir run -n 2 -log chain.log	combine / beast2 / Settings / particles	正粒子数决定检索范围，目录不全时拒绝	FX-particles,FX-particle-missing
+UP-FX-COMB-CLI-N-ALONE	LogCombiner -n N -log FILE	未指定 -dir	sophy combine --compat beast2 -n 2 -log a.log	combine / beast2 / Settings / particles	无目录时忽略粒子数，预览提示	FX-particles-ignored,FX-particles
+UP-FX-COMB-CLI-BURN	LogCombiner -log INPUT / default burnin	逐文件 10%	sophy combine --compat beast2 a.log	combine / beast2 / Settings / burnin	按实际记录数向下取整，逐链计算	FX-default,FX-percent15,FX-percent100,FX-percent10005,FX-per-file
+UP-FX-COMB-CLI-B	LogCombiner -b P	整数 0..100，默认 10	sophy combine --compat beast2 -b 20	combine / beast2 / Settings / burnin	百分比筛选按每链向下取整，零烧入保留全部	FX-alias-b,FX-burn-zero,FX-discard-all
+UP-FX-COMB-CLI-BURNIN	LogCombiner -burnin P	-b 的完整选项	sophy combine --compat beast2 -burnin 20	combine / beast2 / Settings / burnin	逐链按整数百分比去烧入	FX-burnin,FX-burnin-negative
+UP-FX-COMB-CLI-LONG-BURNIN	LogCombiner --burnin P	双横线别名	sophy combine --compat beast2 --burnin 20	combine / beast2 / Settings / burnin	与 -b 一致，拒绝超出 0..100	FX-double-burnin,FX-over100
+UP-FX-COMB-CLI-RESAMPLE	LogCombiner -resample S	关闭，按原状态 0 锚定	sophy combine --compat beast2 --resample 2000	combine / beast2 / Settings / resample	按原状态取模，正间隔不要求整除输入步长	FX-resample,FX-nonmultiple,FX-zero-interval,FX-tree-resample
+UP-FX-COMB-CLI-EVERY	LogCombiner -includeEvery K	关闭，取正整数	sophy combine --compat beast2 --include-every 2	combine / beast2 / Settings / include-every	保留首条，随后据首个状态差推断周期，按绝对状态取模	FX-every,FX-tree-every,FX-every-unit
+UP-FX-COMB-CLI-CONFLICT	LogCombiner -resample S | -includeEvery K	最多选一种	sophy combine --compat beast2 --include-every 3 --resample 1000	combine / beast2 / Settings / include-every, resample	拒绝同时指定两种抽稀和未知选项	FX-every,FX-resample,FX-frequency-conflict,FX-unknown
+UP-FX-COMB-CLI-NUMBER	LogCombiner -log INPUT / interval	原步长，首个输出状态为 0	sophy combine --compat beast2 a.log --mapping selected.tsv	combine / beast2 / Settings / mapping	由首对过烧入状态推断输出间隔，重复状态默认拒绝	FX-default,FX-repeat,FX-single
+UP-FX-COMB-CLI-RENUMBER	LogCombiner -renumber	关闭	sophy combine --compat beast2 --renumber	combine / beast2 / Settings / renumber	按状态重采样仍先筛选，再从 0 连续编号	FX-renumber,FX-resample-unit,FX-tree-resample
+UP-FX-COMB-CLI-RENUMBER-EVERY	LogCombiner -includeEvery K -renumber	步长已预设为 1	sophy combine --compat beast2 --include-every 2 --renumber	combine / beast2 / Settings / include-every, renumber	该组合阻止 includeEvery 周期初始化，保留全部过烧入记录	FX-every-unit,FX-every
+UP-FX-COMB-CLI-DECIMAL	LogCombiner -decimal	关闭	sophy combine --compat beast2 --decimal	combine / beast2 / Settings / decimal	日志中小数点位置大于 0 的单元转最多 12 位小数	FX-decimal,FX-default
+UP-FX-COMB-CLI-TREED	LogCombiner -decimal -log INPUT.trees	树只替换名称	sophy combine --compat beast2 --trees --decimal	combine / beast2 / Settings / trees, decimal	树的数字词法保留，预览提示该选项无效	FX-tree-decimal,FX-tree
+UP-FX-COMB-CLI-OUT	LogCombiner -o OUTPUT	缺省标准输出	sophy combine --compat beast2 -o out.log	combine / beast2 / Settings / output	指定路径写完整原生日志，现有路径拒绝覆盖	FX-pair,FX-stdout,FX-missing
+UP-FX-COMB-CLI-STDOUT	LogCombiner -log INPUT / stdout	无 -o 时输出到标准流	sophy combine --compat beast2 a.log	combine / beast2 / Settings / output	数据与诊断分流，并验证 Sophy 管道输入等价	FX-stdout,FX-pipe
+UP-FX-COMB-CLI-HELP	LogCombiner -help	显示参数说明	sophy combine --compat beast2 --help	combine / beast2 / ?	显示帮助并退出，不写数据	FX-help,FX-unknown
+UP-FX-COMB-CLI-H	LogCombiner -h	-help 的短选项	sophy combine --compat beast2 -h	combine / beast2 / ?	帮助包含烧入与重编号说明	FX-short-help,FX-unknown
+UP-FX-COMB-CLI-LONG-HELP	LogCombiner --help	双横线别名	sophy combine --compat beast2 --help	combine / beast2 / ?	显示帮助并退出	FX-double-help,FX-unknown
+UP-FX-COMB-GUI-TYPE	LogCombiner / File type / Log Files	默认 Log Files	sophy combine --compat beast2 a.log	combine / beast2 / Settings / inputs	默认日志路径，不启用转换、抽稀或重编号	FX-dialog-drop,FX-dialog-cancel
+UP-FX-COMB-GUI-TREES	LogCombiner / File type / Tree Files	须选择 Tree Files	sophy combine --compat beast2 --trees	combine / beast2 / Settings / trees	树文件选择和 NEXUS 写出	FX-dialog-tree,FX-dialog-drop
+UP-FX-COMB-GUI-ADD	LogCombiner / Select log file / +	空表，可追加	sophy combine --compat beast2 a.log b.log	combine / beast2 / Settings / inputs	追加文件，保留顺序	FX-dialog-plain,FX-dialog-drop
+UP-FX-COMB-GUI-REMOVE	LogCombiner / Files / -	无选择时禁用，支持多选	sophy combine --compat beast2 a.log	combine / beast2 / Settings / inputs	选中后删除对应行	FX-dialog-drop,FX-dialog-cancel
+UP-FX-COMB-GUI-DROP	LogCombiner / Files / drag and drop	可拖入文件	sophy combine --compat beast2 a.log	combine / beast2 / Settings / inputs	拖放文件追加到输入列表	FX-dialog-drop,FX-dialog-plain
+UP-FX-COMB-GUI-DEFAULT	LogCombiner / Files / Burnin default	每行独立 10%	sophy combine --compat beast2 --burnin-percent 10	combine / beast2 / Settings / burnin	添加文件的初始数值为 10	FX-dialog-drop,FX-dialog-tree
+UP-FX-COMB-GUI-BURN	LogCombiner / Files / Burnin	可编辑整数百分比	sophy combine --compat beast2 --chain-burnin 1:percent:10 --chain-burnin 2:percent:20	combine / beast2 / Settings / chain-burnin	每个文件独立应用烧入百分比	FX-dialog-plain,FX-dialog-tree
+UP-FX-COMB-GUI-FILL	LogCombiner / Files / Fill down	选中至少两行时启用	sophy combine --compat beast2 --chain-burnin 1:percent:20 --chain-burnin 2:percent:20	combine / beast2 / Settings / chain-burnin	复制选中首行的烧入值到其余选中行	FX-dialog-frequency,FX-dialog-drop
+UP-FX-COMB-GUI-NONE	LogCombiner / No resampling	默认，输入框禁用	sophy combine --compat beast2 a.log	combine / beast2 / Settings / resample	按烧入后输入步长处理	FX-dialog-plain,FX-dialog-frequency
+UP-FX-COMB-GUI-RESAMPLE	LogCombiner / Resample states at lower frequency	选中后可填状态周期	sophy combine --compat beast2 --resample 2000	combine / beast2 / Settings / resample	按绝对状态取模，以指定间隔输出	FX-dialog-frequency,FX-dialog-tree,FX-dialog-plain
+UP-FX-COMB-GUI-EVERY	LogCombiner / Include every	选中后可填样本数	sophy combine --compat beast2 --include-every 2	combine / beast2 / Settings / include-every	推断状态周期并执行 FX 抽稀	FX-dialog-every,FX-dialog-plain
+UP-FX-COMB-GUI-DECIMAL	LogCombiner / Convert numbers from scientific to decimal notation	未选	sophy combine --compat beast2 --decimal	combine / beast2 / Settings / decimal	日志数字按十进制输出，树词法保持	FX-dialog-plain,FX-dialog-tree,FX-dialog-every
+UP-FX-COMB-GUI-NUMBER	LogCombiner / Renumber output states	未选，选中仍由文件推断间隔	sophy combine --compat beast2 --fx-gui-renumber	combine / beast2 / Settings / fx-gui-renumber	复现 FX 图形复选框的行为，区别于命令行 -renumber	FX-dialog-plain,FX-dialog-frequency,FX-renumber
+UP-FX-COMB-GUI-TEXT	LogCombiner / Output File / text	无选择器结果时读取文本框	sophy combine --compat beast2 -o out.log	combine / beast2 / Settings / output	输入路径写原生日志或树	FX-dialog-plain,FX-dialog-tree,FX-dialog-cancel
+UP-FX-COMB-GUI-BROWSE	LogCombiner / Output File / Browse	空路径，按文件类型筛选	sophy combine --compat beast2 -o out.log	combine / beast2 / Settings / output	经原生文件选择器选择输出，优先使用所选路径	FX-dialog-frequency,FX-dialog-cancel
+UP-FX-COMB-GUI-RUN	LogCombiner / OK	等待选择	sophy combine --compat beast2 a.log -o out.log	combine / beast2 / Settings / inputs, output	执行合并并关闭输出，核对原始保留行及属性	FX-dialog-plain,FX-dialog-tree,FX-dialog-cancel
+UP-FX-COMB-GUI-CANCEL	LogCombiner / Cancel	等待选择	取消	combine / beast2 / q	取消后不产生输出	FX-dialog-cancel,FX-dialog-plain

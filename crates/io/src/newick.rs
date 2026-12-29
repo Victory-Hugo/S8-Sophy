@@ -312,6 +312,8 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
     };
     let mut stack = Vec::new();
     let mut roots = Vec::new();
+    // Only a depth counter is needed when checking syntax and emitting spans.
+    let mut depth = 0;
     let mut leaves = 0;
     let mut pending = Vec::<String>::new();
     let mut close = false;
@@ -333,7 +335,10 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 c.spaces();
             }
             if c.take(b'(') {
-                stack.push((roots.len(), std::mem::take(&mut pending)));
+                depth += 1;
+                if BUILD {
+                    stack.push((roots.len(), std::mem::take(&mut pending)));
+                }
                 continue;
             }
             node.node_attrs = std::mem::take(&mut pending);
@@ -347,12 +352,14 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
             token(start, c.pos, Token::Leaf(id))?;
             leaves += 1;
         } else {
-            let (start, comments) = stack.pop().context("unexpected ')'")?;
-            node.node_attrs = comments;
+            ensure!(depth > 0, "unexpected ')'");
+            depth -= 1;
             if BUILD {
+                let (start, comments) = stack.pop().context("unexpected ')'")?;
+                node.node_attrs = comments;
                 node.children = roots[start..].to_vec();
+                roots.truncate(start);
             }
-            roots.truncate(start);
             c.spaces();
             if !matches!(c.peek(), Some(b':' | b'[' | b',' | b')' | b';')) {
                 let text = c.word()?;
@@ -404,8 +411,8 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
                 c.spaces();
             }
         }
-        roots.push(nodes.len());
         if BUILD {
+            roots.push(nodes.len());
             nodes.push(node);
         }
         if c.take(b';') {
@@ -414,14 +421,14 @@ pub(crate) fn decode<const BUILD: bool, const ATTRS: bool>(
         close = c.take(b')');
         if !close {
             ensure!(
-                !stack.is_empty() && c.take(b','),
+                depth > 0 && c.take(b','),
                 "expected ',' or ')' at byte {}",
                 c.pos
             )
         }
     }
     ensure!(
-        stack.is_empty() && roots.len() == 1 && c.eof(),
+        depth == 0 && (!BUILD || roots.len() == 1) && c.eof(),
         "unbalanced tree"
     );
     taxa.check()?;
@@ -588,4 +595,42 @@ pub fn parse(s: &str) -> Result<Vec<Tree>> {
     })?;
     decoder.finish()?;
     Ok(trees)
+}
+
+/// Seek logically by zero-based record number, including burned trees. This
+/// consumes the header and statement boundaries up to the requested tree,
+/// including prior Translate declarations, but decodes only the desired body.
+/// Run a full visit separately when whole-file validation is required.
+pub fn read_at(path: &Path, ctx: &Context, index: usize, max_bytes: u64) -> Result<Tree> {
+    let mut input = reader(path)?;
+    let mut statements = Statements::default();
+    let mut doc = Document::default();
+    loop {
+        ctx.check()?;
+        let bytes = input.fill_buf()?;
+        if bytes.is_empty() {
+            statements.finish()?;
+            bail!("requested tree index {index} outside {} records", doc.count)
+        }
+        let mut selected = None;
+        let stop = statements.push_until(bytes, max_bytes, |offset, raw| {
+            if let Some(rec) = doc
+                .classify(offset, raw)
+                .with_context(|| format!("statement at byte {offset}"))?
+                && rec.index == index
+            {
+                selected = Some(
+                    decode::<true, true>(rec, &mut doc.taxa, |_, _, _| Ok(()))
+                        .with_context(|| format!("tree at byte {offset}"))?,
+                );
+                return Ok(true);
+            }
+            Ok(false)
+        })?;
+        if stop {
+            return selected.context("tree not decoded");
+        }
+        let n = bytes.len();
+        input.consume(n);
+    }
 }

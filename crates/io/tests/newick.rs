@@ -173,3 +173,20 @@ fn explicit_state_required_for_joins() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn logical_seek_retains_translation_and_stops_early() -> Result<()> {
+    use sophy_io::newick::read_at;
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("records");
+    std::fs::write(&p, format!("{COMPLEX} ]broken"))?;
+    let expected = parse(COMPLEX)?;
+    for (i, t) in expected.iter().enumerate() {
+        let next = read_at(&p, &Context::default(), i, 65536)?;
+        assert_eq!(format!("{t:?}"), format!("{next:?}"));
+    }
+    assert!(read_at(&p, &Context::default(), 0, 8).is_err());
+    std::fs::write(&p, COMPLEX)?;
+    assert!(read_at(&p, &Context::default(), 2, 65536).is_err());
+    Ok(())
+}

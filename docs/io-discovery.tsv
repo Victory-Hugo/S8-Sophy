@@ -1,0 +1,90 @@
+id	reference	entry	source	requirement
+UP-X-COMB-CLI-INPUT	beastx-combine	LogCombiner INPUT... OUTPUT	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:952-966	按参数顺序读链并写一份原生日志
+UP-X-COMB-CLI-LOG	beastx-combine	LogCombiner INPUT.log OUTPUT.log	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:281-369	打印一次表头，保留原数值拼写，首个输出状态为零
+UP-X-COMB-CLI-WIDTH	beastx-combine	LogCombiner A.log B.log OUTPUT.log	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:289-364	按标签检查列数、类型和顺序，拒绝不兼容表头
+UP-X-COMB-CLI-ORDER	beastx-combine	LogCombiner INPUT.log OUTPUT.log / states	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:295-342	保留原始状态映射，重复状态默认拒绝
+UP-X-COMB-CLI-TREES	beastx-combine	LogCombiner -trees	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:163-262	合并 NEXUS，保留属性，支持单棵树
+UP-X-COMB-CLI-T	beastx-combine	LogCombiner -t	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:882	等价于 -trees
+UP-X-COMB-CLI-TRANSLATE	beastx-combine	LogCombiner -trees PART1 PART2 OUT	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:215-259	同码表保持标签，异码表逐源恢复后重编码，避免原版错标
+UP-X-COMB-CLI-STATES	beastx-combine	LogCombiner -burnin S	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:468-471	每链删去状态小于 S 的记录，边界包含
+UP-X-COMB-CLI-B	beastx-combine	LogCombiner -b S	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:884	按状态阈值筛选，非记录数
+UP-X-COMB-CLI-SAMPLES	beastx-combine	LogCombiner -burninTrees N	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:474-497	每个文件从头删除 N 个样本或树
+UP-X-COMB-CLI-BT	beastx-combine	LogCombiner -bt N	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:885	逐文件按记录筛选
+UP-X-COMB-CLI-PERCENT	beastx-combine	LogCombiner -burninPercent P	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:474-497	每链分别按 Math.round(n × (P / 100.0)) 取整
+UP-X-COMB-CLI-BP	beastx-combine	LogCombiner -bp P	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:886	正百分比逐链四舍五入
+UP-X-COMB-CLI-REAL	beastx-combine	LogCombiner -burninPercent REAL	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:928-932	百分比自身先四舍五入，再逐链计算数量
+UP-X-COMB-CLI-EXCLUSIVE	beastx-combine	LogCombiner -burnin | -burninTrees | -burninPercent	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:916-938	冲突、越界或未知选项拒绝执行
+UP-X-COMB-CLI-RESAMPLE	beastx-combine	LogCombiner -resample S	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:405-446	每链以首个过烧入状态为锚点，按状态差取模
+UP-X-COMB-CLI-R	beastx-combine	LogCombiner -r S	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:887-888	保留抽稀锚点及其后符合间隔的状态
+UP-X-COMB-CLI-STEP	beastx-combine	LogCombiner -resample S / frequency guard	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:310-318	间隔应为原始间隔的正整数倍，否则拒绝
+UP-X-COMB-CLI-NUMBER	beastx-combine	LogCombiner INPUT... OUTPUT / numbering	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:433-446	从 0 开始，链内按原差，跨文件采用抽稀间隔或首个正状态
+UP-X-COMB-CLI-RENUMBER	beastx-combine	LogCombiner -renumber	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:424-447	先筛选，后从零按单位步长连续编号
+UP-X-COMB-CLI-N	beastx-combine	LogCombiner -n	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:891	连续重编号，不消耗后续数值参数
+UP-X-COMB-CLI-DECIMAL	beastx-combine	LogCombiner -decimal	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:722-749	按 X 数字词法转换带小数点的数，最多 12 位小数
+UP-X-COMB-CLI-D	beastx-combine	LogCombiner -d	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:883	小数格式等价于 -decimal
+UP-X-COMB-CLI-TREED	beastx-combine	LogCombiner -trees -decimal	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:619-723	重写枝长为小数，保留节点与树级属性
+UP-X-COMB-CLI-STRIP	beastx-combine	LogCombiner -trees -strip	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:163-201	剥离枝与节点属性，保留等号前的树级属性和有根标记
+UP-X-COMB-CLI-SCALE	beastx-combine	LogCombiner -scale F	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:345-354	clock.rate 与 skyline.popSize 前缀列除以 F，treeModel.rootHeight 乘以 F
+UP-X-COMB-CLI-S	beastx-combine	LogCombiner -s F	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:889	按列名匹配时间换算，其他列不变
+UP-X-COMB-CLI-SCALED	beastx-combine	LogCombiner -scale F -decimal	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:346-354	同时启用时只对匹配的列作数字转换
+UP-X-COMB-CLI-SCALET	beastx-combine	LogCombiner -trees -scale F	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:163-201	该版本树枝长原样保留，预览提示
+UP-X-COMB-CLI-HELP	beastx-combine	LogCombiner -help	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:892-906	显示选项，不生成数据
+UP-X-COMB-CLI-H	beastx-combine	LogCombiner -h	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:892-906	显示帮助并退出
+UP-X-COMB-GUI-TYPE	beastx-combine	LogCombiner / File type / Log Files	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:59-67	默认日志路径，不启用转换、抽稀或重编号
+UP-X-COMB-GUI-TREES	beastx-combine	LogCombiner / File type / Tree Files	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:59-67	切换树读写路径并传入选项
+UP-X-COMB-GUI-ADD	beastx-combine	LogCombiner / Select input files / +	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:281-295	依次添加文件，默认每行烧入为 0
+UP-X-COMB-GUI-REMOVE	beastx-combine	LogCombiner / Select input files / -	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:297-317	删除选中行，余下顺序保持
+UP-X-COMB-GUI-DROP	beastx-combine	LogCombiner / Select input files / drop	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:125-132	拖放文件进入表格，沿用相同输入顺序和烧入
+UP-X-COMB-GUI-EDIT	beastx-combine	LogCombiner / Select input files / Burnin	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:219-229	按表格次序读取每个文件独立的烧入值
+UP-X-COMB-GUI-STATES	beastx-combine	LogCombiner / Burn-in given as / MCMC states	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:59-63	逐文件应用状态阈值
+UP-X-COMB-GUI-SAMPLES	beastx-combine	LogCombiner / Burn-in given as / Trees / samples	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:96-102	逐文件应用记录数
+UP-X-COMB-GUI-PERCENT	beastx-combine	LogCombiner / Burn-in given as / Percentage of file	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:96-102	逐文件应用百分比并四舍五入
+UP-X-COMB-GUI-DECIMAL	beastx-combine	LogCombiner / Convert numbers from scientific to decimal notation	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:845-847	选中转换日志数字或树枝长
+UP-X-COMB-GUI-NUMBER	beastx-combine	LogCombiner / Renumber output states	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:845-847	选中后输出单位步长
+UP-X-COMB-GUI-RESAMPLE	beastx-combine	LogCombiner / Resample states at lower frequency	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:134-140	选中后按原状态筛选，最后重编号
+UP-X-COMB-GUI-SAVE	beastx-combine	LogCombiner / Output File / Choose File...	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:142-179	经文件选择器写指定输出
+UP-X-COMB-GUI-RUN	beastx-combine	LogCombiner / Run	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombiner.java:841-864	运行合并并关闭文件，核对保留行与属性
+UP-X-COMB-GUI-QUIT	beastx-combine	LogCombiner / Quit	8691cf47e94334cb0548aed45da269955d78422c:src/dr/app/tools/logcombiner/LogCombinerDialog.java:182-204	取消后不产生输出
+UP-FX-COMB-CLI-LOG	beast2-combine	LogCombiner -log A -log B	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:72-77	重复选项追加文件，逐链烧入后写一份表头
+UP-FX-COMB-CLI-MANY	beast2-combine	LogCombiner -log A B	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:72-77	一次接收多个文件，输出顺序与多次 -log 一致
+UP-FX-COMB-CLI-HEADER	beast2-combine	LogCombiner -log INPUT / preamble	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:145-174	原始表头后保留尾制表符，首个输出状态为零
+UP-FX-COMB-CLI-WIDTH	beast2-combine	LogCombiner -log A B / columns	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:200-207	按列名匹配并校验类型，拒绝不兼容输入
+UP-FX-COMB-CLI-TREE	beast2-combine	LogCombiner -log INPUT.trees	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:240-266	保留 NEXUS 元数据并写一个 End
+UP-FX-COMB-CLI-TRANSLATE	beast2-combine	LogCombiner -log PART1.trees PART2.trees	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:270-335	同码表保持标签，异码表按文件重编码并核对后代集合
+UP-FX-COMB-CLI-DIR	beast2-combine	LogCombiner -dir DIR -n N -log FILE	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:117-135	按 particle0 到 particleN-1 查找同名输入，检查缺失目录
+UP-FX-COMB-CLI-N	beast2-combine	LogCombiner -n N	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:69-71	正粒子数决定检索范围，目录不全时拒绝
+UP-FX-COMB-CLI-N-ALONE	beast2-combine	LogCombiner -n N -log FILE	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:550-560	无目录时忽略粒子数，预览提示
+UP-FX-COMB-CLI-BURN	beast2-combine	LogCombiner -log INPUT / default burnin	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:28	按实际记录数向下取整，逐链计算
+UP-FX-COMB-CLI-B	beast2-combine	LogCombiner -b P	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:62-68	百分比筛选按每链向下取整，零烧入保留全部
+UP-FX-COMB-CLI-BURNIN	beast2-combine	LogCombiner -burnin P	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:62-68	逐链按整数百分比去烧入
+UP-FX-COMB-CLI-LONG-BURNIN	beast2-combine	LogCombiner --burnin P	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:62-68	与 -b 一致，拒绝超出 0..100
+UP-FX-COMB-CLI-RESAMPLE	beast2-combine	LogCombiner -resample S	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:188-214	按原状态取模，正间隔不要求整除输入步长
+UP-FX-COMB-CLI-EVERY	beast2-combine	LogCombiner -includeEvery K	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:188-209	保留首条，随后据首个状态差推断周期，按绝对状态取模
+UP-FX-COMB-CLI-CONFLICT	beast2-combine	LogCombiner -resample S | -includeEvery K	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:100-108	拒绝同时指定两种抽稀和未知选项
+UP-FX-COMB-CLI-NUMBER	beast2-combine	LogCombiner -log INPUT / interval	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:188-215	由首对过烧入状态推断输出间隔，重复状态默认拒绝
+UP-FX-COMB-CLI-RENUMBER	beast2-combine	LogCombiner -renumber	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:91-94	按状态重采样仍先筛选，再从 0 连续编号
+UP-FX-COMB-CLI-RENUMBER-EVERY	beast2-combine	LogCombiner -includeEvery K -renumber	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:188-198	该组合阻止 includeEvery 周期初始化，保留全部过烧入记录
+UP-FX-COMB-CLI-DECIMAL	beast2-combine	LogCombiner -decimal	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:217-225	日志中小数点位置大于 0 的单元转最多 12 位小数
+UP-FX-COMB-CLI-TREED	beast2-combine	LogCombiner -decimal -log INPUT.trees	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:326-335	树的数字词法保留，预览提示该选项无效
+UP-FX-COMB-CLI-OUT	beast2-combine	LogCombiner -o OUTPUT	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:58-61	指定路径写完整原生日志，现有路径拒绝覆盖
+UP-FX-COMB-CLI-STDOUT	beast2-combine	LogCombiner -log INPUT / stdout	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:26-27	数据与诊断分流，并验证 Sophy 管道输入等价
+UP-FX-COMB-CLI-HELP	beast2-combine	LogCombiner -help	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:55-57	显示帮助并退出，不写数据
+UP-FX-COMB-CLI-H	beast2-combine	LogCombiner -h	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:55-57	帮助包含烧入与重编号说明
+UP-FX-COMB-CLI-LONG-HELP	beast2-combine	LogCombiner --help	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombiner.java:55-57	显示帮助并退出
+UP-FX-COMB-GUI-TYPE	beast2-combine	LogCombiner / File type / Log Files	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:78-79	默认日志路径，不启用转换、抽稀或重编号
+UP-FX-COMB-GUI-TREES	beast2-combine	LogCombiner / File type / Tree Files	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:78-84	树文件选择和 NEXUS 写出
+UP-FX-COMB-GUI-ADD	beast2-combine	LogCombiner / Select log file / +	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:105-112	追加文件，保留顺序
+UP-FX-COMB-GUI-REMOVE	beast2-combine	LogCombiner / Files / -	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:114-128	选中后删除对应行
+UP-FX-COMB-GUI-DROP	beast2-combine	LogCombiner / Files / drag and drop	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:177-200	拖放文件追加到输入列表
+UP-FX-COMB-GUI-DEFAULT	beast2-combine	LogCombiner / Files / Burnin default	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/FileInfo.java:13-16	添加文件的初始数值为 10
+UP-FX-COMB-GUI-BURN	beast2-combine	LogCombiner / Files / Burnin	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:156-175	每个文件独立应用烧入百分比
+UP-FX-COMB-GUI-FILL	beast2-combine	LogCombiner / Files / Fill down	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:130-142	复制选中首行的烧入值到其余选中行
+UP-FX-COMB-GUI-NONE	beast2-combine	LogCombiner / No resampling	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:98-103	按烧入后输入步长处理
+UP-FX-COMB-GUI-RESAMPLE	beast2-combine	LogCombiner / Resample states at lower frequency	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerDialog.java:94-101	按绝对状态取模，以指定间隔输出
+UP-FX-COMB-GUI-EVERY	beast2-combine	LogCombiner / Include every	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerDialog.java:94-101	推断状态周期并执行 FX 抽稀
+UP-FX-COMB-GUI-DECIMAL	beast2-combine	LogCombiner / Convert numbers from scientific to decimal notation	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerDialog.java:86-90	日志数字按十进制输出，树词法保持
+UP-FX-COMB-GUI-NUMBER	beast2-combine	LogCombiner / Renumber output states	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerDialog.java:91-93	复现 FX 图形复选框的行为，区别于命令行 -renumber
+UP-FX-COMB-GUI-TEXT	beast2-combine	LogCombiner / Output File / text	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:273-281	输入路径写原生日志或树
+UP-FX-COMB-GUI-BROWSE	beast2-combine	LogCombiner / Output File / Browse	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerController.java:81-95	经原生文件选择器选择输出，优先使用所选路径
+UP-FX-COMB-GUI-RUN	beast2-combine	LogCombiner / OK	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerDialog.java:103-121	执行合并并关闭输出，核对原始保留行及属性
+UP-FX-COMB-GUI-CANCEL	beast2-combine	LogCombiner / Cancel	37c7cf073f2d64617cddca42f6897c65db6c2c19:src/beastfx/app/tools/LogCombinerDialog.java:79-84	取消后不产生输出
