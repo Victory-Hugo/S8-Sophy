@@ -459,3 +459,41 @@ fn validated_index_checks_file_identity_before_second_pass() -> Result<()> {
     assert!(format!("{error:#}").contains("changed between passes"));
     Ok(())
 }
+
+#[test]
+fn trailing_log_tabs_never_create_a_phantom_column_or_erase_missing_data() -> Result<()> {
+    let dir = tempdir()?;
+    for state in ["state", "Sample"] {
+        let a = dir.path().join("delphy.log");
+        let b = dir.path().join("other.log");
+        let names = format!("{state}\tnumMuts\tlikelihood_really_logG\tx");
+        fs::write(
+            &a,
+            format!(
+                "{names}\t\r\n0\t10\t-0.31\t1\t\r\n1\t11\t-0.4\t\t\r\n2\t12\t-0.5\t\r\n3\t13\t-0.6\t2\n"
+            ),
+        )?;
+        fs::write(&b, format!("{names}\n4\t14\t-0.7\t\n5\t15\t-0.8\t3"))?;
+        let mut r = with(req(&[&a, &b]), &[("renumber", "true")]);
+        r.input_format = InputFormat::Delphy;
+        for compat in [Compat::Sophy, Compat::Beastx, Compat::Beast2] {
+            r.compat = compat;
+            let text = execute(&r)?;
+            let mut decoder = LogDecoder::default();
+            let expected = ["1", "", "", "2", "", "3"];
+            decoder.push(text.as_bytes(), |header, row| {
+                assert_eq!(header.len(), 4);
+                assert_eq!(row.values[3], expected[row.index]);
+                Ok(())
+            })?;
+            decoder.finish()?;
+            assert_eq!(decoder.count(), 6);
+        }
+    }
+    assert!(
+        LogDecoder::default()
+            .push(b"state\t\"\"\n0\t1\n", |_, _| Ok(()))
+            .is_err()
+    );
+    Ok(())
+}

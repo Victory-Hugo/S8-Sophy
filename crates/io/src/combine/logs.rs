@@ -305,7 +305,7 @@ pub(super) fn write(
     lines(path, ctx, opt.r.memory_limit, |raw| {
         let was_header = decoder.names().is_empty();
         let mut emitted = false;
-        decoder.line(raw, &mut |_, row| {
+        decoder.line_with_terminator(raw, &mut |_, row, terminator| {
             emitted = true;
             layout.validate(row, &order, opt)?;
             let pos = Position {
@@ -330,12 +330,10 @@ pub(super) fn write(
                 let s = raw.strip_suffix(b"\n").unwrap_or(raw);
                 let s = s.strip_suffix(b"\r").unwrap_or(s);
                 if let Some(i) = memchr::memchr(b'\t', s) {
-                    let suffix = &s[i..];
+                    let suffix = &s[i..s.len() - usize::from(terminator)];
                     w.write_all(suffix)?;
-                    if fx && !suffix.ends_with(b"\t") {
-                        w.write_all(b"\t")?
-                    }
-                } else if fx {
+                }
+                if fx {
                     w.write_all(b"\t")?
                 }
             } else {
