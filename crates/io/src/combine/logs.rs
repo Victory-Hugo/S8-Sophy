@@ -1,3 +1,4 @@
+mod units;
 use super::{
     index::{Indexed, Plan},
     numbers::Transform,
@@ -259,7 +260,7 @@ pub(super) struct Layout {
     output: Vec<usize>,
     transforms: Vec<Transform>,
     delphy: bool,
-    units: Option<String>,
+    units: Option<units::Units>,
 }
 fn write_cell(w: &mut dyn Write, v: &str) -> Result<()> {
     if v.contains(['\t', '\n', '\r', '"']) || v.starts_with('\'') {
@@ -317,6 +318,12 @@ impl Layout {
                 "missing categorical log column"
             );
             if !opt.preview && !opt.lossless {
+                if opt.r.compat != Compat::Beastx
+                    && !opt.r.columns.is_empty()
+                    && let Some(units) = &self.units
+                {
+                    units.projection(&opt.r.columns, w)?;
+                }
                 write_cell(w, &names[0])?;
                 for &index in &self.output {
                     w.write_all(b"\t")?;
@@ -439,14 +446,17 @@ pub(super) fn write(
             }
             let fx = opt.r.compat == Compat::Beast2;
             if out == row.state && (opt.r.compat == Compat::Sophy || opt.keep) {
-                w.write_all(row.values[0].as_bytes())?
+                write_cell(w, row.values[0])?
             } else {
                 write!(w, "{out}")?
             }
             if copy_suffix {
                 let s = raw.strip_suffix(b"\n").unwrap_or(raw);
                 let s = s.strip_suffix(b"\r").unwrap_or(s);
-                if let Some(i) = memchr::memchr(b'\t', s) {
+                // A quoted state can itself contain leading or trailing
+                // whitespace. Only the tab after that cell separates data.
+                let embedded = row.values[0].bytes().filter(|&v| v == b'\t').count();
+                if let Some(i) = memchr::memchr_iter(b'\t', s).nth(embedded) {
                     let suffix = &s[i..s.len() - usize::from(terminator)];
                     w.write_all(suffix)?;
                 }
@@ -480,12 +490,16 @@ pub(super) fn write(
             return meter.record();
         }
         if was_header && !decoder.names().is_empty() {
-            order = layout.header(decoder.names(), opt, w)?;
+            let metadata = units
+                .as_deref()
+                .map(|raw| units::Units::parse(raw, decoder.names()))
+                .transpose()?;
             if chain == 1 {
-                layout.units = units.clone()
+                layout.units = metadata
             } else {
-                ensure!(layout.units == units, "incompatible units metadata")
+                ensure!(layout.units == metadata, "incompatible units metadata")
             }
+            order = layout.header(decoder.names(), opt, w)?;
             if decoder.is_delphy() {
                 sel.report
                     .warnings
@@ -511,15 +525,19 @@ pub(super) fn write(
         } else {
             let text = std::str::from_utf8(raw)?
                 .trim_start_matches('\u{feff}')
-                .trim();
-            if let Some(comment) = text.strip_prefix('#') {
-                let directive = comment.trim_start().to_ascii_lowercase();
-                if directive.starts_with("units:")
-                    || directive.starts_with("units=")
-                    || directive.starts_with("units\t")
-                {
-                    ensure!(was_header, "units after log header");
-                    units = Some(comment.trim_start().to_owned());
+                .trim_start()
+                .trim_end_matches(['\n', '\r']);
+            if let Some(declaration) = units::declaration(text) {
+                ensure!(was_header, "units after log header");
+                if let Some(previous) = &units {
+                    ensure!(previous == declaration, "conflicting units declarations");
+                    return Ok(());
+                }
+                units = Some(declaration.to_owned());
+                // Only one declaration belongs in the output header. A
+                // projected table receives the units of its selected fields.
+                if chain > 1 || !opt.r.columns.is_empty() {
+                    return Ok(());
                 }
             }
             let comment = text.is_empty() || text.starts_with(['#', '[']) || text.starts_with("//");

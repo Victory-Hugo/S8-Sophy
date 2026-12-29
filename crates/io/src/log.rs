@@ -101,12 +101,19 @@ pub(crate) enum Delimiter {
 }
 impl Delimiter {
     pub(crate) fn detect(header: &str) -> Self {
-        for ch in *b"\t,;" {
-            if header.as_bytes().contains(&ch) {
-                return Self::Byte(ch);
-            }
+        // Inspect the separator after the only known column, state/Sample.
+        // A comma or a tab inside a later quoted parameter is just text.
+        let header = header.trim_start_matches(' ');
+        let end = if let Some(q @ (b'\'' | b'"')) = header.as_bytes().first() {
+            header[1..].find(*q as char).map(|i| i + 2)
+        } else {
+            header.find([' ', '\t', ',', ';'])
+        };
+        let rest = header[end.unwrap_or(header.len())..].trim_start_matches(' ');
+        match rest.as_bytes().first() {
+            Some(ch @ (b'\t' | b',' | b';')) => Self::Byte(*ch),
+            _ => Self::White,
         }
-        Self::White
     }
     fn separates(self, ch: u8) -> bool {
         match self {
@@ -126,6 +133,8 @@ fn quoted<'a>(mut s: &'a str, sep: Delimiter) -> Result<Vec<std::borrow::Cow<'a,
             if s.is_empty() {
                 break;
             }
+        } else if s.trim_start_matches(' ').starts_with(['"', '\'']) {
+            s = s.trim_start_matches(' ');
         }
         if let Some(q @ (b'"' | b'\'')) = s.as_bytes().first().copied() {
             let mut end = 1;
@@ -534,6 +543,27 @@ mod tests {
                 Ok(())
             })?;
             assert_eq!(d.offset(), text.len() as u64);
+        }
+        Ok(())
+    }
+    #[test]
+    fn quoted_headings_do_not_choose_the_separator() -> Result<()> {
+        for (sep, label) in [
+            (";", "a,b"),
+            (",", "a\tb"),
+            (" ", "a,b; c"),
+            ("\t", "a,b;c"),
+        ] {
+            let input = format!(" \"Sample\"{sep} \"{label}\"{sep}y\n7{sep} 'x{sep}z'{sep}1\n");
+            let mut d = LogDecoder::default();
+            d.push(input.as_bytes(), |names, r| {
+                assert_eq!(names, ["Sample", label, "y"]);
+                assert_eq!(r.state, 7);
+                assert_eq!(r.values[1], format!("x{sep}z"));
+                assert_eq!(r.values[2], "1");
+                Ok(())
+            })?;
+            d.finish()?;
         }
         Ok(())
     }
