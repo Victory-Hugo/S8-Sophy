@@ -86,6 +86,40 @@ fn preview(w: &mut dyn Write, opt: &Options<'_>, reports: &[Report], total: usiz
     }
     Ok(())
 }
+/// Counters are shared across input files and touched by the coordinator
+/// only. Never add an indexing pass just to obtain a total.
+struct Meter<'a> {
+    ctx: &'a Context,
+    stage: &'static str,
+    period: u64,
+    done: u64,
+    total: Option<u64>,
+}
+impl<'a> Meter<'a> {
+    fn new(ctx: &'a Context, stage: &'static str, kind: Kind, total: Option<u64>) -> Self {
+        Self {
+            ctx,
+            stage,
+            period: match kind {
+                Kind::Log => 8192,
+                Kind::Tree => 64,
+            },
+            done: 0,
+            total,
+        }
+    }
+    #[inline]
+    fn record(&mut self) -> Result<()> {
+        self.done += 1;
+        if self.done.is_multiple_of(self.period) {
+            self.ctx.update(self.stage, self.done, self.total)?
+        }
+        Ok(())
+    }
+    fn finish(&self) -> Result<()> {
+        self.ctx.update(self.stage, self.done, Some(self.done))
+    }
+}
 fn merge(
     opt: &Options<'_>,
     ctx: &Context,
@@ -106,33 +140,39 @@ fn merge(
     for (i, path) in opt.paths.iter().enumerate() {
         origins.push(stamp(path).with_context(|| format!("input {}", i + 1))?);
     }
+    let mut counts = vec![None; opt.paths.len()];
+    let mut indexing = Meter::new(ctx, "index records", opt.kind, None);
+    for (i, path) in opt.paths.iter().enumerate() {
+        if matches!(opt.burn(i+1),Burnin::Percent(p) if p>0) {
+            let count = match opt.kind {
+                Kind::Log => logs::count(path, ctx, opt.r.memory_limit, &mut indexing),
+                Kind::Tree => {
+                    crate::newick::records(path, ctx, opt.r.memory_limit, |_, _| indexing.record())
+                }
+            };
+            counts[i] = Some(count.with_context(|| format!("indexing input chain {}", i + 1))?);
+        }
+    }
+    if indexing.done > 0 {
+        indexing.finish()?
+    }
+    let total = counts.iter().all(Option::is_some).then_some(indexing.done);
+    let mut combining = Meter::new(ctx, "combine records", opt.kind, total);
     for (i, path) in opt.paths.iter().enumerate() {
         let chain = i + 1;
-        let process = || -> Result<Report> {
-            ctx.update("indexing", i as u64, Some(opt.paths.len() as u64))?;
-            let count = if matches!(opt.burn(chain),Burnin::Percent(p) if p>0) {
-                Some(match opt.kind {
-                    Kind::Log => logs::count(path, ctx, opt.r.memory_limit)?,
-                    Kind::Tree => {
-                        crate::newick::records(path, ctx, opt.r.memory_limit, |_, _| Ok(()))?
-                    }
-                })
-            } else {
-                None
-            };
-            ctx.update("combining", i as u64, Some(opt.paths.len() as u64))?;
+        let count = counts[i];
+        let mut process = || -> Result<Report> {
             let mapping = map.as_mut().map(|m| &mut **m as &mut dyn Write);
             let mut sel = Selection::new(opt, &mut across, chain, count, mapping)?;
             if opt.r.compat == Compat::Beast2 && opt.interval.is_some() && opt.every.is_some() {
                 sel.report.warnings.push("FX renumbering prevents includeEvery initialization; use --thin for actual record thinning".into())
             }
             match opt.kind {
-                Kind::Log => logs::write(path, ctx, &mut sel, &mut layout, w)?,
-                Kind::Tree => trees::write(path, ctx, &mut sel, &mut labels, w)?,
+                Kind::Log => logs::write(path, ctx, &mut sel, &mut layout, w, &mut combining)?,
+                Kind::Tree => trees::write(path, ctx, &mut sel, &mut labels, w, &mut combining)?,
             }
             sel.finish()
         };
-        let mut process = process;
         let report = process().with_context(|| format!("input chain {chain}"))?;
         if opt.preview {
             reports.push(report)
@@ -161,7 +201,7 @@ fn merge(
     if let Some(stream) = map {
         stream.flush()?
     }
-    Ok(())
+    combining.finish()
 }
 pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     r.validate()?;
