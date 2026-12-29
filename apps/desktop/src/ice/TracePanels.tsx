@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef } from "react"
+import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
 import { init, use, type ECharts, type EChartsCoreOption } from "echarts/core"
 import { CustomChart, LineChart, ScatterChart, type CustomSeriesOption } from "echarts/charts"
 import { CanvasRenderer } from "echarts/renderers"
@@ -7,8 +7,15 @@ import { change, setOption, useApp } from "@/lib/store"
 import { chainPalette } from "@/lib/palette"
 import { chainColor, extent, valueAxis } from "./traceAxis"
 import { TraceName } from "./TraceGrid"
-import { setTracerUI, usePanelScroll, useTracerUI } from "./TraceLayout"
-import type { Layer } from "./traceLayers"
+import {
+  type ChartWindow,
+  chartWindows,
+  lanePositions,
+  setTracerUI,
+  usePanelScroll,
+  useTracerUI,
+} from "./TraceLayout"
+import { alignedFrequencies, distributionGroups, type Layer } from "./traceLayers"
 import { exact, pretty } from "./traceModel"
 import { useBox } from "./TracePlots"
 
@@ -36,7 +43,7 @@ function columnRects(width: number, color: string): CustomSeriesOption["renderIt
   }
 }
 
-function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: boolean) {
+function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: boolean, saved: ChartWindow) {
   const first = layers[0]
   const scatter = first.kind === "scatter" || first.kind === "bubble"
   const ink = dark ? "#c3d6dc" : "#46636a"
@@ -47,23 +54,35 @@ function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: b
     type: "value",
     scale: horizontal || scatter,
     nameLocation: "middle",
+    nameRotate: horizontal ? 0 : 90,
     nameGap: horizontal ? 30 : 55,
     nameTextStyle: { color: ink, fontSize: 12 },
     axisLine: { show: true, onZero: false, lineStyle: { color: line } },
     axisLabel: {
+      rotate: 0,
       color: ink,
       fontSize: 11,
       hideOverlap: true,
       formatter: (v: number) => (labels.length ? (labels[v] ?? "") : pretty(v)),
     },
     splitLine: { lineStyle: { color: line, type: "dashed" } },
-    ...(labels.length ? { minInterval: 1 } : {}),
+    ...(labels.length
+      ? {
+          minInterval: 1,
+          min: -1,
+          max: labels.length,
+          axisPointer: {
+            label: { formatter: ({ value }: { value: number }) => labels[Math.round(value)] ?? "" },
+          },
+        }
+      : {}),
   })
   const options: EChartsCoreOption = {
     animation: false,
     color: colors,
     legend: {
       show: legend,
+      selected: saved.selected,
       type: "scroll",
       left: "center",
       top: 4,
@@ -77,7 +96,11 @@ function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: b
       confine: true,
       transitionDuration: 0,
     },
-    xAxis: axis(scatter || names.length === 1 ? names[0] : "Parameter value", first.x_labels, true),
+    xAxis: axis(
+      scatter ? names[0] : layers.every((l) => l.column === first.column) ? first.column : "Parameter value",
+      first.x_labels,
+      true,
+    ),
     yAxis: axis(
       scatter
         ? names[1]
@@ -90,8 +113,16 @@ function chartOptions(layers: Layer[], names: string[], dark: boolean, legend: b
       false,
     ),
     dataZoom: [
-      { type: "inside", filterMode: "none", xAxisIndex: 0 },
-      { type: "slider", xAxisIndex: 0, height: 14, bottom: 4, showDetail: false, showDataShadow: false },
+      { type: "inside", filterMode: "none", xAxisIndex: 0, start: saved.start ?? 0, end: saved.end ?? 100 },
+      {
+        type: "slider",
+        filterMode: "none",
+        xAxisIndex: 0,
+        height: 14,
+        bottom: 4,
+        showDetail: false,
+        showDataShadow: false,
+      },
     ],
     series: layers.map((layer, i) => {
       const series = { name: layer.caption, data: layer.samples, clip: true, animation: false }
@@ -175,7 +206,37 @@ const CanvasPlot = memo(function CanvasPlot({
     }
   }, [])
   useLayoutEffect(() => {
-    chart.current?.setOption(chartOptions(layers, names, dark, legend), { notMerge: true, lazyUpdate: false })
+    const instance = chart.current!
+    const type = layers[0].kind === "bubble" || layers[0].kind === "scatter" ? "joint" : "marginal"
+    const identity = JSON.stringify(layers.map((l) => [l.kind, l.caption]))
+    const old = chartWindows.get(type)
+    const saved: ChartWindow = old?.identity === identity ? old : { identity }
+    chartWindows.set(type, saved)
+    instance.setOption(chartOptions(layers, names, dark, legend, saved), {
+      notMerge: true,
+      lazyUpdate: false,
+    })
+    // Event payloads carry the changed range and legend. Avoid getOption(),
+    // which would clone all series on every wheel event.
+    function zoom(event: unknown) {
+      type Zoom = { start?: number; end?: number }
+      const data = event as Zoom & { batch?: Zoom[] }
+      const { start, end } = data.batch?.[0] ?? data
+      if (start != null && end != null) {
+        saved.start = start
+        saved.end = end
+      }
+    }
+    function select(event: unknown) {
+      saved.selected = (event as { selected: Record<string, boolean> }).selected
+    }
+    instance.on("datazoom", zoom)
+    instance.on("legendselectchanged", select)
+    return () => {
+      if (instance.isDisposed()) return
+      instance.off("datazoom", zoom)
+      instance.off("legendselectchanged", select)
+    }
   }, [layers, names, dark, legend])
   return (
     <div
@@ -187,13 +248,17 @@ const CanvasPlot = memo(function CanvasPlot({
   )
 })
 
-function DistributionPlot({ layers }: { layers: Layer[] }) {
+function DistributionPlot({ layers, tracer }: { layers: Layer[]; tracer: boolean }) {
   const { element, width, height } = useBox()
+  useLayoutEffect(() => {
+    const saved = lanePositions.get("intervals")
+    if (width && saved && element.current) element.current.scrollLeft = saved
+  }, [element, width, layers])
   const range = useMemo(() => {
     const domain = extent()
     for (const layer of layers) {
-      domain.include(layer.summary?.min)
-      domain.include(layer.summary?.max)
+      const s = layer.summary
+      if (s) for (const value of [s.min, s.low, s.median, s.mean, s.high, s.max]) domain.include(value)
       if (layer.kind === "violin") for (const [value] of layer.samples) domain.include(value)
     }
     return domain.domain()
@@ -204,7 +269,11 @@ function DistributionPlot({ layers }: { layers: Layer[] }) {
   const bottom = Math.max(30, height - 68)
   const py = (value: number) => bottom - (axis?.position(value) ?? 0) * (bottom - 10)
   return (
-    <div className="tracer-distributions" ref={element}>
+    <div
+      className="tracer-distributions"
+      ref={element}
+      onScroll={(e) => lanePositions.set("intervals", e.currentTarget.scrollLeft)}
+    >
       {axis && width > 0 && (
         <svg
           role="img"
@@ -235,6 +304,7 @@ function DistributionPlot({ layers }: { layers: Layer[] }) {
             const low = py(s.low),
               high = py(s.high)
             const violin = layer.kind === "violin"
+            const interval = layer.kind === "interval"
             const path = violin
               ? layer.samples
                   .map(
@@ -254,15 +324,15 @@ function DistributionPlot({ layers }: { layers: Layer[] }) {
                     " · Median " +
                     s.median +
                     " · " +
-                    (violin ? "95% HPD" : "Interquartile range") +
+                    (violin || interval || tracer ? "95% HPD" : "Interquartile range") +
                     " " +
                     s.low +
                     " – " +
                     s.high}
                 </title>
-                {violin ? (
+                {violin || interval ? (
                   <>
-                    <path d={path} fill={color} fillOpacity={0.22} strokeWidth={1.25} />
+                    {violin && <path d={path} fill={color} fillOpacity={0.22} strokeWidth={1.25} />}
                     <line x1={x} x2={x} y1={low} y2={high} strokeWidth={3} />
                   </>
                 ) : (
@@ -364,12 +434,14 @@ export function TracePanels({
   names,
   dark,
   joint,
+  fallback,
 }: {
   layers: Layer[]
   omitted: number
   names: string[]
   dark: boolean
   joint: boolean
+  fallback?: ReactNode
 }) {
   const together = useApp((s) => s.w.tracerCombined !== false)
   const trace = useApp((s) => s.w.options.trace)
@@ -377,19 +449,25 @@ export function TracePanels({
   const distribution = ["density", "histogram", "violin", "box"].includes(display) ? display : "density"
   const legend = useTracerUI((s) => s.labels)
   const matrixLayer = useTracerUI((s) => s.jointLayer)
-  const visible = useMemo(() => {
+  const preferredGroup = useTracerUI((s) => s.distributionGroup)
+  const tracer = useApp((s) => s.w.compat === "tracer")
+  const groups = useMemo(() => {
     const combined = layers.filter((l) => l.chain === 0)
-    if (!joint && together && combined.length) return combined
-    return layers.filter((l) => l.chain !== 0)
+    return distributionGroups(
+      !joint && together && combined.length ? combined : layers.filter((l) => l.chain !== 0),
+    )
   }, [layers, together, joint])
+  const group = groups.find((g) => g.id === preferredGroup) ?? groups[0]
+  const visible = useMemo(() => alignedFrequencies(group?.layers ?? []), [group])
   const first = visible[0]
-  if (!first) return <p className="ice-empty sp-muted">No preview layers available.</p>
-  const matrix = first.kind === "correlation"
-  const bubble = first.kind === "bubble"
+  const matrix = first?.kind === "correlation"
+  const bubble = first?.kind === "bubble"
+  const frequencies = first?.kind === "bar"
   const intervals = visible.some((l) => l.kind === "box" || l.kind === "violin" || l.kind === "interval")
   const current = visible[matrixLayer] ?? first
+  const canvasLayers = useMemo(() => (bubble ? [current] : visible), [bubble, current, visible])
   return (
-    <article className="sp-card sp-chart tracer-panel" data-panel={first.kind}>
+    <article className="sp-card sp-chart tracer-panel" data-panel={first?.kind}>
       <div className="sp-row sp-between sp-chart-head">
         {joint ? (
           <h2>
@@ -397,7 +475,7 @@ export function TracePanels({
               ? "Correlation matrix"
               : intervals
                 ? "Conditional distributions"
-                : first.kind === "bubble"
+                : bubble
                   ? "Joint frequencies"
                   : "Joint distribution"}
           </h2>
@@ -410,7 +488,7 @@ export function TracePanels({
               value={distribution}
               onChange={(e) => change({ distribution: e.target.value })}
             >
-              <option value="density">KDE</option>
+              <option value="density">{frequencies ? "Frequencies" : "KDE"}</option>
               <option value="histogram">Histogram</option>
               <option value="violin">Violin</option>
               <option value="box">Box plot</option>
@@ -418,6 +496,21 @@ export function TracePanels({
           </label>
         )}
         <div className="sp-row">
+          {groups.length > 1 && (
+            <select
+              className="sp-field tracer-distribution-group"
+              aria-label="Distribution group"
+              title={group.title}
+              value={group.id}
+              onChange={(e) => setTracerUI({ distributionGroup: e.target.value })}
+            >
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.title}
+                </option>
+              ))}
+            </select>
+          )}
           {!joint && distribution === "histogram" && (
             <label>
               Bins
@@ -436,7 +529,7 @@ export function TracePanels({
               </select>
             </label>
           )}
-          {!joint && !intervals && (
+          {!joint && !intervals && !frequencies && (
             <label>
               <input
                 type="checkbox"
@@ -472,29 +565,40 @@ export function TracePanels({
           )}
         </div>
       </div>
-      {matrix ? (
+      {!first ? (
+        (fallback ?? <p className="ice-empty sp-muted">No preview layers available.</p>)
+      ) : matrix ? (
         <Correlation layer={current} names={names} />
       ) : intervals ? (
-        <DistributionPlot layers={visible} />
+        <DistributionPlot layers={visible} tracer={tracer} />
       ) : (
-        <CanvasPlot layers={bubble ? [current] : visible} names={names} dark={dark} legend={legend} />
+        <CanvasPlot layers={canvasLayers} names={names} dark={dark} legend={legend} />
       )}
-      <p className="sp-hint">
-        {matrix
-          ? (current.unit || "Correlation") + " · −1 to +1 · NA when undefined"
-          : intervals
-            ? first.kind === "box"
-              ? "Box shows quartiles · Line shows median · Dot shows mean"
-              : "Line shows 95% HPD · Dot shows mean"
-            : joint
-              ? bubble
-                ? "Bubble area shows joint probability"
-                : "Each point represents a pair of retained values"
-              : "Scroll to zoom · Select legend entries to isolate layers"}
-        {omitted > 0 && (
-          <span className="sp-warning"> · {omitted} layers omitted from preview. Select fewer chains.</span>
-        )}
-      </p>
+      {first && (
+        <p className="sp-hint">
+          {groups.length > 1 && "Use Distribution group to switch between different scales. "}
+          {joint &&
+            first.group != null &&
+            first.column + " by " + names.find((n) => n !== first.column) + " · "}
+          {matrix
+            ? (current.unit || "Correlation") + " · −1 to +1 · NA when undefined"
+            : intervals
+              ? first.kind === "box"
+                ? (tracer ? "Box shows 95% HPD" : "Box shows quartiles") +
+                  " · Line shows median · Dot shows mean"
+                : "Line shows 95% HPD · Dot shows mean"
+              : joint
+                ? bubble
+                  ? "Bubble area shows joint probability"
+                  : "Each point represents a pair of retained values"
+                : frequencies
+                  ? "Discrete probabilities · Scroll to zoom"
+                  : "Scroll to zoom · Select legend entries to isolate layers"}
+          {omitted > 0 && (
+            <span className="sp-warning"> · {omitted} layers omitted from preview. Select fewer chains.</span>
+          )}
+        </p>
+      )}
     </article>
   )
 }

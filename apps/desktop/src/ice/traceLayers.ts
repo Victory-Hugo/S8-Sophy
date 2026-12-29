@@ -42,3 +42,43 @@ export function pageColumns(selected: string[], tab: string, offset = 0) {
   const start = Math.max(0, Math.min(offset, selected.length - (tab === "joint" ? 3 : 1)))
   return { names: selected.slice(start, start + step), start, step }
 }
+
+// Density overlays share a numeric axis. Independent frequency tables need
+// the same categorical axis even when chains encounter levels in a different
+// order. Keep the Rust probability for each observed label exactly as sent.
+export function alignedFrequencies(layers: Layer[]) {
+  if (layers.length < 2 || layers[0].kind !== "bar") return layers
+  const order = new Map<string, number>()
+  for (const layer of layers)
+    for (const label of layer.x_labels) {
+      if (!order.has(label)) order.set(label, order.size)
+    }
+  const labels = Array.from(order.keys())
+  return layers.map((layer) => ({
+    ...layer,
+    x_labels: labels,
+    samples: layer.samples.map(([index, p]): [number, number | null] => [
+      order.get(layer.x_labels[index]) ?? index,
+      p,
+    ]),
+  }))
+}
+
+export function distributionGroups(layers: Layer[]) {
+  const groups = new Map<string, { id: string; title: string; layers: Layer[] }>()
+  for (const layer of layers) {
+    const discrete = layer.kind === "bar"
+    const intervals = ["box", "violin", "interval"].includes(layer.kind)
+    const id = discrete ? "bar:" + layer.column : intervals ? "intervals" : "numeric"
+    let group = groups.get(id)
+    if (!group) {
+      const title = discrete ? "Frequencies · " + layer.column : intervals ? "Intervals" : "Numeric densities"
+      group = { id, title, layers: [] }
+      groups.set(id, group)
+    }
+    group.layers.push(layer)
+  }
+  return Array.from(groups.values()).sort(
+    (a, b) => Number(a.id.startsWith("bar:")) - Number(b.id.startsWith("bar:")),
+  )
+}
