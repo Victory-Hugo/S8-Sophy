@@ -1,0 +1,149 @@
+use anyhow::Result;
+use sophy_io::newick::{Decoder, Tree, parse};
+use sophy_model::Context;
+use std::path::Path;
+
+const COMPLEX: &str = r#"#NEXUS
+# Invocation: a ; b ; don't parse [this
+Begin taxa;
+dimensions ntax=3;
+taxlabels 'A,;B' 'M''N' '3';
+End;
+Begin trees;
+Translate 1 'M''N', 2 '3', 3 'A,;B';
+tree STATE_9007199254740993 [&lnP=1] = [&R] (1:[&mutations={X1,0,X2,3}]0.0,(2:2,3:2)[&v={{1,2},{3,4}},note="a];b",nested=[q]]:1)[&root="值"]:0;
+End; Begin trees; Translate 1 '3', 3 'M''N', 2 'A,;B'; tree STATE_9007199254740994 = (3:0,(1:2,2:2):1); End;"#;
+fn names(t: &Tree) -> Vec<&str> {
+    t.nodes
+        .iter()
+        .filter(|n| n.children.is_empty())
+        .map(|n| n.label.as_str())
+        .collect()
+}
+#[test]
+fn all_chunk_boundaries() -> Result<()> {
+    for step in 1..=COMPLEX.len() {
+        let mut d = Decoder::default();
+        let mut observed = 0;
+        for part in COMPLEX.as_bytes().chunks(step) {
+            d.push(part, |tree| {
+                assert_eq!(tree.state, 9007199254740993 + observed);
+                assert_eq!(names(&tree), ["M'N", "3", "A,;B"]);
+                if observed == 0 {
+                    assert_eq!(tree.nodes[0].edge_attrs, ["[&mutations={X1,0,X2,3}]"]);
+                    assert!(tree.nodes[0].node_attrs.is_empty());
+                    assert_eq!(
+                        tree.nodes[3].node_attrs,
+                        [r#"[&v={{1,2},{3,4}},note="a];b",nested=[q]]"#]
+                    );
+                    assert_eq!(tree.nodes[4].node_attrs, ["[&root=\"值\"]"]);
+                }
+                observed += 1;
+                Ok(())
+            })?;
+        }
+        d.finish()?;
+        assert_eq!(observed, 2);
+    }
+    Ok(())
+}
+#[test]
+fn same_translated_shards() -> Result<()> {
+    let p = Path::new("../../tests/fixtures/inputs");
+    let ctx = Context::default();
+    let mut a = vec![];
+    let mut b = vec![];
+    for (paths, result) in [
+        (&["all.trees"][..], &mut a),
+        (&["part1.trees", "part2.trees"], &mut b),
+    ] {
+        for file in paths {
+            let mut states = vec![];
+            let count = sophy_io::newick::scan(&p.join(file), &ctx, |_, s| {
+                states.push(s);
+                Ok(())
+            })?;
+            let actual = sophy_io::newick::visit(&p.join(file), &ctx, |i, t| {
+                assert_eq!(t.state, states[i]);
+                result.push(format!("{t:?}"));
+                Ok(())
+            })?;
+            assert_eq!(count, actual);
+        }
+    }
+    assert_eq!(a, b);
+    assert_eq!(a.len(), 5);
+    Ok(())
+}
+#[test]
+fn invalid_input() {
+    for s in [
+        "",
+        "([&U]a,b);",
+        "[&U](A,B);",
+        "utree x=(1,2);",
+        "(A,A);",
+        "(A,B);(A,C);",
+        "(A,B);(A);",
+        "((A,B);",
+        "(A,B)",
+        "(A,B);tail",
+        "(A,B):;",
+        "(A,,B);",
+        "(A[&x={1],B);",
+        "(A:NaN,B);",
+        "(A:1e,B);",
+        "(A,B,);",
+        "(A,B));",
+        "#NEXUS\nBegin trees; tree STATE_1=(A,B);",
+        "Begin trees;Translate 1 A, 2 A; tree t=(1,2);End;",
+    ] {
+        assert!(parse(s).is_err(), "{s}");
+    }
+}
+#[test]
+fn deep_comb() -> Result<()> {
+    use std::fmt::Write;
+    const N: usize = 100_000;
+    let mut s = "(".repeat(N - 1);
+    s.push_str("0:1");
+    for i in 1..N {
+        write!(&mut s, ",{i}:1)")?;
+    }
+    s.push(';');
+    let t = parse(&s)?.pop().unwrap();
+    assert_eq!(t.nodes.len(), 2 * N - 1);
+    for (i, n) in t.nodes.iter().enumerate() {
+        assert!(n.children.iter().all(|j| *j < i));
+    }
+    Ok(())
+}
+
+#[test]
+fn ordered_parallel() -> Result<()> {
+    use sophy_io::newick::{visit_parallel, visit_topologies};
+    let dir = tempfile::tempdir()?;
+    let p = dir.path().join("t");
+    for input in [COMPLEX, "('A',B,C);(C,(B,A));(B,C,A);"] {
+        std::fs::write(&p, input)?;
+        let expected = parse(input)?;
+        for threads in [1, 2, 4] {
+            let n = visit_parallel(&p, &Context::default(), threads, 1 << 20, |i, t| {
+                assert_eq!(format!("{t:?}"), format!("{:?}", expected[i]));
+                Ok(())
+            })?;
+            assert_eq!(n, expected.len());
+            visit_topologies(&p, &Context::default(), threads, 1 << 20, |i, t| {
+                assert_eq!(names(&t), names(&expected[i]));
+                for (node, reference) in t.nodes.iter().zip(&expected[i].nodes) {
+                    assert_eq!(node.length, reference.length);
+                    assert_eq!(node.children, reference.children);
+                    assert!(node.node_attrs.is_empty() && node.edge_attrs.is_empty());
+                }
+                Ok(())
+            })?;
+        }
+        assert!(visit_parallel(&p, &Context::default(), 2, 10, |_, _| Ok(())).is_err());
+    }
+    Ok(())
+}
