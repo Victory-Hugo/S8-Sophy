@@ -41,6 +41,7 @@ pub struct View {
     pub omitted: usize,
     pub label: String,
     pub rows: Vec<Value>,
+    summary: String,
 }
 fn number(v: &Value) -> String {
     v.as_f64()
@@ -69,11 +70,20 @@ impl View {
         self.text.clear();
         self.series.clear();
         self.rows.clear();
+        self.summary.clear();
         self.label.clear();
+        self.scatter = false;
+        self.omitted = 0;
         if let Ok(json) = serde_json::from_slice::<Value>(&data) {
             self.raw = serde_json::to_string_pretty(&json)?;
             if let Some(rows) = json.as_array() {
                 self.rows = rows.clone();
+            } else if let Some(chains) = json.get("chains").and_then(Value::as_array) {
+                if let Some(clades) = json["clades"].as_array() {
+                    self.tree_trace(&json, chains, clades);
+                } else if json["total"].is_number() && json["kind"].is_string() {
+                    self.combine_plan(&json, chains);
+                }
             } else {
                 self.text = self.raw.clone();
             }
@@ -83,6 +93,95 @@ impl View {
             self.text = self.raw.clone();
         }
         Ok(())
+    }
+    fn combine_plan(&mut self, plan: &Value, chains: &[Value]) {
+        let _ = writeln!(
+            self.text,
+            "Merge preview · {} · {} chains · {} records retained",
+            field(&plan["kind"]),
+            chains.len(),
+            field(&plan["total"])
+        );
+        self.text.push_str("chain      input   burn-in   thinned  retained   original states      → output states\n");
+        for row in chains {
+            let range = |a: &str, b: &str| format!("{}..{}", field(&row[a]), field(&row[b]));
+            let _ = writeln!(
+                self.text,
+                "{:>5} {:>10} {:>9} {:>9} {:>9}   {:20} → {}",
+                field(&row["chain"]),
+                field(&row["input"]),
+                field(&row["burned"]),
+                field(&row["thinned"]),
+                field(&row["retained"]),
+                range("first_state", "last_state"),
+                range("first_output", "last_output")
+            );
+        }
+        self.text
+            .push_str("\nMappings · t for complete column or taxon order\n");
+        for row in chains {
+            let order = row["order"].as_array().map_or("unavailable", |values| {
+                if values
+                    .iter()
+                    .enumerate()
+                    .all(|(i, n)| n.as_u64() == Some(i as u64))
+                {
+                    "unchanged"
+                } else {
+                    "remapped"
+                }
+            });
+            let _ = writeln!(
+                self.text,
+                "chain {}   width {} · {} · {} segment(s) · {} step change(s)",
+                field(&row["chain"]),
+                field(&row["width"]),
+                order,
+                field(&row["segments"]),
+                field(&row["interval_changes"])
+            );
+            for warning in row["warnings"].as_array().into_iter().flatten() {
+                let _ = writeln!(self.text, "  warning · {}", field(warning));
+            }
+        }
+    }
+    fn tree_trace(&mut self, report: &Value, chains: &[Value], clades: &[Value]) {
+        self.label = field(&report["metric"]);
+        self.summary.push_str(
+            "chain     trees       pairs           ACT           ESS     original states\n",
+        );
+        for row in chains {
+            let _ = writeln!(
+                self.summary,
+                "{:>5} {:>9} {:>11} {:>13} {:>13}     {}..{}",
+                field(&row["chain"]),
+                field(&row["samples"]),
+                field(&row["pairs"]),
+                number(&row["act"]),
+                number(&row["ess"]),
+                field(&row["first"]["state"]),
+                field(&row["last"]["state"])
+            );
+            if let Some(reason) = row["reason"].as_str() {
+                let _ = writeln!(self.summary, "  {reason}");
+            }
+            let values = row["distance_trace"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| Some((p["source"]["state"].as_f64()?, p["symmetric_rf"].as_f64()?)))
+                .collect::<Vec<_>>();
+            if !values.is_empty() {
+                self.series.push(Series {
+                    label: format!("chain {}", field(&row["chain"])),
+                    points: values,
+                });
+            }
+        }
+        self.summary
+            .push_str("\nclade                       max difference    frequencies by chain\n");
+        self.text = self.summary.clone();
+        self.rows = clades.to_vec();
     }
     pub fn table(&mut self) {
         let Some(first) = self.rows.first() else {
@@ -110,7 +209,30 @@ impl View {
             );
             self.omitted = first["preview_omitted_layers"].as_u64().unwrap_or(0) as usize;
         }
-        if first.get("clade").is_some() {
+        if first.get("max_difference").is_some() {
+            self.text.clone_from(&self.summary);
+            for item in &self.rows {
+                let label = item["clade"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let frequencies = item["frequency"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(number)
+                    .collect::<Vec<_>>()
+                    .join("  ");
+                let _ = writeln!(
+                    self.text,
+                    "{label:24} {:>18}    {frequencies}",
+                    number(&item["max_difference"])
+                );
+            }
+        } else if first.get("clade").is_some() {
             self.text="clade                     count     support          mean            ca   target\n".into();
             for item in &self.rows {
                 let name = item["clade"]
@@ -282,5 +404,47 @@ impl View {
         self.live = Some(f);
         self.live_series();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn merge_preview_distinguishes_input_from_output_state_and_mapping() {
+        let mut v = View::default();
+        v.combine_plan(
+            &json!({"total":8,"kind":"tree"}),
+            &[json!({
+            "chain":2,"input":10,"burned":1,"thinned":1,"retained":8,
+            "first_state":20,"last_state":90,"first_output":0,"last_output":7,
+            "width":3,"order":[1,0,2],"segments":1,"interval_changes":0,
+            "warnings":["interval change"]})],
+        );
+        for expected in [
+            "8 records retained",
+            "20..90",
+            "0..7",
+            "remapped",
+            "interval change",
+        ] {
+            assert!(v.text.contains(expected));
+        }
+    }
+
+    #[test]
+    fn topology_summary_preserves_chain_context_when_sorting() {
+        let mut v = View::default();
+        v.tree_trace(&json!({"metric":"rooted symmetric RF"}),
+            &[json!({"chain":1,"samples":2,"pairs":1,"ess":2,"act":1,"first":{"state":20},"last":{"state":50},
+            "distance_trace":[{"source":{"state":20},"symmetric_rf":0},{"source":{"state":50},"symmetric_rf":2}]})],
+            &[json!({"clade":["A","B"],"max_difference":0.25,"frequency":[0.5,0.75]})]);
+        v.table();
+        for expected in ["20..50", "A,B", "0.250000", "0.750000", "ESS"] {
+            assert_eq!(v.text.matches(expected).count(), 1);
+        }
+        assert_eq!(v.series[0].points, vec![(20., 0.), (50., 2.)]);
     }
 }

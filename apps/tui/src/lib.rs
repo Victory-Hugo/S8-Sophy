@@ -92,6 +92,12 @@ impl App {
             for k in form::AUX {
                 task.options.remove(*k);
             }
+            // Ask the core for a selection plan instead of spooling a copy of
+            // a potentially terabyte-sized log just to populate the preview.
+            if task.action == Action::Combine {
+                task.format = Format::Json;
+                task.options.insert("preview".into(), "true".into());
+            }
             if task.format == Format::Json
                 && (task.action == Action::Demography || task.opt("panel").is_some())
                 && task.opt("column-batch").is_none()
