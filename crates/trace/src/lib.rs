@@ -323,6 +323,14 @@ pub const SPECS: &[Spec] = &[
     ),
 ];
 
+fn version(profile: Compat) -> &'static str {
+    match profile {
+        Compat::Sophy => env!("CARGO_PKG_VERSION"),
+        Compat::Beast2 => "2.7.8",
+        Compat::Beastx => "10.6.0",
+        Compat::Tracer => "1.7.2",
+    }
+}
 fn validate(r: &Request) -> Result<()> {
     ensure!(
         r.thin > 0 && r.threads > 0,

@@ -66,7 +66,8 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
     );
     let mut row = json!({
        "chain":frame.chain,"file":frame.path.file_name().unwrap_or_default().to_string_lossy(),"column":col.name,
-       "kind":col.kind,"compat":r.compat,"input_format":r.input_format,"raw":frame.raw_count,"burnin":frame.burn,
+       "kind":col.kind,"compat":r.compat,"compat_version":crate::version(r.compat),"filter":r.opt("filter"),
+       "input_format":r.input_format,"raw":frame.raw_count,"burnin":frame.burn,
        "removed":frame.burn_count,"thin":r.thin,"retained":frame.rows(),"count":values.len(),"missing":missing,
        "first_state":integer(frame.selected()[0]),"last_state":integer(*frame.states.last().unwrap()),
        "first_index":frame.indices[frame.start],"last_index":frame.indices.last(),"input_step":integer(frame.step),
@@ -212,7 +213,7 @@ fn combine_parameter(r: &Request, ctx: &Context, frames: &[Frame], k: usize) -> 
         "combined parameter {} has no valid values",
         first.name
     );
-    let mut row = json!({"column":first.name,"kind":first.kind,"chain":0,"combined":true,"count":merged.data.len(),"compat":r.compat});
+    let mut row = json!({"column":first.name,"kind":first.kind,"chain":0,"combined":true,"count":merged.data.len(),"compat":r.compat,"compat_version":crate::version(r.compat),"filter":r.opt("filter")});
     if merged.categorical() {
         extend(&mut row, frequencies(&merged, &merged.data)?)
     } else {

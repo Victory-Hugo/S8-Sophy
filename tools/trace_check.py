@@ -72,6 +72,7 @@ class Check:
         self.exe=opts.exe
         self.root=opts.output
         self.root.mkdir(parents=True,exist_ok=False)
+        self.launcher=refs/"launcher.jar"
         self.tracer=refs/"releases/lib/tracer.jar"
         self.x=refs/"releases/BEASTv10.6.0/lib/beast.jar"
         self.fx=[refs/"releases/app/lib/BEAST.app.jar",refs/"releases/base/lib/BEAST.base.jar"]
@@ -82,7 +83,7 @@ class Check:
         self.failures=[]
         self.diffs=[]
         self.observations=[]
-        self.jars={p.name:digest(p) for p in [self.tracer,self.x,*self.fx]}
+        self.jars={p.name:digest(p) for p in [self.tracer,self.x,*self.fx,self.launcher]}
     def run(self,tag,args,allow_failure=False):
         args=list(map(str,args))
         stdout=self.root/(tag+".out");stderr=self.root/(tag+".err")
@@ -184,6 +185,77 @@ class Check:
         self.java("x-marginal-missing",[self.x],"dr.app.tools.LogAnalyser","-marginal","missing",source,allow_failure=True)
         self.java("x-help",[self.x],"dr.app.tools.LogAnalyser","-help")
         self.java("fx-help",self.fx,"beastfx.app.tools.LogAnalyser","-help")
+    def aliases(self):
+        x="dr.app.tools.LogAnalyser"
+        fx="beastfx.app.tools.LogAnalyser"
+        p=self.root/"nonzero.log"
+        jar=self.run("jar-access",[self.jdk/"javap","-classpath",self.tracer,"-p","-c",
+            "tracer.application.AnalysisMenuFactory","tracer.application.TracerApp","tracer.analysis.TemporalAnalysisFrame"])
+        self.compare("jar-access","extended skyline menu","getExtendedBayesianSkylineAction" in jar,False)
+        self.compare("jar-access","trait menu","getTraitThroughTimeAction" in jar,False)
+        self.compare("jar-access","temporal addition","getAddBayesianSkylineAction" in jar,True)
+        self.run("compile-chooser",[self.jdk/"javac","-d",self.classes,"tools/trace_Chooser.java"])
+        for tag,jars,entry in [("x",[self.x],x),("fx",self.fx,fx)]:
+            key=tag+"-chooser"
+            text=self.java(key,jars+([self.launcher] if tag=="fx" else []),"TraceChooser",entry,p,gui=True)
+            self.compare(key,"file picker","CHOOSER" in text+(self.root/(key+".err")).read_text(),True)
+            if "alpha" not in text:self.observations.append(key+" opened native picker, no report returned")
+            for name,opt in [("help","-help"),("long-help","--help"),("h","-h")]:
+                key=tag+"-opt-"+name
+                text=self.java(key,jars,entry,opt)
+                self.compare(key,"usage","burnin" in text,True)
+        for key,opt in [("burnin","-burnin"),("long-burnin","--burnin"),("b","-b")]:
+            case="x-burn-"+key
+            out=self.java(case,[self.x],x,opt,2500,p)
+            self.compare(case,"burn states","burnIn   <= 2500" in out,True)
+            case="fx-opt-"+key
+            out=self.java(case,self.fx,fx,opt,10,p)
+            self.compare(case,"burn percent",out,(self.root/"fx-full.out").read_text())
+        for key,opt in [("t","-t"),("tag","-tag"),("long-tag","--tag")]:
+            case="fx-opt-"+key
+            out=self.java(case,self.fx,fx,opt,"beta,alpha","-oneline",p)
+            self.compare(case,"file order",out.startswith("sample\tfilename\talpha.mean"),True)
+        for key,opt in [("short","-short"),("long-short","--short")]:
+            case="x-short-"+key
+            out=self.java(case,[self.x],x,opt,p)
+            self.compare(case,"header","file\talpha\tbeta\tminESS\tchainLength" in out,True)
+        for key,opt,word in [("stderr","-stdErr","alpha stdErr"),("long-stderr","--stdErr","alpha stdErr"),
+                            ("ess","-ess","alpha ESS"),("e","-e","alpha ESS"),("long-ess","--ess","alpha ESS"),
+                            ("hpd","-hpd","alpha hpdLower"),("long-hpd","--hpd","alpha hpdLower"),
+                            ("m","-m","marginal likelihood"),("marginal","-marginal","marginal likelihood"),
+                            ("long-marginal","--marginal","marginal likelihood")]:
+            case="x-opt-"+key
+            extra=["alpha"] if word=="marginal likelihood" else []
+            out=self.java(case,[self.x],x,"-short",opt,*extra,p)
+            self.compare(case,"header",word in out,True)
+        for key,args,word in [("x-s-ambiguous",["-s"],"overlaps"),("x-s-qualified",["-short","-s"],"alpha stdErr"),
+                              ("x-std-invalid",["-std"],"ArgumentException"),("x-burn-excess",["-b",500000],"Invalid index")]:
+            out=self.java(key,[self.x],x,*args,p,allow_failure=True)
+            self.compare(key,"response",word in out+(self.root/(key+".err")).read_text(),True)
+        output=self.root/"native-x.txt"
+        self.java("x-output",[self.x],x,p,output)
+        self.compare("x-output","report","statistic\tmean\tstdErr" in output.read_text(),True)
+        directory=self.root/"nested"
+        (directory/"inner").mkdir(parents=True)
+        (directory/"a.log").write_bytes(p.read_bytes())
+        (directory/"inner/b.p").write_bytes(p.read_bytes())
+        (directory/"ignore.txt").write_bytes(p.read_bytes())
+        out=self.java("x-recursive",[self.x],x,"-short",directory)
+        self.compare("x-recursive","reports",out.count("Loading log "),2,True)
+        self.compare("x-recursive","headers",out.count("file\talpha"),1,True)
+        for key,args,word in [("fx-zero-threads",["-oneline","-threads",0],"sample\tfilename"),
+                              ("fx-tag-missing",["-oneline","-t","missing"],"sample\tfilename"),
+                              ("fx-excess",["-b",110],"NegativeArraySizeException"),
+                              ("fx-quiet",["-quiet"],"item ") ]:
+            out=self.java(key,self.fx,fx,*args,p,allow_failure=True)
+            self.compare(key,"response",word in out+(self.root/(key+".err")).read_text(),True)
+        out=self.java("fx-multi",self.fx,fx,"-threads",2,"-oneline",p,directory/"a.log")
+        self.compare("fx-multi","header",out.count("sample\tfilename"),1,True)
+        self.compare("fx-multi","rows",sum(row.startswith(("0\t","1\t")) for row in out.splitlines()),2,True)
+        categorical=self.root/"categorical.log"
+        write_tsv(categorical,["state","boolean","category","theta"],((i*1000,["true","false"][i%2],["east","west","north"][i%3],i+0.5) for i in range(30)))
+        out=self.java("fx-category",self.fx,fx,"-oneline",categorical)
+        self.compare("fx-category","categorical","category.mean" in out,True)
     def posterior(self,groups):
         for i,paths in enumerate(groups):
             case="posterior-"+str(i)
@@ -268,6 +340,7 @@ class Check:
         groups=make_logs(self.root)
         self.api()
         self.cli()
+        self.aliases()
         self.posterior(groups)
         self.gui()
         self.panels()
