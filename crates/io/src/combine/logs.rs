@@ -473,7 +473,7 @@ pub(super) fn write(
             writeln!(w)?;
             Ok(())
         })?;
-        if opt.lossless {
+        if opt.lossless && !opt.preview {
             w.write_all(raw)?
         }
         if emitted {

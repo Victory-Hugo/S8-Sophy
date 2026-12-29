@@ -614,3 +614,39 @@ fn log_worker_oversize_retry_does_not_duplicate_progress() -> Result<()> {
     assert_eq!(execute(&r)?.as_bytes(), parallel);
     Ok(())
 }
+
+#[test]
+fn lossless_preview_emits_only_the_full_validated_plan() -> Result<()> {
+    let dir = tempdir()?;
+    for (kind, data) in [
+        (
+            "log",
+            "# sensitive marker\r\nstate\tx\r\n50\t1.250\r\n100\t2.00",
+        ),
+        (
+            "tree",
+            "#NEXUS\nBegin trees; Translate 1 A,2 B;\ntree STATE_50=[&R](1,2)[sensitive marker];\ntree STATE_100=(1,2);End;",
+        ),
+    ] {
+        let path = dir.path().join(kind);
+        fs::write(&path, data)?;
+        let mut r = with(req(&[&path]), &[("lossless", "true"), ("preview", "true")]);
+        r.burnin = None;
+        let preview = execute(&r)?;
+        assert!(!preview.contains("sensitive marker"));
+        let result: serde_json::Value = serde_json::from_str(&preview)?;
+        assert_eq!(result["kind"], kind);
+        assert_eq!(result["total"], 2);
+        let chain = &result["chains"][0];
+        assert_eq!(chain["input"], 2);
+        assert_eq!(chain["retained"], 2);
+        assert_eq!(chain["first_state"], 50);
+        assert_eq!(chain["last_state"], 100);
+        r.options.remove("preview");
+        assert_eq!(execute(&r)?, data);
+        fs::write(&path, format!("{data}\ninvalid row"))?;
+        r.options.insert("preview".into(), "true".into());
+        assert!(execute(&r).is_err());
+    }
+    Ok(())
+}
