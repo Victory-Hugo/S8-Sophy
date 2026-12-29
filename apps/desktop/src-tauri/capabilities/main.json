@@ -1,0 +1,6 @@
+{
+  "identifier": "workspace",
+  "description": "Local Sophy application UI and its file choosers.",
+  "windows": ["main"],
+  "permissions": ["core:default","dialog:allow-open","dialog:allow-save"]
+}
