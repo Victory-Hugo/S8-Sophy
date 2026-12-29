@@ -452,6 +452,7 @@ impl Monitor {
     }
 
     pub fn poll(&mut self, c: &Context) -> Result<Option<Frame>> {
+        let _precision = sophy_model::precision::enter();
         let mut dirty = self.generation == 0;
         for ch in &mut self.chains {
             c.check()?;

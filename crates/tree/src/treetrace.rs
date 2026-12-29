@@ -190,7 +190,12 @@ pub(crate) fn run(plan: &mut Plan<'_>, opt: &mut Settings, w: &mut dyn Write) ->
         total,
         threads,
         pool: (threads > 1)
-            .then(|| rayon::ThreadPoolBuilder::new().num_threads(threads).build())
+            .then(|| {
+                rayon::ThreadPoolBuilder::new()
+                    .start_handler(sophy_model::precision::start_worker)
+                    .num_threads(threads)
+                    .build()
+            })
             .transpose()?,
     };
     for (i, g) in groups.iter().enumerate() {

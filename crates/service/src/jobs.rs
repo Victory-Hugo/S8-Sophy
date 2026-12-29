@@ -278,6 +278,7 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("sophy-worker".into())
             .spawn(move || {
+                let _precision = sophy_model::precision::enter();
                 while rx.recv().is_ok() {
                     let Some(Work { id, r, c, kind }) = jobs.lock().unwrap().take() else {
                         continue;

@@ -138,6 +138,7 @@ fn run_checked(
     expected: Option<&Inputs>,
     capture: Option<&mut Inputs>,
 ) -> Result<()> {
+    let _precision = sophy_model::precision::enter();
     validate(request)?;
     c.check()?;
     c.mark("load_start");

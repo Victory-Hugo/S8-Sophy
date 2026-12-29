@@ -266,6 +266,7 @@ fn run<const ATTRS: bool>(
     // or publish progress, and the scope waits for all jobs on cancellation.
     let workers = threads - 1;
     let pool = rayon::ThreadPoolBuilder::new()
+        .start_handler(sophy_model::precision::start_worker)
         .num_threads(workers)
         .build()?;
     pool.in_place_scope_fifo(|scope| {

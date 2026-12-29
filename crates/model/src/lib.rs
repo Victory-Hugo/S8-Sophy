@@ -1,6 +1,7 @@
 //! Stable service boundary. No terminal, process arguments or runtime dependency.
 mod budget;
 mod output;
+pub mod precision;
 pub use output::{OutputBatch, atomic, validate_destinations};
 mod size;
 mod timing;

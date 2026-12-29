@@ -120,6 +120,7 @@ pub(crate) fn collect(
     let pool = (plan.req.threads > 1 && node_count > 16)
         .then(|| {
             rayon::ThreadPoolBuilder::new()
+                .start_handler(sophy_model::precision::start_worker)
                 .num_threads(plan.req.threads)
                 .build()
         })

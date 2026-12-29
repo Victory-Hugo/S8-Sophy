@@ -85,33 +85,91 @@ async function run() {
   await screenshot('dashboard')
   const btn=(text)=>page.getByRole('button',{name:text,exact:true}).click()
   const rpc=request=>page.evaluate(r=>window.__TAURI_INTERNALS__.invoke('rpc',{request:r}),request)
+  const nav=label=>page.getByRole('navigation').getByRole('button',{name:label,exact:true}).click()
   const field=(key,x)=>page.waitForFunction(([k,v])=>
-    Array.from(document.querySelectorAll('[data-field="'+k+'"]')).some(cell=>cell.title===String(v)),[key,x])
+    Array.from(document.querySelectorAll('[data-field="'+k+'"]')).some(cell=>
+      cell.dataset.value===String(v)||cell.title===String(v)||cell.textContent.trim()===String(v)),[key,x])
+  const review=async (files)=>{
+    await page.getByLabel('File paths',{exact:true}).fill(files.join('\n'))
+    await btn('Import')
+    await page.locator('.review-file').nth(files.length-1).waitFor()
+    await btn('Import files')
+    await page.getByRole('dialog').waitFor({state:'hidden'})
+  }
+  const loaded=async (count)=>{
+    await field('retained',count)
+    await page.locator('#traces svg').first().waitFor()
+    await page.waitForFunction(()=>!document.querySelector('[aria-label=Export]').disabled)
+  }
+  const detail=async()=>{
+    if(await page.locator('#detail').getAttribute('aria-expanded')==='false')await page.locator('#detail').click()
+  }
   const inputs=['stats10.log','stats20.log'].map(n=>path.resolve('tests','fixtures','inputs',n))
   await btn('Enter paths')
-  await page.getByLabel('File paths').fill(inputs.join('\n'))
-  await btn('Import')
+  await review(inputs)
+  await loaded(18)
+  await detail()
+  const cells=()=>page.locator('#rows tr').evaluateAll(nodes=>nodes.map(tr=>Object.fromEntries(
+    [...tr.querySelectorAll('td[data-field]')].map(cell=>[cell.dataset.field,cell.dataset.value??cell.textContent.trim()]))))
   for (const burn of [10,20,0]) {
-    if (burn!==10) await page.getByTestId('burn-in').fill(String(burn))
-    await field('count',20-20*burn/100)
-    await page.locator('[data-testid=plot] canvas').first().waitFor()
-    const rows=await page.locator('tbody tr').evaluateAll(nodes=>nodes.map(tr=>Object.fromEntries(
-      [...tr.querySelectorAll('td[data-field]')].map(cell=>[cell.dataset.field,cell.title]))))
-    const exp=JSON.parse(execFileSync(cli,['trace','--column','x','--panel','trace',
-      '--preview-width','1200','--burnin-percent',String(burn),...inputs],{windowsHide:true}))
+    if(burn!==10)await page.locator('#burn').selectOption(String(burn))
+    await loaded(20-20*burn/100)
+    const rows=await cells()
+    await btn('Sampling')
+    const cuts=await cells()
+    await page.locator('#more').getByRole('button',{name:'Estimates',exact:true}).click()
+    const file=path.join(profile,'snapshot-'+burn+'.json')
+    await btn('Export')
+    await page.getByLabel('Primary output',{exact:true}).fill(file)
+    await btn('Write files')
+    await page.getByRole('dialog').getByText('Export complete',{exact:true}).waitFor()
+    const saved=read(file)
+    await btn('Done')
+    await loaded(20-20*burn/100)
+    const width=JSON.parse(saved)[0].workspace.width
+    const raw=execFileSync(cli,['trace','--workspace','--column','x','--panel','trace',
+      '--preview-width',String(width),'--burnin-percent',String(burn),...inputs],{windowsHide:true})
+    if(!saved.equals(raw)){
+      let index=0
+      while(index<saved.length&&index<raw.length&&saved[index]===raw[index])index++
+      const fields=[]
+      function compare(a,b,key){
+        if(a===b||fields.length>10)return
+        if(a&&b&&typeof a==='object'&&typeof b==='object'){
+          for (const k of new Set([...Object.keys(a),...Object.keys(b)])) compare(a[k],b[k],key+'.'+k)
+        }else fields.push([key,typeof a==='number'?a:typeof a,typeof b==='number'?b:typeof b])
+      }
+      compare(JSON.parse(saved),JSON.parse(raw),'snapshot')
+      console.error('comparison',JSON.stringify({burn,width,gui:saved.length,cli:raw.length,index,diff:[saved[index],raw[index]],fields}))
+    }
+    assert.ok(saved.equals(raw),'workspace snapshot must equal CLI bytes')
+    const exp=JSON.parse(raw)
     assert.equal(rows.length,2)
     for (const [i,row] of rows.entries()) {
-      for(const key of ['count','ess','first_state','last_state','mean','median','hpd95']) {
+      const view={...row,...cuts[i]}
+      for(const key of ['count','retained','ess','first_state','last_state','mean','median','hpd95','sd','mcse']) {
         const value=exp[i][key]
-        assert.equal(row[key],Array.isArray(value)?value.join(' – '):String(value),key+' row '+i)
+        assert.equal(view[key],value==null?'Unavailable':Array.isArray(value)?value.join(' – '):String(value),key+' row '+i)
       }
     }
-    meta.checks[burn]=exp.map(q=>({count:q.count,ess:q.ess,hpd95:q.hpd95}))
+    meta.checks[burn]={rows:exp.map(q=>({count:q.count,ess:q.ess,hpd95:q.hpd95})),width,sha256:hash(saved),matches_cli:true}
     if (burn===20) await screenshot('traces')
   }
-  await btn('Dark theme')
+  await page.getByLabel('Appearance',{exact:true}).selectOption('dark')
+  await page.locator('.sp-app[data-theme=dark]').waitFor()
   await btn('Toggle properties')
+  await page.getByTestId('inspector').waitFor()
   await screenshot('dark')
+  await btn('Toggle properties')
+  await nav('Monitor')
+  await page.locator('#live [data-generation="1"]').first().waitFor()
+  await page.locator('#live [data-complete="10"]').waitFor()
+  await btn('Pause updates')
+  await page.locator('#tasks [data-state="Paused view"]').waitFor()
+  await screenshot('live-paused')
+  await btn('Resume updates')
+  await btn('View traces')
+  await loaded(20)
   const task={action:'analyse',inputs:[path.resolve('tests/fixtures/inputs/stats4.log')],
       compat:'beast2',burnin:{samples:0}}
   const job=await rpc({op:'start',mode:'preview',task})
@@ -151,23 +209,33 @@ async function run() {
     assert.ok(template.includes('127.0.0.1') && template.includes('SOPHY_TEMP_PATH'))
     const config=template.replaceAll('C:/SOPHY_TEMP_PATH',profile.split(path.sep).join('/'))
     fs.writeFileSync(sshConfig,config,{flag:'wx'})
-    const nav=label=>page.getByRole('navigation').getByRole('button',{name:label,exact:true}).click()
     await nav('Settings')
     await page.getByPlaceholder('Alias or user@host').fill('sophy-test@isolated')
     await page.getByLabel('Server executable').fill('sophy')
     await btn('Connect via SSH')
     await page.getByRole('button',{name:'Disconnect',exact:true}).waitFor({timeout:18000})
+    const header=await rpc({op:'columns',task:{action:'trace',inputs:['remote.log']},search:'sig'})
+    assert.deepEqual(header.names,['signal'])
+    await nav('Traces')
     await btn('Add files')
-    await page.getByLabel('File paths').fill('remote.log')
-    await btn('Import')
-    await field('count',18)
+    await review(['remote.log'])
+    await loaded(18)
+    await detail()
+    await btn('Toggle properties')
     await page.getByLabel('Burn-in unit',{exact:true}).selectOption('states')
     await page.getByTestId('burn-in').fill('9007199254741993')
+    await loaded(19)
+    await field('mean','10.125')
+    await btn('Toggle properties')
+    await btn('Sampling')
     await field('count',19)
     await field('first_state','9007199254741993')
-    await field('mean','10.125')
-    await page.locator('[data-testid=plot] canvas').first().waitFor()
+    await page.locator('#more').getByRole('button',{name:'Estimates',exact:true}).click()
     await screenshot('remote-traces')
+    await nav('Monitor')
+    await page.locator('#live [data-complete="20"]').waitFor()
+    assert.equal(await page.locator('#live [data-cutoff]').getAttribute('data-cutoff'),'9007199254759993')
+    await screenshot('remote-monitor')
     await nav('Combine')
     await field('first_state','9007199254741993')
     await btn('Export')
@@ -179,7 +247,9 @@ async function run() {
     await btn('Disconnect')
     await page.getByRole('button',{name:'Connect via SSH'}).waitFor()
     await nav('Traces')
-    await field('count',20)
+    await loaded(20)
+    await btn('Toggle properties')
+    await page.locator('.source').nth(1).waitFor()
     assert.equal(await page.locator('.source').count(),2)
     assert.ok(!fs.existsSync('remote-output.log'))
     meta.remote={connected:true, first_state:'9007199254741993', count:19,
@@ -212,6 +282,7 @@ async function cleanup() {
 
 run().catch(async e=>{
   process.exitCode=1
-  console.error(e.name, String(e.message).split('\n')[0].slice(0,200))
+  console.error(e.name, String(e.message).split('\n')[0].slice(0,140), e.stack?.match(/windows_desktop[.]cjs:[0-9]+:[0-9]+/)?.[0])
+  if(page)console.error('Windows stage',await page.evaluate(()=>[document.querySelector('nav [aria-current]')?.getAttribute('aria-label'),document.querySelector('[role=dialog]')?.querySelector('h2')?.textContent,[...document.querySelectorAll('button')].filter(b=>!b.disabled).length]).catch(()=>null))
   if (page) await screenshot('failure').catch(()=>{})
 }).finally(cleanup)

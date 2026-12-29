@@ -137,6 +137,7 @@ pub(super) fn read(
         irregular: false,
     };
     let pool = rayon::ThreadPoolBuilder::new()
+        .start_handler(sophy_model::precision::start_worker)
         .num_threads(workers)
         .build()?;
     let mut data = vec![0; block_size];

@@ -67,6 +67,7 @@ fn visit_impl<const ATTRS: bool>(
     let pool = if threads > 1 {
         Some(
             rayon::ThreadPoolBuilder::new()
+                .start_handler(sophy_model::precision::start_worker)
                 .num_threads(threads)
                 .build()?,
         )

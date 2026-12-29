@@ -479,6 +479,7 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
     {
         Some(
             rayon::ThreadPoolBuilder::new()
+                .start_handler(sophy_model::precision::start_worker)
                 .num_threads(parallel)
                 .build()?,
         )
