@@ -18,11 +18,13 @@ export type Theme = "system" | "light" | "dark"
 export type TreeAction = "annotate" | "treetrace"
 export type Resources = Pick<Task, "threads" | "memory_limit" | "temp_dir" | "temp_limit">
 export interface Source {
+  slot?: number
   path: string
   enabled: boolean
   burnin?: Burnin
 }
 export interface Workspace {
+  detail?: boolean
   version: 1
   name: string
   screen: Screen
@@ -137,6 +139,10 @@ export function makeTask(w: Workspace, catalog: Catalog): Task {
   for (const key of catalog.outputs) delete options[key]
   const plot = panel(w)
   if (plot) options.panel = plot
+  delete options.workspace
+  delete options["workspace-index"]
+  if (a === "monitor" && w.monitorKind === "logs" && !options["curve-every"] && !options["curve-points"])
+    options["curve-points"] = "32"
   if (a === "combine") {
     if (w.combineKind === "trees") options.trees = "true"
     else delete options.trees

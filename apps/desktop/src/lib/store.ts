@@ -1,9 +1,12 @@
+import { retireColumnReads } from "./columns"
 import { create } from "zustand"
 import { engine, type Catalog, type Job, type Mode, type Page, type Row, type Task } from "./engine"
 import { action, amendOption, guessKind, initial, type Kind, type Source, type Workspace } from "./workspace"
 
 export type Modal =
   | "paths"
+  | "inspect"
+  | "recent"
   | "export"
   | "command"
   | "help"
@@ -19,6 +22,9 @@ interface State {
   manual?: Row
   w: Workspace
   inspector: boolean
+  plotWidth: number
+  review?: { paths: string[]; kind?: Kind }
+  snapshotKey?: string
   publication: boolean
   forcedKind?: Kind
   rail: boolean
@@ -39,7 +45,8 @@ interface State {
 
 export const useApp = create<State>(() => ({
   w: initial,
-  inspector: true,
+  inspector: false,
+  plotWidth: 672,
   publication: false,
   rail: true,
   nav: true,
@@ -77,20 +84,25 @@ export async function initialize() {
 }
 
 export function addFiles(paths: string[], force?: Kind) {
+  if (get().modal === "connection" || !paths.length) return
+  update({ review: { paths, kind: force }, modal: "inspect", error: "" })
+}
+export function confirmFiles(entries: { path: string; kind?: Kind }[]) {
   if (get().modal === "connection") return
   const { w } = get()
   const logs = [...w.logs],
     trees = [...w.trees]
   let log = false
-  for (const path of paths) {
+  for (const { path, kind: force } of entries) {
     if (!path) continue
     const list = (force ?? guessKind(path)) === "trees" ? trees : logs
     if (list === logs) log = true
     const existing = list.findIndex((s) => s.path === path)
     if (existing >= 0) list[existing] = { ...list[existing], enabled: true }
-    else list.push({ path, enabled: true })
+    else
+      list.push({ path, enabled: true, slot: 1 + list.reduce((n, s, i) => Math.max(n, s.slot ?? i + 1), 0) })
   }
-  if (!paths.length) return
+  if (!entries.length) return
   const stay =
     ["Combine", "Monitor", "Demography"].includes(w.screen) ||
     (log && ["Traces", "Estimates", "Distributions", "Diagnostics"].includes(w.screen))
@@ -104,11 +116,17 @@ export function addFiles(paths: string[], force?: Kind) {
     combineKind: w.screen === "Combine" ? (log ? "logs" : "trees") : w.combineKind,
     monitorKind: w.screen === "Monitor" && !log && !logs.length ? "trees" : w.monitorKind,
   })
-  update({ error: "", notice: "", modal: null, inspector: true })
+  update({
+    error: "",
+    notice: "",
+    modal: null,
+    review: undefined,
+    inspector: !["Traces", "Monitor"].includes(screen),
+  })
 }
 export function editSource(kind: Kind, i: number, patch?: Partial<Source>) {
   const { w } = get()
-  const list = [...w[kind]]
+  const list: Source[] = w[kind].map((s, i) => ({ ...s, slot: s.slot ?? i + 1 }))
   if (patch) list[i] = { ...list[i], ...patch }
   else list.splice(i, 1)
   const selected =
@@ -148,6 +166,7 @@ export function stop(clear = true) {
 }
 export async function retireSession() {
   stop()
+  await retireColumnReads()
   await serial
   await engine.idle()
 }
@@ -158,6 +177,18 @@ export async function readPage(index: number, id = get().job?.id) {
   update({ reading: true })
   try {
     const result = await engine.page(id, index)
+    if (get().w.screen === "Traces" && !get().manual && !get().publication && index === 0) {
+      if (!Array.isArray(result.data))
+        throw Error("Trace page exceeds the display budget. Select fewer chains or use a narrower plot.")
+      const count = result.pages
+      for (let page = 1; page < count; page++) {
+        if (request !== pageToken || id !== get().job?.id) return
+        const next = await engine.page(id, page)
+        if (!Array.isArray(next.data) || next.pages !== count) throw Error("Unexpected trace page")
+        result.data.push(...next.data)
+      }
+      result.pages = 1
+    }
     if (request === pageToken && id === get().job?.id) update({ result, page: index })
   } catch (e) {
     if (request === pageToken) failure(e)
@@ -179,10 +210,14 @@ function nextTick(ms: number) {
 export function run(
   task: Task,
   mode: Mode = "preview",
-  variant?: "render" | { id: number; output: string; generation: number },
+  variant?:
+    | "render"
+    | { id: number; output: string; generation: number }
+    | { id: number; extras: Record<string, string> },
+  keep = false,
 ) {
   if (get().modal === "connection") return
-  if (!variant || variant === "render") stop(mode !== "export")
+  if (!variant || variant === "render") stop(mode !== "export" && !keep)
   else wake?.()
   const ticket = ++token
   update({ mode, pending: true, paused: false, error: "", notice: "", job: undefined })
@@ -229,9 +264,11 @@ export function run(
       const { id } =
         variant === "render"
           ? await engine.render(task)
-          : variant
-            ? await engine.snapshot(variant.id, variant.output, variant.generation)
-            : await engine.start(task, mode)
+          : variant && "extras" in variant
+            ? await engine.publish(variant.id, task.format, task.output, variant.extras)
+            : variant
+              ? await engine.snapshot(variant.id, variant.output, variant.generation)
+              : await engine.start(task, mode)
       if (ticket !== token) {
         await engine.cancel(id).catch(() => {})
         return

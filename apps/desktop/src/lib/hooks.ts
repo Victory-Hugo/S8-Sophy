@@ -56,7 +56,26 @@ export function useTheme() {
 export function useTask() {
   const w = useApp((s) => s.w)
   const catalog = useApp((s) => s.catalog)
-  return useMemo(() => catalog && makeTask(w, catalog), [w, catalog])
+  const plotWidth = useApp((s) => s.plotWidth)
+  const publication = useApp((s) => s.publication)
+  return useMemo(() => {
+    if (!catalog) return
+    const task = makeTask(w, catalog)
+    if (w.screen === "Traces" && !publication) {
+      task.columns = w.selected.slice(0, 1)
+      task.options.workspace = "true"
+      delete task.options.tag
+      // Bound total chart points even when many chains are visible. Only
+      // drawing resolution changes; summary statistics use the complete data.
+      task.options["preview-width"] = String(
+        Math.max(
+          4,
+          Math.min(2048, Math.round(plotWidth), Math.floor(45000 / Math.max(1, task.inputs.length))),
+        ),
+      )
+    }
+    return task
+  }, [w, catalog, plotWidth, publication])
 }
 export function usePreview() {
   const task = useTask()
@@ -73,15 +92,28 @@ export function usePreview() {
     (task.inputs.length || task.options.services === "true") &&
     (action(w) !== "trace" || w.selected.length)
   const key = manual ? JSON.stringify(manual) : ready ? JSON.stringify(task) : ""
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Changes are coalesced before dispatch, including slider drags.
     if (get().modal === "connection" || (get().modal === "export" && get().mode === "export")) return
-    stop()
-    if (!key) return
+    if (!key) {
+      stop()
+      update({ snapshotKey: undefined })
+      return
+    }
     const next: Task = JSON.parse(key)
+    const stable = JSON.stringify([
+      watch,
+      render,
+      reload,
+      get().host,
+      { ...next, options: { ...next.options, "preview-width": undefined } },
+    ])
+    const keep = !!(next.options?.workspace && get().result && get().snapshotKey === stable)
+    stop(!keep)
+    update({ snapshotKey: stable, pending: true, notice: "" })
     const timer = setTimeout(() => {
       if (get().mode !== "export" && get().modal !== "connection") {
-        run(next, watch ? "watch" : "preview", render ? "render" : undefined)
+        run(next, watch ? "watch" : "preview", render ? "render" : undefined, keep)
       }
     }, 230)
     return () => clearTimeout(timer)
@@ -151,6 +183,7 @@ export function useColumns(search: string, offset: number, autoSelect = true) {
   return {
     token,
     status,
+    indexes: page?.indexes,
     names: page?.names ?? noNames,
     total: page?.total ?? 0,
     delphy: page?.delphy ?? false,

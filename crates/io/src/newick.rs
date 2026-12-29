@@ -565,6 +565,19 @@ impl Decoder {
             f(decode::<true, true>(rec, taxa, |_, _, _| Ok(()))?)
         })
     }
+    /// Validate complete trees without building nodes, and distinguish an
+    /// explicit MCMC state from the ordinal of an anonymous Newick tree.
+    pub fn push_states(
+        &mut self,
+        bytes: &[u8],
+        mut f: impl FnMut(Option<i128>) -> Result<()>,
+    ) -> Result<()> {
+        self.records(bytes, |rec, taxa| {
+            let state = rec.explicit_state.then_some(rec.state);
+            decode::<false, false>(rec, taxa, |_, _, _| Ok(()))?;
+            f(state)
+        })
+    }
     /// The monitor must not turn an anonymous tree index into an MCMC
     /// state when joining logs and trees.
     pub fn push_identified(

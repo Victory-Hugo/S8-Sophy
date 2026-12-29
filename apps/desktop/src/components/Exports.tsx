@@ -41,6 +41,9 @@ export function ExportDialog() {
       ? { id: job.id, generation: result.data.generation }
       : undefined,
   )
+  const [pinned] = useState(() =>
+    task.options.workspace === "true" && job?.status === "ready" && !get().publication ? job.id : undefined,
+  )
   const [format, setFormat] = useState<Task["format"]>(task.action === "combine" ? "native" : "json")
   const [output, setOutput] = useState("")
   const [preview, setPreview] = useState(false)
@@ -53,7 +56,8 @@ export function ExportDialog() {
   const monitor = task.action === "monitor"
   const current = !!frame && monitor
   const progress = job?.progress
-  const invalid = (current && started) || (!output && (current || Object.keys(paths).length === 0))
+  const invalid =
+    ((current || pinned != null) && started) || (!output && (current || Object.keys(paths).length === 0))
   function submit() {
     const tx: Task = { ...task, format, output: output || null, options: { ...task.options, ...paths } }
     if (combine && preview) tx.options.preview = "true"
@@ -61,12 +65,13 @@ export function ExportDialog() {
     setStarted(true)
     if (current) {
       run(tx, "export", { ...frame, output })
-    } else run(tx, "export")
+    } else if (pinned != null) run(tx, "export", { id: pinned, extras: paths })
+    else run(tx, "export")
   }
   function finish() {
     if (exporting) return
     close()
-    if (started && (monitor || !get().result || (get().result?.pages ?? 0) > 1)) retry()
+    if (started && (pinned != null || monitor || !get().result || (get().result?.pages ?? 0) > 1)) retry()
   }
   return (
     <Dialog
@@ -103,6 +108,13 @@ export function ExportDialog() {
           </div>
         ) : (
           <div className="output-list">
+            {pinned != null && (
+              <p className="hint">
+                {started
+                  ? "Close to refresh this snapshot before retrying."
+                  : "JSON saves the exact trace snapshot. Figures and other formats require unchanged inputs."}
+              </p>
+            )}
             {current && (
               <p className="hint">
                 {started

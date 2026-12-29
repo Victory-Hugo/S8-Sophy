@@ -10,8 +10,14 @@ const burn = z.union([
   z.strictObject({ samples: z.int().nonnegative() }),
   z.strictObject({ states: anchor }),
 ])
-const source = z.strictObject({ path: z.string().min(1), enabled: z.boolean(), burnin: burn.optional() })
+const source = z.strictObject({
+  slot: z.int().positive().optional(),
+  path: z.string().min(1),
+  enabled: z.boolean(),
+  burnin: burn.optional(),
+})
 const workspace = z.strictObject({
+  detail: z.boolean().optional(),
   version: z.literal(1),
   name: z.string(),
   screen: z.enum(screens),
@@ -73,6 +79,8 @@ export function openProject(
     }
   }
   for (const sources of [w.logs, w.trees]) {
+    const assigned = sources.map((s, i) => s.slot ?? i + 1)
+    if (new Set(assigned).size !== assigned.length) throw Error("Duplicate chain ID")
     if (new Set(sources.map((s) => s.path)).size !== sources.length) throw Error("Duplicate project input")
   }
   return { w, layout: result.data.layout }
