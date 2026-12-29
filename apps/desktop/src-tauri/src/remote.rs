@@ -115,6 +115,22 @@ fn system_ssh() -> Command {
     }
 }
 
+// Like a user's normal OpenSSH configuration, a -F file may contain commands.
+// Its only source is the environment of the locally launched desktop process.
+// Never accept this path from a project, a webview or a remote request.
+fn local_config(ssh: &mut Command, path: Option<&std::ffi::OsStr>) -> Result<()> {
+    if let Some(path) = path {
+        let file = std::path::Path::new(path);
+        ensure!(
+            file.is_absolute() && file.is_file(),
+            "SOPHY_SSH_CONFIG must be an absolute path to a trusted OpenSSH configuration file."
+        );
+        ssh.arg("-F").arg(file);
+    }
+    ssh.env_remove("SOPHY_SSH_CONFIG");
+    Ok(())
+}
+
 fn configure(ssh: &mut Command, host: &str, executable: &str) -> Result<()> {
     let host = destination(host)?;
     let command = worker_command(executable)?;
@@ -348,7 +364,9 @@ pub struct Remote {
 
 impl Remote {
     pub fn connect(host: &str, executable: &str) -> Result<Self> {
-        Self::start(system_ssh(), host, executable)
+        let mut ssh = system_ssh();
+        local_config(&mut ssh, std::env::var_os("SOPHY_SSH_CONFIG").as_deref())?;
+        Self::start(ssh, host, executable)
     }
 
     fn start(mut ssh: Command, host: &str, executable: &str) -> Result<Self> {
@@ -472,6 +490,39 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Cursor;
+
+    #[test]
+    fn explicit_local_config_is_absolute_and_preserves_fixed_options() -> Result<()> {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let path = manifest.join("Cargo.toml");
+        let mut command = Command::new("ssh");
+        local_config(&mut command, None)?;
+        assert_eq!(command.get_args().len(), 0);
+        for invalid in [
+            std::path::Path::new(""),
+            std::path::Path::new("Cargo.toml"),
+            manifest,
+            &manifest.join("nonexistent-config"),
+        ] {
+            let err = local_config(&mut command, Some(invalid.as_os_str())).unwrap_err();
+            assert!(!err.to_string().contains("nonexistent-config"));
+            assert_eq!(command.get_args().len(), 0);
+        }
+        local_config(&mut command, Some(path.as_os_str()))?;
+        configure(&mut command, "isolated", "sophy")?;
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args[0], "-F");
+        assert_eq!(args[1], path);
+        assert!(args.iter().any(|x| *x == "StrictHostKeyChecking=yes"));
+        assert!(args.iter().any(|x| *x == "BatchMode=yes"));
+        assert!(args.iter().any(|x| *x == "ClearAllForwardings=yes"));
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name == "SOPHY_SSH_CONFIG" && value.is_none())
+        );
+        Ok(())
+    }
 
     #[test]
     fn destination_never_accepts_options_or_shell_text() -> Result<()> {
