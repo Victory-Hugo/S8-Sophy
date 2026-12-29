@@ -2,7 +2,15 @@
 //! Never turn a path after "--" into an option or invoke an external program.
 use std::ffi::OsString;
 pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
-    let Some(action) = raw.get(1).and_then(|x| x.to_str()) else {
+    let mut at = 1;
+    while let Some(option) = raw.get(at).and_then(|v| v.to_str()) {
+        match option {
+            "--color" => at += 2,
+            s if s.starts_with("--color=") => at += 1,
+            _ => break,
+        }
+    }
+    let Some(action) = raw.get(at).and_then(|x| x.to_str()) else {
         return raw;
     };
     let mut mode = "";
@@ -109,4 +117,27 @@ pub fn normalize(raw: Vec<OsString>) -> Vec<OsString> {
         out.push(format!("--{name}").into());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn global_options_and_verbatim_paths() {
+        for prefix in [
+            vec!["sophy"],
+            vec!["sophy", "--color", "never"],
+            vec!["sophy", "--color=auto"],
+        ] {
+            let raw = prefix
+                .into_iter()
+                .chain(["combine", "--compat", "beastx", "-n", "--", "-n"])
+                .map(OsString::from)
+                .collect();
+            let rewritten = normalize(raw);
+            assert_eq!(rewritten[rewritten.len() - 3], "--renumber");
+            assert_eq!(rewritten.last().unwrap(), "-n");
+        }
+    }
 }

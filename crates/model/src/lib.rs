@@ -1,8 +1,10 @@
 //! Stable service boundary. No terminal, process arguments or runtime dependency.
 mod budget;
+mod size;
 use anyhow::{Result, bail, ensure};
 pub use budget::{Reservation, TempBudget};
 use serde::{Deserialize, Serialize};
+pub use size::parse_bytes;
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},

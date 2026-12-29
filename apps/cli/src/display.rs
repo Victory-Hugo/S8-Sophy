@@ -31,7 +31,7 @@ pub fn styled() -> bool {
     COLOR.get().copied().unwrap_or(false)
 }
 pub fn choice() -> clap::ColorChoice {
-    if styled() && std::io::stdout().is_terminal() {
+    if styled() && std::io::stdout().is_terminal() && std::io::stderr().is_terminal() {
         clap::ColorChoice::Always
     } else {
         clap::ColorChoice::Never
@@ -81,8 +81,8 @@ pub fn help(key: &str) -> &'static str {
         "config" => "Read a versioned JSON request",
         "save-config" => "Save the resolved request to a new file",
         "threads" => "Maximum parallel workers",
-        "memory-limit" => "Working memory in bytes",
-        "temp-limit" => "Maximum temporary bytes",
+        "memory-limit" => "Working memory in bytes or e.g. 1GiB",
+        "temp-limit" => "Temporary space in bytes or e.g. 16GiB",
         "temp-dir" => "Directory for temporary data",
         "burnin-percent" => "Discard a percentage of each chain (0–100)",
         "burnin-samples" => "Discard N records at the start of each chain",
@@ -170,7 +170,7 @@ fn summary(r: &Request, rows: &[Value], out: &mut dyn Write) -> io::Result<()> {
                 out,
                 "  {mark} {:21} {:>6}   {:>8.2}% {:>10} {:>10}{gauge}",
                 clean(&label),
-                row["count"],
+                row["count"].to_string(),
                 support * 100.,
                 num(&row["mean"]),
                 num(&row["ca"])
@@ -178,10 +178,7 @@ fn summary(r: &Request, rows: &[Value], out: &mut dyn Write) -> io::Result<()> {
         } else {
             let chain = &row["chain"];
             let id = chain.as_u64().unwrap_or(0) as usize;
-            let cname = color(
-                &format!("{:>4}", chain),
-                ["95", "96", "94", "92"][(id + 3) % 4],
-            );
+            let cname = color(&format!("{id:>4}"), ["95", "96", "94", "92"][(id + 3) % 4]);
             let column = clean(row["column"].as_str().unwrap_or("—"));
             let ess = &row["ess"];
             let tag = if ess.as_f64().is_some_and(|n| n < 100.) {
@@ -193,7 +190,7 @@ fn summary(r: &Request, rows: &[Value], out: &mut dyn Write) -> io::Result<()> {
                 writeln!(
                     out,
                     "  {cname}   {column:16} {:>6} {:>12} {:>12} {}",
-                    row["count"],
+                    row["count"].to_string(),
                     num(&row["mean"]),
                     num(&row["median"]),
                     color(&format!("{:>10}", num(ess)), tag)

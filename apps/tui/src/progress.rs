@@ -16,10 +16,12 @@ pub fn unit(stage: &str) -> &'static str {
         | "Score candidate trees"
         | "Index rooted splits"
         | "Collect target clade attributes" => "trees",
-        "read rows" => "rows",
+        "read rows" | "index trace rows" => "rows",
+        "trace columns" => "columns",
+        "Read selected tree" => "trees",
         "index records" | "combine records" => "records",
-        "reading" | "complete" | "read traces" | "indexing" | "combining"
-        | "Index tree records" => "files",
+        "complete" => "task",
+        "reading" | "read traces" | "indexing" | "combining" | "Index tree records" => "files",
         "monitor" => "frames",
         "staging" => "bytes",
         _ => "items",

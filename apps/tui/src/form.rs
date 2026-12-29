@@ -48,8 +48,16 @@ pub const COMMON: &[Spec] = &[
         "Destination for x. Existing files cannot be replaced.",
     ),
     Spec::new("threads", "N", "Maximum worker threads, 1..1024."),
-    Spec::new("memory-limit", "BYTES", "Working memory budget in bytes."),
-    Spec::new("temp-limit", "BYTES", "Maximum temporary storage in bytes."),
+    Spec::new(
+        "memory-limit",
+        "BYTES",
+        "Working memory budget in bytes or MiB/GiB.",
+    ),
+    Spec::new(
+        "temp-limit",
+        "BYTES",
+        "Maximum temporary storage in bytes or MiB/GiB.",
+    ),
     Spec::new("temp-dir", "PATH", "Directory for temporary files."),
 ];
 pub const AUX: &[&str] = &[
@@ -150,8 +158,8 @@ pub fn set(r: &mut Request, key: &str, s: &str) -> Result<()> {
             m.threads = s.parse()?;
             ensure!((1..=1024).contains(&m.threads), "threads outside 1..1024")
         }
-        "memory-limit" => m.memory_limit = s.parse()?,
-        "temp-limit" => m.temp_limit = s.parse()?,
+        "memory-limit" => m.memory_limit = sophy_model::parse_bytes(s)?,
+        "temp-limit" => m.temp_limit = sophy_model::parse_bytes(s)?,
         "temp-dir" => m.temp_dir = s.into(),
         "output" => m.output = (!s.is_empty()).then(|| PathBuf::from(s)),
         _ => {

@@ -90,7 +90,9 @@ impl Reporter {
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break "interrupted",
+                    Err(RecvTimeoutError::Disconnected) => {
+                        break done.try_recv().unwrap_or("interrupted");
+                    }
                 }
                 if let Ok(status) = done.try_recv() {
                     for p in rx.try_iter() {
@@ -140,18 +142,32 @@ impl Reporter {
                     ""
                 };
                 let reset = if mark.is_empty() { "" } else { "\x1b[0m" };
-                let _ = writeln!(
-                    stderr,
-                    "{mark}{outcome}{reset}  {files} inputs  {}  {:.3}s",
-                    clock(elapsed),
-                    elapsed.as_secs_f64()
-                );
+                let noun = if files == 1 { "input" } else { "inputs" };
+                if interactive && succeeded {
+                    let width = crossterm::terminal::size()
+                        .map_or(80, |s| s.0 as usize)
+                        .saturating_sub(1);
+                    meter.set(Progress {
+                        stage: "complete".into(),
+                        done: 1,
+                        total: Some(1),
+                    });
+                    let _ = writeln!(stderr, "{}", render(&meter, width, color, unicode));
+                } else {
+                    let _ = writeln!(
+                        stderr,
+                        "{mark}{outcome}{reset}  {files} {noun}  {}  {:.3}s",
+                        clock(elapsed),
+                        elapsed.as_secs_f64()
+                    );
+                }
             }
         });
         Some(Self { end, worker })
     }
-    pub fn finish(self, status: &'static str) {
+    pub fn finish(self, context: &mut Context, status: &'static str) {
         let _ = self.end.send(status);
+        context.progress = None;
         let _ = self.worker.join();
     }
 }

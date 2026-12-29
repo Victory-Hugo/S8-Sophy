@@ -162,8 +162,12 @@ fn start() -> Result<()> {
     set!("format", format);
     set!("thin", thin);
     set!("threads", threads);
-    set!("memory-limit", memory_limit);
-    set!("temp-limit", temp_limit);
+    if let Some(v) = arg("memory-limit") {
+        r.memory_limit = parse_bytes(v).context("invalid request for --memory-limit")?;
+    }
+    if let Some(v) = arg("temp-limit") {
+        r.temp_limit = parse_bytes(v).context("invalid request for --temp-limit")?;
+    }
     set!("temp-dir", temp_dir);
     if let Some(x) = arg("output") {
         r.output = Some(x.into())
@@ -234,13 +238,14 @@ fn start() -> Result<()> {
         sophy_service::run_with_input(&r, &c, &mut source, &mut out)
     };
     if let Some(rep) = reporter {
-        rep.finish(if task.is_ok() {
+        let status = if task.is_ok() {
             "complete"
         } else if c.check().is_err() {
             "cancelled"
         } else {
             "failed"
-        })
+        };
+        rep.finish(&mut c, status)
     }
     if let Err(err) = task {
         if r.output.is_none() {
