@@ -371,3 +371,93 @@ fn tracer_joint_diagonal_uses_release_normalization() -> Result<()> {
     }
     Ok(())
 }
+
+fn exported_svg(r: &mut Request, dir: &Path, name: &str) -> Result<(Value, String)> {
+    let p = dir.join(format!("{name}.svg"));
+    set(r, "svg", p.to_str().unwrap());
+    let result = run(r)?;
+    Ok((result, read_to_string(p)?))
+}
+
+#[test]
+fn vector_layout_reserves_the_actual_ink_extent() -> Result<()> {
+    use svg2pdf::usvg;
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["alpha", "beta"])?;
+    let wide = "W".repeat(84);
+    let mut opts = usvg::Options::default();
+    opts.fontdb_mut()
+        .load_font_data(include_bytes!("../assets/NotoSans-Regular.ttf").to_vec());
+    fn text_boxes(group: &usvg::Group, size: usvg::Size) {
+        for node in group.children() {
+            if let usvg::Node::Group(sub) = node {
+                text_boxes(sub, size);
+            } else if let usvg::Node::Text(_) = node {
+                let b = node.abs_bounding_box();
+                assert!(
+                    b.left() >= 0.
+                        && b.top() >= 0.
+                        && b.right() <= size.width()
+                        && b.bottom() <= size.height(),
+                    "out of page: {b:?} on {size:?}"
+                );
+            }
+        }
+    }
+    for (name, legend) in [("trace", "right"), ("scatter", "none"), ("box", "left")] {
+        set(&mut r, "title", &wide);
+        set(&mut r, "rename", &format!("alpha={wide},beta=Z{wide}"));
+        set(&mut r, "legend", legend);
+        set(&mut r, "panel", name);
+        let (_, svg) = exported_svg(&mut r, dir.path(), name)?;
+        let tree = usvg::Tree::from_str(&svg, &opts)?;
+        text_boxes(tree.root(), tree.size());
+        if legend == "left" {
+            assert!(!svg.contains("rotate(-90,23,"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn isolated_and_offscreen_samples_are_not_blank() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["alpha"])?;
+    set(&mut r, "panel", "trace");
+    r.burnin = Some(Burnin::Samples(79));
+    let (single, svg) = exported_svg(&mut r, dir.path(), "singleton")?;
+    assert_eq!(single[0]["count"], 1);
+    assert!(svg.contains("<circle "));
+    write(
+        &r.inputs[0],
+        "state\talpha\n0\t1.0\n1\t2.0\n2\tNA\n3\t4.0\n4\tNA\n5\t6.0\n",
+    )?;
+    r.burnin = Some(Burnin::Samples(0));
+    let (full, svg) = exported_svg(&mut r, dir.path(), "gaps")?;
+    assert_eq!(svg.matches("<circle ").count(), 2);
+    set(&mut r, "x-range", "0.3..0.7");
+    let (part, svg) = exported_svg(&mut r, dir.path(), "crossing")?;
+    assert!(!svg.contains("No finite observations"));
+    assert_eq!(full, part);
+    set(&mut r, "x-range", "30..50");
+    let (outside, svg) = exported_svg(&mut r, dir.path(), "outside")?;
+    assert!(svg.contains("No finite observations"));
+    assert_eq!(outside, full);
+    Ok(())
+}
+
+#[test]
+fn narrow_axis_has_distinct_tick_text() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["alpha"])?;
+    set(&mut r, "panel", "trace");
+    set(&mut r, "y-range", "1000000000..1000000001");
+    let (_, svg) = exported_svg(&mut r, dir.path(), "precision")?;
+    let ticks: std::collections::BTreeSet<_> = svg
+        .split("<text ")
+        .filter(|v| v.contains("text-anchor=\"end\""))
+        .map(|v| v.split_once('>').unwrap().1.split('<').next().unwrap())
+        .collect();
+    assert_eq!(ticks.len(), 6);
+    Ok(())
+}
