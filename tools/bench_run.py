@@ -74,7 +74,11 @@ class Bench:
                 flags=['--burnin-percent','10'] if mode=='beast2' else ['--burnin-states','100000000']
                 return [self.exe,w,*common,*flags,'--format','json','--timings',*paths,'-o',target]
             if w=='annotate':
-                return [self.exe,'annotate',*common,'--burnin-percent','10','--topology','mcc',
+                # FX's default keeps all tree objects, and reports exit 0 even
+                # on heap exhaustion. Use each tool's exact streaming mode for
+                # this pair, preserving the frozen file, burn-in and traits.
+                return [self.exe,'annotate',*common,*([] if x else ['--low-memory']),
+                        '--burnin-percent','10','--topology','mcc',
                         '--heights','mean','--limit-frequency','0','--format','native','--nexus-header',
                         *paths,'-o',target]
             return [self.exe,'combine',*common,'--burnin-percent','10','--renumber',
@@ -92,7 +96,7 @@ class Bench:
             flags=['dr.app.tools.treeannotator.TreeAnnotator','-threads',str(self.threads),
                    '-type','mcc','-heights','mean','-burninTrees','1000','-limitFrequency','0',
                    '-nexusHeader'] if x else ['beastfx.app.treeannotator.TreeAnnotator',
-                   '-topology','MCC','-height','mean','-burnin','10','-limit','0']
+                   '-topology','MCC','-height','mean','-burnin','10','-limit','0','-lowMem','true']
             return [*j,*flags,*paths,target]
         if x:
             return [*j,'dr.app.tools.logcombiner.LogCombiner','-burninPercent','10','-renumber',
@@ -108,6 +112,12 @@ class Bench:
             if side=='reference' and spec['workload']=='analyse':
                 target=folder/'reference.out'
             info=run(cmd,folder/side,paths=paths,cache=cache,temp=temp,env=self.env)
+        if side=='reference' and spec['workload']=='annotate':
+            stderr=(folder/'reference.err').read_text(errors='replace').lower()
+            if 'out of memory' in stderr or 'outofmemoryerror' in stderr:
+                info['reported_failure']='reference exhausted memory'
+            elif not target.is_file() or not target.stat().st_size:
+                info['reported_failure']='reference returned no annotated tree'
         if target.exists():
             info['result']=dict(path=str(target),bytes=target.stat().st_size,sha256=sha(target))
         info['seconds']=info['wall_s']
@@ -131,6 +141,7 @@ class Bench:
 def pilots(exe,out,classes,cases):
     with lock():
         b=Bench(exe,out,classes,len(os.sched_getaffinity(0)))
+        failed=[]
         for case in cases:
             folder=b.out/case
             folder.mkdir()
@@ -140,11 +151,17 @@ def pilots(exe,out,classes,cases):
             pair={}
             for side in order:
                 pair[side]=b.measure(case,paths,folder,side)
-            if len(pair)==2 and all(p.exists() for r,p in pair.values()):
+            if any(r.get('reported_failure') or r['exit'] or not p.is_file() or not p.stat().st_size for r,p in pair.values()):
+                failed.append(case)
+                save(folder/'comparison.json',dict(status='FAIL',error='child failed or output missing'))
+                print(case,'FAIL',flush=True)
+                continue
+            if len(pair)==2:
                 try:
                     differences=annotation(pair['reference'][1],pair['sophy'][1])
                 except Exception as e:
                     differences=dict(status='FAIL',error=str(e))
+                if differences['status']!='PASS':failed.append(case)
                 save(folder/'comparison.json',differences)
                 print(case,differences['status'],differences.get('mismatches'),flush=True)
             if spec['workload'].startswith('combine'):
@@ -154,6 +171,7 @@ def pilots(exe,out,classes,cases):
                     print(case,'matches prior independently verified bytes',flush=True)
                     path.unlink()
 
+        if failed:raise RuntimeError('Pilot failed: '+', '.join(failed))
 
 if __name__=='__main__':
     import sys

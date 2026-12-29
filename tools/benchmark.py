@@ -31,7 +31,8 @@ def validate_info(result):
     assert result['rss_kib'] and result['rss_kib']>0 and result['seconds']>0
     assert not result['observer_errors'], 'resource observer error'
     assert not result['observed_child_pids'], 'subprocesses require tree-wide measurement'
-    assert result['result']['bytes']>0, 'missing output'
+    assert not result.get('reported_failure'),result.get('reported_failure')
+    assert result.get('result',{}).get('bytes',0)>0,'missing output'
 
 
 class Trials(Bench):
