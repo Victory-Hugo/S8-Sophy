@@ -1,10 +1,12 @@
 //! Streaming rooted Newick and NEXUS. Each decoded tree is an independent,
 //! flat postorder arena. Child indices are smaller than parent indices.
 mod lexer;
+mod packed;
 mod parallel;
 use anyhow::{Context as _, Result, bail, ensure};
 pub(crate) use lexer::StatementLimit;
 use lexer::{Cursor, Statements};
+pub use packed::{PackedNode, PackedTree, visit_packed};
 pub use parallel::{visit_parallel, visit_topologies};
 use sophy_model::{Context, reader};
 use std::{collections::HashMap, io::BufRead, path::Path, sync::Arc};
