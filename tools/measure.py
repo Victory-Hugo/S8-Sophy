@@ -67,7 +67,7 @@ def host():
                 cgroup_cpu_max=(cg()/'cpu.max').read_text().strip(),
                 rustc=command('rustc','-Vv'),cargo=command('cargo','-V'),
                 git=command('git','rev-parse','HEAD'),build='cargo build --release --locked',
-                rustflags=os.environ.get('RUSTFLAGS',''),cargo_lock=sha(Path('Cargo.lock')),
+                rustflags=relative(os.environ.get('RUSTFLAGS','')),cargo_lock=sha(Path('Cargo.lock')),
                 os_release=platform.freedesktop_os_release()['PRETTY_NAME'],
                 filesystem=command('stat','-f','-c','%T', '.'))
 

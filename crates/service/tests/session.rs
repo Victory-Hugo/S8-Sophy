@@ -159,3 +159,33 @@ fn reject_conflicting_options_before_reading_missing_files() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn folder_columns_follow_analysis_order_and_compatibility_extensions() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let empty = d.path().join("empty");
+    let logs = d.path().join("logs");
+    fs::create_dir(&empty)?;
+    fs::create_dir_all(logs.join("a"))?;
+    fs::write(logs.join("a/1.txt"), "state\tfirst\tdelta\n0\t0\t1\n")?;
+    fs::write(logs.join("b.log"), "state\tsecond\n0\t42\n")?;
+    let mut s = Session::new()?;
+    let mut q = json!({"op":"columns","limit":1,"task":{"action":"trace","inputs":[empty,logs]}});
+    assert!(
+        s.call(q.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("--recursive")
+    );
+    q["task"]["options"] = json!({"recursive":"true"});
+    let first = s.call(q.clone())?;
+    assert_eq!(first["names"], json!(["first"]));
+    assert_eq!(first["total"], 2);
+    q["offset"] = json!(1);
+    assert_eq!(s.call(q.clone())?["names"], json!(["delta"]));
+    q["offset"] = json!(0);
+    q["task"]["compat"] = json!("beastx");
+    q["task"]["options"] = json!({});
+    assert_eq!(s.call(q)?["names"], json!(["second"]));
+    Ok(())
+}

@@ -54,7 +54,7 @@ def one(o,work,tips,draws):
             rec['oracle']=verify(tree,tips,draws)
             assert rec['oracle']['sha256']==digest
             assert rec['oracle']['nodes']==2*tips-1
-            assert rec['oracle']['max_scaled_error']<=1e-10
+            assert max(rec['oracle']['max_scaled_error'].values())<=1e-10
         else:
             assert rec['oracle']['sha256']==digest
         save(folder/'check.json',rec)
@@ -91,7 +91,7 @@ if __name__=='__main__':
     with lock():
         opt.out.mkdir(parents=True,exist_ok=False)
         save(opt.out/'machine.json',dict(**host(),hashes={str(file):sha(file) for file in
-          [opt.exe,opt.generator,Path('tools/fixed_workload.rs'),Path('tools/check_fixed.py'),Path(__file__)]}))
+          [opt.exe,opt.generator,Path('tools/fixed_workload.rs'),Path('tools/check_fixed.py'),Path('tools/fixed_cases.py')]}))
         results=[]
         for tips,n in scales:
             assert tips>3 and n>1 and shutil.disk_usage('scratch').free>tips*n*75+(13<<30)

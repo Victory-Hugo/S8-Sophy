@@ -103,7 +103,16 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str) -> Result<Val
         "column page limit must be 1..=1000"
     );
     ensure!(r.version == 1, "unknown task version");
-    let path = r.inputs.first().context("choose a log first")?;
+    // Use the same ordered expansion and version-specific extensions as the
+    // worker. The first directory can be empty while a later one has logs.
+    let expanded;
+    let path = match r.inputs.first().context("choose a log first")? {
+        first if first.is_dir() => {
+            expanded = sophy_trace::input_paths(r)?;
+            expanded.first().context("no log files found")?
+        }
+        first => first,
+    };
     ensure!(path.is_file(), "choose a regular log file");
     let mut input = sophy_model::reader(path)?;
     let bound = r.memory_limit.min(4 << 20);
