@@ -62,6 +62,8 @@ def fixtures(folder):
     put("reference", [rows[2]])
     put("count", rows*4)
     put("sa", ["((1:0,2:1):4,(3:2,4:2):3)", "((1:0,2:3):2,(3:2,4:2):3)"])
+    put("sa-mix", ["((1:0,2:1):4,(3:2,4:2):3)", "((1:1,2:0):4,(3:2,4:2):3)",
+                   "((1:0,2:3):2,(3:2,4:2):3)"])
     put("traits", [
         f'((1[&s="{s}",b={b},i={i}]:{h},2:{h})[&rate={rate},dis="{label}",vec={{{h}.0,2.1}},bool={b}]:{5-h},(3:2,4:2):3)'
         for h, (s, b, i, rate, label) in enumerate([
@@ -184,6 +186,8 @@ def case_list(files, refs):
     add("FX-SA", "-height mean", "--heights mean", "sa")
     add("FX-SA-CA", "-height CA", "--heights ca", "sa", kind="reject")
     add("FX-NOSA", "-noSA true", "--no-sa", "sa")
+    add("FX-SA-MIX", "-height mean", "--heights mean", "sa-mix")
+    add("FX-NOSA-MIX", "-noSA true -height mean", "--no-sa --heights mean", "sa-mix")
     add("FX-DESCRIPTION", ["-topology","Maximum sum of clade credibilities","-height","Median heights"],
         ["--topology","Maximum sum of clade credibilities","--heights","Median heights"])
     add("FX-DESCRIPTION-MCC", ["-topology","Maximum clade credibility tree","-height","Mean heights"],
