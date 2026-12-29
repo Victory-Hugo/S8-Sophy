@@ -471,6 +471,29 @@ def assets(inv, toolchain):
                package_path=rel(data))
     inv.attach(row, rel(license_file), license_file.read_bytes(), "project-file")
     inv.add(row)
+    kit = ROOT / "specs/ui-kit.sha256"
+    require(sha(kit.read_bytes()) == "26033195149b321d4a9d592de0d7051e624dcf50473175918a09d2ccf88cb9ac",
+            "UI handoff manifest changed")
+    inv.locks[rel(kit)] = {"sha256":sha(kit.read_bytes())}
+    for name in kit.read_text().splitlines():
+        checksum, item = name.split("  ", 1)
+        if item.startswith("ui/"):
+            path = DESKTOP / "src" / item
+        elif item == "NOTICES.md":
+            path = DESKTOP / "src/ui/NOTICES.md"
+        else:
+            continue
+        require(sha(path.read_bytes()) == checksum, "UI handoff differs: " + item)
+        if path.suffix == ".ttf":
+            license_file = path.with_name("OFL.txt")
+            row = info("asset", "Inter " + ("Regular" if "400" in item else "Bold"),
+                       "Sophy UI Kit", "OFL-1.1", rel(kit))
+            row.update(sha256=checksum, roles=["desktop:product"], verification="project-file",
+                       package_path=rel(path),locks=[rel(kit)])
+            inv.attach(row, rel(license_file),license_file.read_bytes(),"project-file")
+            inv.add(row)
+        else:
+            inv.local[rel(path)] = {"sha256":checksum,"name":"Sophy UI Kit","source":rel(kit)}
     sources = DESKTOP / "shadcn-sources.tsv"
     inv.locks[rel(sources)] = {"sha256": sha(sources.read_bytes())}
     license_file = DESKTOP / "SHADCN-LICENSE.md"
