@@ -1,7 +1,7 @@
 //! A plan fixes the retained record order before counting any clades.
 use anyhow::{Context as _, Result, ensure};
 use serde::Serialize;
-use sophy_io::newick::{self, Tree};
+use sophy_io::newick::{self, PackedTree, Tree};
 use sophy_model::{Action, Burnin, Compat, Context, Request};
 use std::path::Path;
 
@@ -23,6 +23,10 @@ pub(crate) struct Chain {
     pub burnin: Burnin,
     pub initial_step: Option<u128>,
     pub step_changes: usize,
+}
+enum Visitor<'a> {
+    Owned(&'a mut dyn FnMut(Source, Tree) -> Result<()>),
+    Packed(&'a mut dyn FnMut(Source, PackedTree<'_>) -> Result<()>),
 }
 pub(crate) struct Plan<'a> {
     pub chains: Vec<Chain>,
@@ -139,15 +143,22 @@ impl<'a> Plan<'a> {
         }
         anyhow::bail!("selected tree is outside the retained sample")
     }
-    pub fn visit(&mut self, stage: &str, f: impl FnMut(Source, Tree) -> Result<()>) -> Result<()> {
-        self.visit_kind(stage, false, f)
+    pub fn visit(
+        &mut self,
+        stage: &str,
+        mut f: impl FnMut(Source, Tree) -> Result<()>,
+    ) -> Result<()> {
+        self.walk(stage, false, Visitor::Owned(&mut f))
     }
-    pub fn visit_kind(
+    pub fn packed(
         &mut self,
         stage: &str,
         attributes: bool,
-        mut f: impl FnMut(Source, Tree) -> Result<()>,
+        mut f: impl FnMut(Source, PackedTree<'_>) -> Result<()>,
     ) -> Result<()> {
+        self.walk(stage, attributes, Visitor::Packed(&mut f))
+    }
+    fn walk(&mut self, stage: &str, attributes: bool, mut visitor: Visitor<'_>) -> Result<()> {
         let mut done = 0;
         self.passes += 1;
         self.ctx.update(stage, 0, Some(self.count as u64))?;
@@ -157,30 +168,27 @@ impl<'a> Plan<'a> {
             let mut eligible = 0usize;
             let mut first = None;
             let mut last = None;
-            let resolve = |index: usize, t: Tree| {
-                if index < start || matches!(chain.burnin,Burnin::States(s) if t.state<s) {
-                    return Ok(());
+            let mut select = |index: usize, state: i128| -> Result<Option<Source>> {
+                if index < start || matches!(chain.burnin,Burnin::States(s) if state<s) {
+                    return Ok(None);
                 }
                 eligible += 1;
                 if !(eligible - 1).is_multiple_of(self.req.thin) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 let source = Source {
                     chain: k,
                     index,
-                    state: t.state,
+                    state,
                 };
                 first.get_or_insert(source);
                 last = Some(source);
-                f(source, t).with_context(|| {
-                    format!("chain {k}, tree {}, state {}", index + 1, source.state)
-                })?;
                 done += 1;
                 if done % 64 == 0 {
                     self.ctx
                         .update(stage, done as u64, Some(self.count as u64))?;
                 }
-                Ok(())
+                Ok(Some(source))
             };
             let threads = if self.req.flag("fixed-topology") {
                 1
@@ -188,10 +196,27 @@ impl<'a> Plan<'a> {
                 self.req.threads.min(chain.total.div_ceil(2).max(1))
             };
             let budget = self.req.memory_limit / 4;
-            let n = if attributes {
-                newick::visit_parallel(p, self.ctx, threads, budget, resolve)
-            } else {
-                newick::visit_topologies(p, self.ctx, threads, budget, resolve)
+            let n = match &mut visitor {
+                Visitor::Owned(f) => {
+                    newick::visit_topologies(p, self.ctx, threads, budget, |index, t| {
+                        if let Some(src) = select(index, t.state)? {
+                            f(src, t).with_context(|| {
+                                format!("chain {k}, tree {}, state {}", index + 1, src.state)
+                            })?;
+                        }
+                        Ok(())
+                    })
+                }
+                Visitor::Packed(f) => {
+                    newick::visit_packed(p, self.ctx, threads, budget, attributes, |index, t| {
+                        if let Some(src) = select(index, t.state)? {
+                            f(src, t).with_context(|| {
+                                format!("chain {k}, tree {}, state {}", index + 1, src.state)
+                            })?;
+                        }
+                        Ok(())
+                    })
+                }
             }
             .with_context(|| format!("read tree chain {k}"))?;
             ensure!(

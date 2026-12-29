@@ -137,51 +137,84 @@ pub(crate) fn collect(
         .then(|| allocate(&partitions[0], cat, target, opt.external));
     let mut mapped = vec![usize::MAX; node_count];
     let mut ca = need_ca.then(|| vec![0.; node_count]);
-    plan.visit_kind("Collect target clade attributes",true,|_,tree| {
-        let layout=matcher.map(cat,target,&tree,opt.fixed)?;
+    plan.packed("Collect target clade attributes", true, |_, tree| {
+        let layout = matcher.map(cat, target, &tree, opt.fixed)?;
         if opt.sampled_ancestors && need_ca {
-            ensure!(!tree.nodes.iter().any(|v|v.children.is_empty() && v.length.abs()<1e-16),
-                "sampled ancestors are incompatible with FX common ancestor heights; choose mean, median, keep or --no-sa");
+            let ancestor = tree
+                .nodes
+                .iter()
+                .enumerate()
+                .any(|(i, v)| tree.children(i).is_empty() && v.length.abs() < 1e-16);
+            ensure!(
+                !ancestor,
+                "FX common ancestor heights exclude sampled ancestors; choose --no-sa or other heights"
+            );
         }
-        if schema.is_none() {schema=Some(Schema::first(&tree)?);}
-        let schema=schema.as_ref().unwrap();
-        mapped.fill(usize::MAX);
-        for (i,&id) in layout.ids.iter().enumerate() {
-            if id==NONE { continue; }
-            let k=positions[id as usize] as usize;
-            mapped[k]=i;
-            if opt.fixed || opt.external {
-                let item=&mut cat.entries[id as usize];
-                item.count+=usize::from(opt.external);
-                item.total_height+=layout.heights[i];
+        if schema.is_none() {
+            schema = Some(Schema::first(&tree)?);
+        }
+        let schema = schema.as_ref().unwrap();
+        if spool.is_some() {
+            mapped.fill(usize::MAX);
+        }
+        for (i, &id) in layout.ids.iter().enumerate() {
+            if id == NONE {
+                continue;
             }
-            if let Some(draws)=&mut direct {
-                draws[k].observe(&tree.nodes[i],layout.heights[i],layout.branch(i),schema,opt)?;
+            let k = positions[id as usize] as usize;
+            if spool.is_some() {
+                mapped[k] = i;
+            }
+            if opt.fixed || opt.external {
+                let item = &mut cat.entries[id as usize];
+                item.count += usize::from(opt.external);
+                item.total_height += layout.heights[i];
+            }
+            if let Some(draws) = &mut direct {
+                draws[k].observe(
+                    tree.node_attrs(i),
+                    tree.edge_attrs(i),
+                    layout.heights[i],
+                    layout.branch(i),
+                    schema,
+                    opt,
+                )?;
             }
         }
         if need_ca || report_all {
-            let lca=Lca::new(&layout);
-            if let Some(sums)=&mut common {
-                let m=lca.all_clades(cat);
-                for (s,&i) in sums.iter_mut().zip(&m) {
-                    *s+=layout.heights[i];
+            let lca = Lca::new(&layout);
+            if let Some(sums) = &mut common {
+                let m = lca.all_clades(cat);
+                for (s, &i) in sums.iter_mut().zip(&m) {
+                    *s += layout.heights[i];
                 }
-                if let Some(ca)=&mut ca {
-                    for (y,&id) in ca.iter_mut().zip(&target.layout.ids) {
-                        *y=layout.heights[m[id as usize]];
+                if let Some(ca) = &mut ca {
+                    for (y, &id) in ca.iter_mut().zip(&target.layout.ids) {
+                        *y = layout.heights[m[id as usize]];
                     }
                 }
-            } else if let Some(ca)=&mut ca {
-                for (y,i) in ca.iter_mut().zip(lca.embed(&target.tree,&target.layout)) {
-                    *y=layout.heights[i];
+            } else if let Some(ca) = &mut ca {
+                for (y, i) in ca.iter_mut().zip(lca.embed(&target.tree, &target.layout)) {
+                    *y = layout.heights[i];
                 }
             }
-            if let (Some(draws),Some(ca))=(&mut direct,&ca) {
-                for (draw,&h) in draws.iter_mut().zip(ca) {draw.observe_ca(h);}
+            if let (Some(draws), Some(ca)) = (&mut direct, &ca) {
+                for (draw, &h) in draws.iter_mut().zip(ca) {
+                    draw.observe_ca(h);
+                }
             }
         }
-        if let Some(spool)=&mut spool {
-            spool.append(&Sample {tree:&tree,layout:&layout,mapped:&mapped,ca:ca.as_deref()},target,opt)?;
+        if let Some(spool) = &mut spool {
+            spool.append(
+                &Sample {
+                    tree: &tree,
+                    layout: &layout,
+                    mapped: &mapped,
+                    ca: ca.as_deref(),
+                },
+                target,
+                opt,
+            )?;
         }
         Ok(())
     })?;

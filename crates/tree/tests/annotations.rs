@@ -425,3 +425,27 @@ fn x_cli_invalid_default_fraction_and_explicit_joint_level() {
     let marginal = row(&r, &["A", "B"]);
     assert!(marginal["attributes"]["loc1_95%_HPD"].is_array());
 }
+
+#[test]
+fn credibility_reports_strict_x_thresholds_and_exact_full_support() {
+    let d = TempDir::new().unwrap();
+    let mut r = fixture(
+        &d,
+        include_str!("../../../tests/fixtures/inputs/all.trees"),
+        Compat::Beastx,
+    );
+    r.options.insert("topology".into(), "mrhipstr".into());
+    let path = d.path().join("overview.json");
+    output(&mut r, "tree-summary", &path);
+    run(&r);
+    let data: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let p = &data["target_credibility"];
+    assert_eq!(p["minimum"], 0.6);
+    assert_eq!(p["median"], 0.6);
+    assert_eq!(p["equal_one"], 1);
+    assert_eq!(
+        p["strictly_above"],
+        json!({"1.0":0,"0.99":1,"0.95":1,"0.5":3})
+    );
+    assert!((data["score"].as_f64().unwrap() - 2. * 0.6f64.ln()).abs() < 1e-12);
+}

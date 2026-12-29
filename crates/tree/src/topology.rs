@@ -207,8 +207,7 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
         let branches = (tree.nodes.len() - cat.names.len()) as f64;
         let score = match method {
             Topology::Mscc => Some(branches),
-            Topology::Mcc | Topology::Hipstr => Some(0.),
-            Topology::Mrhipstr => Some(branches * 1e10),
+            Topology::Mcc | Topology::Hipstr | Topology::Mrhipstr => Some(0.),
             _ => None,
         };
         // Counts are checked again against the observed draws on reduction.
@@ -239,8 +238,9 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
     let mut spill = false;
     let mut first_size = None;
     let mut identical = true;
-    let counted = plan.visit("Count exact clades", |src, t| {
-        let layout = cat.map(&t, true)?;
+    let measure = req.format != sophy_model::Format::Native || req.opt("clade-report").is_some();
+    let counted = plan.packed("Count exact clades", false, |src, t| {
+        let layout = cat.index(&t, true, measure)?;
         root = layout.root();
         // A valid tree cannot repeat a descendant set. Hence equal node
         // counts and no new exact IDs prove equality of every rooted clade.
@@ -317,7 +317,7 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
             } else {
                 let mut chosen = None;
                 plan.visit("Score candidate trees", |src, t| {
-                    let layout = cat.map(&t, false)?;
+                    let layout = cat.index(&t, false, false)?;
                     ensure!(
                         cat.entries.len() == weight.len(),
                         "tree input changed during scoring"
@@ -337,6 +337,18 @@ pub(crate) fn choose(plan: &mut Plan<'_>, cat: &mut Catalog, opt: &mut Settings)
         }
     };
     let layout = cat.map(&tree, false).context("target tree")?;
+    if method == Topology::Mrhipstr {
+        // The majority bonus selects a split. Report the log credibility
+        // of the resulting topology, as the executable does after selection.
+        winning_score = Some(
+            layout
+                .ids
+                .iter()
+                .filter(|&&k| !cat[k].leaf())
+                .map(|&k| cat[k].supports(n).ln())
+                .sum(),
+        );
+    }
     Ok(Target {
         tree,
         layout,
