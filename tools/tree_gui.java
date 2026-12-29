@@ -128,6 +128,10 @@ class TreeGui {
             f.setContentPane(source);f.setBounds(45,480,160,105);f.setVisible(true);return f;
         });
         try{
+            // Wait for X11 to map the draggable source before the physical press.
+            keys.waitForIdle();
+            Toolkit.getDefaultToolkit().sync();
+            keys.delay(300);
             Point[] xy=awt(()->{
                 JTextField target=controls(d,JTextField.class).get(4);
                 Point p=target.getLocationOnScreen();
@@ -140,9 +144,15 @@ class TreeGui {
             for(int i=1;i<=32;i++) keys.mouseMove(x+(xy[1].x-x)*i/32,y+(xy[1].y-y)*i/32);
             Thread.sleep(150);
             keys.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
-            Thread.sleep(350);
-            check(awt(()->controls(d,JTextField.class).get(4).getText().equals(input.getName())),"file drop rejected");
-            log("DROP\t"+input.getName());
+            keys.waitForIdle();
+            for (int i = 0; i < 60; i++) {
+                if (awt(()->controls(d,JTextField.class).get(4).getText().equals(input.getName()))) {
+                    log("DROP\t"+input.getName());
+                    return;
+                }
+                Thread.sleep(50);
+            }
+            throw new AssertionError("file drop rejected");
         }finally{awt(()->{frame.dispose();return null;});}
     }
     static void configureX()throws Exception{

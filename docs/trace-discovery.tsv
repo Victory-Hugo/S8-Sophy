@@ -81,7 +81,7 @@ UP-TRACER-TYPE-INT	tracer	Traces / (I)nt	Tracer 1.7.2 tracer.jar c403ef2b49aee3f
 UP-TRACER-TYPE-CATEGORY	tracer	Traces / (C)at	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame / type buttons	重建 categorical 视图，包括可用统计、分组与时间坐标
 UP-TRACER-TYPE-TIME	tracer	Traces / (T)ime	Tracer 1.7.2 tracer.jar c403ef2b49aee3f7ca614770aa11dd02f1d54ad120777d0135ae4dfc3b08cca2 / tracer.application.TracerFrame / type buttons	重建 time 视图，包括可用统计、分组与时间坐标
 UP-TRACER-FILTER	tracer	Analysis / Find Conditional Posterior Distributions	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterDialog.java:40-109	筛选后全部列同步刷新
-UP-TRACER-FILTER-RANGE	tracer	Conditional / lower and upper bound	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterNumericPanel.java:48-111	数值上下界均包含
+UP-TRACER-FILTER-RANGE	tracer	Conditional / lower and upper bound	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterNumericPanel.java:54-107	数值上下界均包含
 UP-TRACER-FILTER-SET	tracer	Conditional / select categories	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterDiscretePanel.java	用原标签保留集合内记录
 UP-TRACER-FILTER-AND	tracer	Conditional / Apply Filter Changes	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterListPanel.java:213-234	逐行取多条件交集，保留原始索引
 UP-TRACER-FILTER-CLEAR	tracer	Conditional / Remove All Filters	317428c64bd6f59f0dde5456edf5a8824b32f3bc:src/tracer/traces/FilterDialog.java:97-109	恢复烧入后的统计和图形，核对清空前后未过滤结果
