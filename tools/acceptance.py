@@ -136,6 +136,8 @@ def stage_list(a):
     test('host',1800,'host_checks','--exe',CLI,'--out',E/'host')
     test('pty-smoke',600,'pty_smoke',CLI,env=pyte)
     test('pty-live',850,'pty_live',CLI)
+    run('pty-workflow',1150,'/usr/bin/python3','-u','tools/tui_workflow.py',
+        '--exe',CLI,'--out',E/'pty-workflow',env=pyte)
     test('oracles',5750,'oracles','--exe',CLI,'--core',CORE,'--out',ORACLE)
     test('entries',1900,'entry_evidence','--root',ORACLE,'--reports',REPORT,'--negative-controls')
     test('figures',1960,'figure_audit','--exe',CLI,'--out',E/'figures','--oracles',ORACLE)

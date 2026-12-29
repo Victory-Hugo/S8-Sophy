@@ -1,0 +1,3 @@
+package	version	source	sha256	license	purpose
+xterm	390-1ubuntu3	Ubuntu noble amd64	3541b6956d6c4be71db7b66ec91985bd5eb128fb130e806f1c879f9d94a97c72	MIT/X11 and notices in usr/share/doc/xterm/copyright	Test-only real terminal and screenshots
+xbitmaps	1.1.1-2.2	Ubuntu noble all	be00b7ea28e33a6e8342ddc0608dd32d9c255a329b57fb7589c650fecd5fe58c	X11 and notices in usr/share/doc/xbitmaps/copyright	Test-only support files

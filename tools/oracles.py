@@ -79,6 +79,7 @@ def main():
     run('reader','cargo','build','--release','--offline','--locked','-p','sophy-io','--example','audit_inputs')
     run('audit','python3','tools/io_audit.py','--reference','--exe',a.exe,'--out',d/'io-audit')
     run('real','python3','tools/real_check.py','--reference','--exe',a.exe,'--out',d/'real.json')
+    run('additional','python3','tools/additional_outputs.py','--exe',a.exe,'--out',d/'additional.json')
     run('pty','/usr/bin/python3','-X','faulthandler','tools/pty_matrix.py','--fixtures',
         '--trace',d/'trace-replay','--tree',d/'tree-ref','--ess',d/'ess-ref','--io',d/'io',
         '--exe',a.exe,'--core',a.core,'--out',d/'pty')

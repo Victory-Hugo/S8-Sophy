@@ -130,7 +130,7 @@ def upstream(head):
         require(doc['commit']==r['commit']==head and doc['discovery_sha256']==d['discovery_sha256'],r['id'])
     src=read(ORACLE/'upstream-runtime.json')
     require(src['git']==head and src['upstream_lock']==sha(REPORT/'upstream.lock.tsv'),'upstream build')
-    for stage in ('sources','trace','history','replay','tree','ess','io','inventory','decimal','reader','audit','real','pty'):
+    for stage in ('sources','trace','history','replay','tree','ess','io','inventory','decimal','reader','audit','real','additional','pty'):
         process=read(ORACLE/'commands'/(stage+'.json'))
         require(process['commit']==head and process['exit']==0,'oracle stage '+stage)
         ref(process['log'],process['sha256'])
@@ -207,7 +207,18 @@ def real_inputs(head,env):
         require(sum(x['log_count'] for x in d['chains'])==d['merged_rows'] and
                 sum(x['tree_count'] for x in d['chains'])==d['merged_trees'],'real merge')
         require(all(0<=x['max_scaled_error']<=1e-10 for x in d['chains']),'real statistics')
-    return dict(pairs=pairs['source_pairs'],totals=pairs['totals'],groups=groups)
+    additional=read(ORACLE/'additional.json')
+    require(additional['verified'] and not additional['failures']
+            and additional['reference_pairs']==pairs['source_pairs']==11
+            and additional['tools'][CLI.name]==env['cli']['sha256']
+            and additional['additional_pairs']==len(additional['sources'])
+            and all(x['verified'] and x['monitor']['pairing_verified'] for x in additional['sources'].values())
+            and sorted(k for g in additional['groups'] for k in g['sources'])==sorted(additional['sources'])
+            and all(g['verified'] and g['readback'] and g['commit']==head and
+                    g['binary']==env['cli']['sha256'] for g in additional['groups']), 'additional real outputs')
+    return dict(pairs=pairs['source_pairs'],totals=pairs['totals'],groups=groups,
+                extra_pairs=additional['additional_pairs'],extra_totals=additional['totals'],
+                additional=ref(ORACLE/'additional.json'))
 
 
 def terminal():
@@ -220,6 +231,23 @@ def terminal():
         'resize help command raw_toggle restored cutoff_replay paused_file_export'.split()),'terminal controls')
     smoke=(LOGS/'pty-smoke.log').read_text()
     require(all(action+' PTY replay OK' in smoke for action in ('analyse','annotate')),'terminal smoke test')
+    root=E/'pty-workflow'
+    report=read(root/'summary.json')
+    require(report['status']=='PASS' and report['exe']==sha(CLI)
+            and report['driver']==sha(Path('tools/tui_workflow.py')), 'terminal workflow identity')
+    events=0
+    for scenario in ('monitor','paste','trace','manual'):
+        session=report[scenario]
+        require(session['terminal_restored'] and session['tui_exit']==0 and session['events'], 'terminal restoration')
+        for event in session['events']:
+            frame=root/scenario/event['frame']
+            ref(frame,event['sha256'])
+            text=frame.read_text()
+            require(all(s in text for s in event['visible']) and all(s not in text for s in event['absent']),
+                    'terminal screen contents')
+            events+=1
+    require(events>=59,'terminal workflow coverage')
+    data['workflow']=dict(events=events,summary=ref(root/'summary.json'))
     return {k:v for k,v in data.items() if k!='samples_ms'}
 
 
@@ -704,7 +732,7 @@ def bindings(head,report,stages,tests,entries,hosts,parity_rows):
       'IO':'schemas host','COMBINE':'desktop-controls bench','ANALYSE':'figures bench',
       'TRACE':'figures desktop-ice desktop-cases bench','DEMOGRAPHY':'figures desktop-controls',
       'DIAGNOSTICS':'figures desktop-ice','ANNOTATE':'fixed scales bench','TREETRACE':'tree-ess',
-      'MONITOR':'endurance pty-live desktop-live desktop-controls','TUI':'pty-smoke pty-live unpacked',
+      'MONITOR':'endurance pty-live pty-workflow desktop-live desktop-controls','TUI':'pty-smoke pty-live pty-workflow unpacked',
       'TUI-04':'pty-live desktop-scale host','QA-01':'kit licenses-linux '+extras,
       'QA-02':'kit pty-smoke desktop-ice','QA-03':'fuzz-log fuzz-tree','QA-04':'figures schemas',
       'QA-05':'desktop-real','QA-06':'desktop-real','QA-07':'host endurance pty-live desktop-live desktop-scale',
