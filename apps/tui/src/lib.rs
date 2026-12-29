@@ -85,7 +85,6 @@ impl App {
         self.status = "Changed · Enter to run".into();
     }
     fn start(&mut self, export: bool) -> Result<()> {
-        self.invalidate();
         let mut task = self.r.clone();
         if !export {
             task.output = None;
@@ -118,6 +117,9 @@ impl App {
                 task.options.insert("follow".into(), "true".into());
             }
         } else {
+            if let Some(frame) = &self.view.live {
+                task = frame.export_request(&task)?;
+            }
             ensure!(
                 task.output.is_some() || form::AUX.iter().any(|k| task.opt(k).is_some()),
                 "Set output with o or configure an export path first"
@@ -130,8 +132,13 @@ impl App {
             );
         }
         sophy_service::validate(&task)?;
+        self.invalidate();
         self.meter = Default::default();
-        let id = self.worker.start(task, !export);
+        let id = if export {
+            self.worker.export(task)
+        } else {
+            self.worker.start(task, true)
+        };
         self.running = true;
         self.status = format!("Computing · request {id}");
         self.tab = Tab::Results;
@@ -285,7 +292,11 @@ impl App {
                         self.scroll = 0
                     } else {
                         form::set(&mut self.r, field, s)?;
-                        self.invalidate()
+                        if *field == "output" || form::AUX.contains(field) {
+                            self.status = "Destination updated · x to export".into();
+                        } else {
+                            self.invalidate()
+                        }
                     }
                     self.editing = None;
                 }

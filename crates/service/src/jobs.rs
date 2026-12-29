@@ -198,6 +198,7 @@ struct Work {
     r: Request,
     c: Context,
     watch: bool,
+    export: bool,
 }
 type Slot<T> = Arc<Mutex<Option<T>>>;
 pub struct Worker {
@@ -219,7 +220,14 @@ impl Worker {
             .name("sophy-worker".into())
             .spawn(move || {
                 while rx.recv().is_ok() {
-                    let Some(Work { id, r, c, watch }) = jobs.lock().unwrap().take() else {
+                    let Some(Work {
+                        id,
+                        r,
+                        c,
+                        watch,
+                        export,
+                    }) = jobs.lock().unwrap().take()
+                    else {
                         continue;
                     };
                     let started = Instant::now();
@@ -232,47 +240,58 @@ impl Worker {
                             });
                         }
                     };
-                    let status =
-                        std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-                            if r.action == Action::Monitor && watch {
-                                let mut mon = Monitor::new(&r)?;
-                                loop {
-                                    let tick = Instant::now();
-                                    if let Some(frame) = mon.poll(&c)? {
-                                        let end = mon.frames == Some(frame.generation);
-                                        publish(Ok(Product::Live(frame)), tick.elapsed());
-                                        if end {
-                                            break;
-                                        }
+                    let status = std::panic::catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+                        if export {
+                            ensure!(
+                                r.output.is_some()
+                                    || super::AUX_OUTPUTS.iter().any(|name| r.opt(name).is_some()),
+                                "export needs a destination"
+                            );
+                            // Auxiliary-only exports don't need a second, unrequested
+                            // local copy of all primary rows for the workspace.
+                            run(&r, &c, &mut io::sink())?;
+                            publish(Ok(Product::Written), started.elapsed());
+                        } else if r.action == Action::Monitor && watch {
+                            let mut mon = Monitor::new(&r)?;
+                            loop {
+                                let tick = Instant::now();
+                                if let Some(frame) = mon.poll(&c)? {
+                                    let end = mon.frames == Some(frame.generation);
+                                    publish(Ok(Product::Live(frame)), tick.elapsed());
+                                    if end {
+                                        break;
                                     }
-                                    let deadline = Instant::now() + mon.interval;
-                                    while Instant::now() < deadline {
-                                        c.check()?;
-                                        thread::sleep(Duration::from_millis(15).min(
+                                }
+                                let deadline = Instant::now() + mon.interval;
+                                while Instant::now() < deadline {
+                                    c.check()?;
+                                    thread::sleep(
+                                        Duration::from_millis(15).min(
                                             deadline.saturating_duration_since(Instant::now()),
-                                        ))
-                                    }
+                                        ),
+                                    )
                                 }
-                            } else {
-                                let mut pages = Pages::new(&r);
-                                run(&r, &c, &mut pages)?;
-                                if r.output.is_none()
-                                    && r.format == sophy_model::Format::Json
-                                    && r.action != Action::Combine
-                                {
-                                    pages.index_rows(&c)?;
-                                }
-                                publish(
-                                    Ok(if r.output.is_some() {
-                                        Product::Written
-                                    } else {
-                                        Product::Result(pages)
-                                    }),
-                                    started.elapsed(),
-                                );
                             }
-                            Ok(())
-                        }));
+                        } else {
+                            let mut pages = Pages::new(&r);
+                            run(&r, &c, &mut pages)?;
+                            if r.output.is_none()
+                                && r.format == sophy_model::Format::Json
+                                && r.action != Action::Combine
+                            {
+                                pages.index_rows(&c)?;
+                            }
+                            publish(
+                                Ok(if r.output.is_some() {
+                                    Product::Written
+                                } else {
+                                    Product::Result(pages)
+                                }),
+                                started.elapsed(),
+                            );
+                        }
+                        Ok(())
+                    }));
                     match status {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => publish(Err(e), started.elapsed()),
@@ -301,6 +320,13 @@ impl Worker {
         self.id += 1;
     }
     pub fn start(&mut self, r: Request, watch: bool) -> u64 {
+        self.schedule(r, watch, false)
+    }
+    /// Run an explicit file export. The client can choose auxiliary outputs alone.
+    pub fn export(&mut self, r: Request) -> u64 {
+        self.schedule(r, false, true)
+    }
+    fn schedule(&mut self, r: Request, watch: bool, export: bool) -> u64 {
         self.cancel();
         let (tx, rx) = mpsc::sync_channel(8);
         self.events = Some(rx);
@@ -313,6 +339,7 @@ impl Worker {
             r,
             c: self.active.clone(),
             watch,
+            export,
         });
         let _ = self.wake.as_ref().unwrap().try_send(());
         self.id

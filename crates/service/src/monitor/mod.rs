@@ -252,6 +252,16 @@ pub struct Frame {
     pub cutoffs: Vec<Cutoff>,
 }
 impl Frame {
+    /// Snapshot the boundaries that were actually shown, even if the source
+    /// grows while the user edits a destination or the request is queued.
+    pub fn export_request(&self, r: &Request) -> Result<Request> {
+        let mut saved = self.replay(r)?;
+        saved.output.clone_from(&r.output);
+        if let Some(path) = r.opt("snapshot-config") {
+            saved.options.insert("snapshot-config".into(), path.into());
+        }
+        Ok(saved)
+    }
     pub fn replay(&self, r: &Request) -> Result<Request> {
         ensure!(
             self.chains.iter().all(|ch| ch["error"].is_null()),

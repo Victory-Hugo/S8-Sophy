@@ -88,6 +88,20 @@ def run(root):
             prefix=logs[j].read_bytes()[:offline['cutoffs'][j]['log']['bytes']]
             assert len(prefix.splitlines())-1==c['complete']
             assert c['retained']==c['complete']-7 and c['first']==7000
+        # Force every file past the displayed boundary. Editing just a destination
+        # cannot invalidate a paused selection or implicitly jump to a newer frame.
+        for j,file in enumerate(logs):
+            with file.open('a') as f:
+                add(f,written[0],j)
+        selected=root/'displayed.jsonl'
+        key(b'o','output ›')
+        key(str(selected).encode()+b'\r','Destination')
+        key(b'x','Exported ·')
+        exported=json.loads(selected.read_text())
+        assert exported['parameters']==offline['parameters']
+        assert exported['cutoffs']==offline['cutoffs']
+        assert all(logs[j].stat().st_size>v['log']['bytes'] for j,v in enumerate(exported['cutoffs']))
+        key(b'r','Watching')
         key(b'\x1b','Cancelled')
         os.write(m,b'q')
         p.wait(timeout=5)
@@ -96,7 +110,7 @@ def run(root):
         result=dict(terminal=[cols,rows],n=len(times),initial_rows_per_chain=count,chains=len(logs),appended=written[0]-count,
            median_ms=statistics.median(times),p95_ms=sorted(times)[math.ceil(len(times)*.95)-1],worst_ms=max(times),
            frames=int(live[1]),last_compute_ms=float(live[2]),ssh_overhead=None,samples_ms=times,
-           resize=True,restored=True,cutoff_replay=True)
+           resize=True,restored=True,cutoff_replay=True,paused_file_export=True)
         print(json.dumps(result),flush=True)
         assert result['p95_ms']<=100
     finally:

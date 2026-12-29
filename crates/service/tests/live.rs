@@ -1,0 +1,237 @@
+use anyhow::Result;
+use serde_json::{Value, json};
+use sophy_model::{Action, Burnin, Context, Request};
+use sophy_service::{
+    monitor::{Monitor, envelope},
+    run,
+};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+};
+
+fn put(path: &Path, bytes: &[u8]) -> Result<()> {
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)?
+        .write_all(bytes)?;
+    Ok(())
+}
+
+#[test]
+fn replay_after_append_preserves_both_displayed_boundaries() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let log = tmp.path().join("now.log");
+    let tree = tmp.path().join("now.trees");
+    let snap = tmp.path().join("snapshot.json");
+    let result = tmp.path().join("result.jsonl");
+    let mut r = Request {
+        inputs: vec![log.clone()],
+        action: Action::Monitor,
+        columns: vec!["x".into()],
+        temp_dir: tmp.path().into(),
+        ..Default::default()
+    };
+    r.options
+        .insert("trees".into(), tree.to_string_lossy().to_string());
+    r.options.insert("follow".into(), "true".into());
+    let ctx = Context::default();
+    let mut monitor = Monitor::new(&r)?;
+    assert_eq!(monitor.poll(&ctx)?.unwrap().chains[0]["status"], "waiting");
+    put(&log, b"Sample\tx\n0\t1\n1000\t2\n2000\t3e")?;
+    put(
+        &tree,
+        b"#NEXUS\nBegin trees;\ntree STATE_0 = [&R] (a:1,b:1);\ntree STATE_2000 = [&R] (a:2,",
+    )?;
+    let frame = monitor.poll(&ctx)?.unwrap();
+    assert_eq!(frame.chains[0]["complete"], 2);
+    assert_eq!(frame.chains[0]["pairing"]["matched"], 1);
+    assert!(monitor.poll(&ctx)?.is_none());
+    put(&log, b"0\n")?;
+    put(&tree, b"b:2);\n")?;
+    assert_eq!(
+        monitor.poll(&ctx)?.unwrap().chains[0]["pairing"]["matched"],
+        2
+    );
+    r.output = Some(result.clone());
+    r.options
+        .insert("snapshot-config".into(), snap.to_string_lossy().to_string());
+    let selected = frame.export_request(&r)?;
+    run(&selected, &ctx, &mut vec![])?;
+    let outcome: Value = serde_json::from_slice(&fs::read(&result)?)?;
+    assert_eq!(outcome["cutoffs"], json!(frame.cutoffs));
+    assert_eq!(outcome["parameters"], json!(frame.parameters));
+    let saved = Request::read_config(fs::File::open(&snap)?)?;
+    assert!(saved.output.is_none() && saved.opt("snapshot-config").is_none());
+    let mut out = Vec::new();
+    run(&saved, &ctx, &mut out)?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out)?["parameters"],
+        outcome["parameters"]
+    );
+    fs::write(&log, b"Sample\tx\n0\t9\n1000\t2\n2000\t3e0\n")?;
+    assert!(run(&saved, &ctx, &mut Vec::new()).is_err());
+    Ok(())
+}
+
+#[test]
+fn deterministic_byte_chunks_match_offline_and_by_hand() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut r = Request {
+        action: Action::Monitor,
+        columns: vec!["x".into()],
+        thin: 2,
+        burnin: Some(Burnin::Percent(23)),
+        temp_dir: tmp.path().into(),
+        ..Default::default()
+    };
+    r.chain_burnin.insert(2, Burnin::Samples(3));
+    r.chain_burnin.insert(3, Burnin::States(200000));
+    let mut files = vec![];
+    let mut streams = vec![];
+    let mut ends = vec![];
+    for chain in 0..3 {
+        let log = tmp.path().join(format!("{chain}.log"));
+        let tree = tmp.path().join(format!("{chain}.trees"));
+        r.inputs.push(log.clone());
+        files.extend([log, tree]);
+        let mut a = String::from("state\tx\tgroup\r\n");
+        let mut b = String::from("#NEXUS\nBegin trees;\n");
+        let (mut left, mut right) = (vec![], vec![]);
+        let step = if chain == 2 { 100000 } else { 41700 };
+        for i in 0..40 {
+            a.push_str(&format!("{}\t{}e0\t温度\r\n", i * step, i * 2 + chain));
+            left.push(a.len());
+            if i % 6 == 0 {
+                b.push_str(&format!(
+                    "tree STATE_{} = [&R] (a:[&mutations={{\"突变;{i}\"}}]1,b:1);\n",
+                    i * step
+                ));
+                right.push(b.len() - 1);
+            }
+        }
+        a.push_str("9000000\t9e");
+        b.push_str("tree STATE_8000000 = [&R] (a:1,");
+        ends.extend([left, right]);
+        streams.extend([a.into_bytes(), b.into_bytes()]);
+    }
+    let trees = files.iter().skip(1).step_by(2).collect::<Vec<_>>();
+    r.options
+        .insert("trees".into(), serde_json::to_string(&trees)?);
+    r.options.insert("common-prefix".into(), "true".into());
+    r.options.insert("curve-every".into(), "7".into());
+    r.options.insert("follow".into(), "true".into());
+    for f in &files {
+        fs::write(f, [])?;
+    }
+    let mut rng = 20261229u64;
+    let mut offsets = vec![0usize; files.len()];
+    let c = Context::default();
+    let mut monitor = Monitor::new(&r)?;
+    let mut checks = 0;
+    let mut chunks = 0;
+    while offsets.iter().zip(&streams).any(|(&i, s)| i < s.len()) {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let j = (rng >> 32) as usize % files.len();
+        let len = (1 + ((rng >> 9) as usize % 5)).min(streams[j].len() - offsets[j]);
+        if len == 0 {
+            continue;
+        }
+        let pos = offsets[j];
+        put(&files[j], &streams[j][pos..pos + len])?;
+        chunks += 1;
+        offsets[j] += len;
+        if let Some(f) = monitor.poll(&c)? {
+            checks += 1;
+            let mut saved = Monitor::new(&f.replay(&r)?)?;
+            let actual = saved.poll(&c)?.unwrap();
+            assert_eq!(f.parameters, actual.parameters);
+            assert_eq!(f.chains, actual.chains);
+            assert_eq!(json!(f.cutoffs), json!(actual.cutoffs));
+            for (chain, row) in f.chains.iter().enumerate() {
+                let index = 2 * chain;
+                let count = ends[index].partition_point(|&limit| limit <= offsets[index]);
+                let trees = ends[index + 1].partition_point(|&limit| limit <= offsets[index + 1]);
+                let selected = match chain {
+                    0 => count * 23 / 100,
+                    1 => 3,
+                    _ => 2,
+                };
+                let values = (selected..count).step_by(2).collect::<Vec<_>>();
+                assert_eq!(row["complete"], count);
+                assert_eq!(row["tree_count"], trees);
+                assert_eq!(row["pairing"]["matched"], trees.min(count.div_ceil(6)));
+                assert_eq!(row["retained"], values.len());
+                if !values.is_empty() {
+                    let rec = f.parameters[0]["chains"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|v| v["chain"] == chain + 1)
+                        .unwrap();
+                    let sum = values.iter().map(|&i| 2 * i + chain).sum::<usize>();
+                    assert!(
+                        (rec["summary"]["mean"].as_f64().unwrap()
+                            - sum as f64 / values.len() as f64)
+                            .abs()
+                            < 1e-12
+                    );
+                    assert!(rec["ess_per_hour"].is_null());
+                }
+            }
+        }
+        assert!(monitor.poll(&c)?.is_none());
+    }
+    assert!(chunks > 1000 && checks >= 120);
+    Ok(())
+}
+
+#[test]
+fn restart_isolated_after_truncation_reversal_and_file_replacement() -> Result<()> {
+    for failure in ["truncate", "reverse", "replace"] {
+        let tmp = tempfile::tempdir()?;
+        let files = vec![tmp.path().join("a.log"), tmp.path().join("b.log")];
+        for file in &files {
+            fs::write(file, b"state\tx\n0\t1\n1000\t2\n")?;
+        }
+        let r = Request {
+            action: Action::Monitor,
+            inputs: files.clone(),
+            temp_dir: tmp.path().into(),
+            options: [("follow".to_owned(), "true".to_owned())].into(),
+            ..Default::default()
+        };
+        let mut monitor = Monitor::new(&r)?;
+        let c = Context::default();
+        assert_eq!(monitor.poll(&c)?.unwrap().chains[0]["retained"], 2);
+        match failure {
+            "truncate" => fs::write(&files[0], b"state\tx\n")?,
+            "reverse" => put(&files[0], b"0\t2\n")?,
+            _ => {
+                let fresh = tmp.path().join("replacement");
+                fs::write(&fresh, b"state\tx\n0\t1\n1000\t2\n")?;
+                fs::rename(&fresh, &files[0])?;
+            }
+        }
+        put(&files[1], b"2000\t3\n")?;
+        let f = monitor.poll(&c)?.unwrap();
+        assert_eq!(f.chains[0]["status"], "restarted");
+        assert_eq!(f.chains[0]["retained"], 0);
+        assert_eq!(f.chains[1]["retained"], 3);
+        assert!(f.replay(&r).is_err());
+        assert!(monitor.poll(&c)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn preview_preserves_order_when_maximum_precedes_minimum() {
+    let states: Vec<_> = (0..9).collect();
+    let x = [2., 9., 3., -5., 4., 3., 1., 6., 2.];
+    assert_eq!(
+        envelope(&states, &x, 4),
+        vec![(0, 2.), (1, 9.), (3, -5.), (8, 2.)]
+    );
+}
