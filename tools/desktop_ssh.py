@@ -34,6 +34,97 @@ def wait_job(app, job, status):
     raise TimeoutError("worker did not finish")
 
 
+def private_screen(app, root, name):
+    visible = app.eval("[document.body.innerText,...Array.from(document.querySelectorAll('input,textarea'),x=>x.value)].join('\\n')")
+    require(not any(marker in visible for marker in ("/home/", "/Users/", str(root), str(ROOT))),
+            "private path on " + name + " screen")
+    app.shot(name)
+
+
+def remote_trace(app, root, client, peer, report):
+    """The client and server have different synthetic logs at the same relative path."""
+    report["phase"] = "server paths"
+    app.click('nav [aria-label="Dashboard"]')
+    app.wait("document.querySelector('button[aria-label=\"Enter server paths\"]')")
+    app.click('button[aria-label="Enter server paths"]')
+    app.wait('document.querySelector("textarea")')
+    app.type('textarea[aria-label="File paths"]', "remote.log")
+    app.button("Import")
+    report["phase"] = "remote inspection"
+    app.wait("document.querySelectorAll('.review-file').length===1")
+    hint = app.eval("document.querySelector('.review-file .hint').textContent")
+    require(app.eval("document.querySelector('.review-file select').value") == "logs" and
+            all(token in hint for token in ("BEAST X-style", "2 parameters", "20 records",
+                                           "State 9007199254740993 – 9007199254759993")),
+            "inspection used another input or rounded states")
+    app.wait("[...document.querySelectorAll('button')].some(b=>b.textContent==='Import files'&&!b.disabled)")
+    app.button("Import files")
+    report["phase"] = "remote trace statistics"
+    app.wait("""!document.querySelector('[role=dialog]') &&
+        document.querySelectorAll('#rows tr').length===1 && document.querySelector('#traces svg') &&
+        document.querySelector('#mean') && !document.querySelector('button[aria-label=Export]').disabled &&
+        document.querySelector('#traceHeading')?.dataset.column==='signal'""")
+    app.wait("document.querySelectorAll('#parameterList [data-ess]').length===2")
+    names = app.eval("Array.from(document.querySelectorAll('#parameterList [data-column]'), x=>x.dataset.column)")
+    require(names == ["signal", "weight"], "wrong server parameters")
+    require(app.eval("document.querySelector('#rows [data-field=retained]').dataset.value") == "18"
+            and float(app.eval("document.querySelector('#mean').dataset.value")) == 10.625,
+            "wrong remote statistics")
+    report["phase"] = "remote sampling details"
+    app.click("#detail")
+    app.wait("document.querySelector('#analysis').dataset.detail==='open'")
+    app.wait("document.querySelector('#more').getBoundingClientRect().height > 100 && "
+             "document.querySelector('#more').getAnimations().length===0")
+    app.button("Sampling")
+    app.wait("document.querySelector('#rows [data-field=first_state]')")
+    states = app.eval("['first_state','last_state'].map(f=>document.querySelector('#rows [data-field='+f+']').textContent)")
+    require(states == ["9007199254742993", "9007199254759993"], "rounded retained states")
+    private_screen(app, root, "remote-trace")
+    report["phase"] = "remote publish controls"
+    name = "remote-trace.json"
+    dest = peer.work / name
+    require(not dest.exists(), "preview wrote trace")
+    app.button("Export")
+    app.wait('document.querySelector("[role=dialog] input")')
+    app.type('input[aria-label="Primary output"]', name)
+    app.button("Write files")
+    app.wait('document.querySelector("[role=dialog]")?.textContent.includes("Export complete")')
+    app.button("Done")
+    app.wait("!document.querySelector('[role=dialog]')")
+    require(dest.is_file() and not (client / name).exists(), "wrong trace destination")
+    rows = json.loads(dest.read_bytes())
+    view = rows[0]["workspace"]
+    require(len(rows) == 1 and rows[0]["column"] == "signal" and rows[0]["retained"] == 18
+            and rows[0]["mean"] == view["summary"]["mean"] == 10.625
+            and [view["first_retained_state"], view["last_retained_state"]] == states,
+            "published data differs from the selected remote workspace")
+    report["trace"] = dict(columns=names, retained=18, mean=10.625, states=states, sha256=digest(dest))
+    app.click('nav [aria-label="Settings"]')
+    app.wait("document.querySelector('.engine-name')?.textContent === 'sophy-test@isolated'")
+
+
+def columns_during_watch(app, task, columns):
+    start = {"op": "columns_start", "task": task, "search": "SIG"}
+    old = app.rpc(start)["id"]
+    new = app.rpc(start)["id"]
+    for op in ("columns_poll", "columns_cancel"):
+        rejected(app, {"op": op, "id": old}, "stale column job ID")
+    end = time.monotonic() + 8
+    while time.monotonic() < end:
+        response = app.rpc({"op": "columns_poll", "id": new})
+        if response["status"] == "ready":
+            break
+        require(response["status"] == "running", "remote column job failed")
+        time.sleep(.025)
+    else:
+        raise TimeoutError("remote column job timed out")
+    require(response["result"] == columns and columns["indexes"] == [0], "remote columns changed")
+    require(app.rpc({"op": "columns_cancel", "id": new})["cancelled"], "remote column cancel failed")
+    cancelled = app.rpc({"op": "columns_poll", "id": new})
+    require(cancelled["status"] == "cancelled" and cancelled["result"] is None,
+            "cancelled header still available")
+
+
 def drive(exe, root, peer, report):
     client = root / "local"
     client.mkdir()
@@ -50,6 +141,8 @@ def drive(exe, root, peer, report):
         os.environ["SOPHY_SSH_CONFIG"] = str(config)
         report["phase"] = "startup"
         with Native(exe, client) as app:
+            app.do('/window/rect', {'width': 1440, 'height': 900})
+            app.wait("innerWidth===1440 && innerHeight===900")
             report["phase"] = "configuration gate"
             # The missing -F path must fail first. An old binary or missing
             # launch variable rejects the invalid host before spawning SSH.
@@ -75,14 +168,12 @@ def drive(exe, root, peer, report):
             app.button("Connect via SSH")
             app.wait("document.querySelector('.engine-name')?.textContent === 'sophy-test@isolated'")
             app.wait("!document.querySelector('[role=dialog]')")
-            visible = app.eval("[document.body.innerText,...Array.from(document.querySelectorAll('input'),x=>x.value)].join('\\n')")
-            require(not any(marker in visible for marker in ("/home/", "/Users/", str(root), str(ROOT))),
-                    "private path on settings screen")
-            app.shot("connected")
+            private_screen(app, root, "connected")
             report["phase"] = "catalog"
             info = app.rpc({"op": "catalog"})
             require(info["version"] == "0.0.1" and info["protocol"] == 1, "wrong protocol")
             report.update(version=info["version"], protocol=info["protocol"])
+            remote_trace(app, root, client, peer, report)
             task = {"action": "combine", "inputs": ["remote.log"], "format": "native", "threads": 1,
                     "burnin": {"states": "9007199254741993"}, "output": peer.export.name}
             report["phase"] = "columns"
@@ -110,9 +201,21 @@ def drive(exe, root, peer, report):
                     and not (peer.work / "workspace.json").exists(), "project not local")
             report["project_local"] = True
             report["phase"] = "watch"
-            watch = {"action": "monitor", "inputs": ["remote.log"], "options": {"interval-ms": "25"}}
+            watch = {"action": "monitor", "inputs": ["remote.log"], "columns": ["signal"],
+                     "burnin": {"samples": 0}, "options": {"interval-ms": "25", "curve-points": "5"}}
             job = app.rpc({"op": "start", "mode": "watch", "task": watch})
             wait_job(app, job, "watching")
+            report["phase"] = "columns during watch"
+            columns_during_watch(app, task, columns)
+            require(app.rpc({"op": "poll", "id": job["id"]})["status"] == "watching",
+                    "column lookup replaced the active monitor")
+            report["columns_independent"] = True
+            report["phase"] = "watch history"
+            page = app.rpc({"op": "page", "id": job["id"], "index": 0})["data"]
+            history = [point["state"] for point in page["parameters"][0]["history"]]
+            require(history == [str(9007199254740993 + 1000 * i) for i in range(3, 20, 4)]
+                    and history[-1] == page["chains"][0]["latest"], "watch rounded states")
+            report["history_states"] = history
             reply = app.rpc({"op": "cancel", "id": job["id"]})
             require(reply["cancelled"] is True, "watch not cancelled")
             report["cancelled"] = True
@@ -139,13 +242,16 @@ async def run(exe, worker, out, report):
             await asyncio.to_thread(drive, exe, root, peer, report)
             report["phase"] = "worker EOF"
             proof = await peer.wait()
-            require({"catalog", "columns", "poll", "page", "start", "cancel"} <= set(proof["calls"]),
+            require({"catalog", "columns", "poll", "page", "start", "cancel", "publish",
+                     "inspect_start", "columns_start", "columns_poll", "columns_cancel"} <= set(proof["calls"]),
                     "missing remote operations")
             require(not {"open_project", "save_project", "connect", "disconnect"}.intersection(proof["calls"]),
                     "local operation forwarded")
             report["server"] = proof
             shutil.copyfile(root / "local/connected.png", out / "connected.png")
             report["screen_sha256"] = digest(out / "connected.png")
+            shutil.copyfile(root / "local/remote-trace.png", out / "remote-trace.png")
+            report["trace_screen_sha256"] = digest(out / "remote-trace.png")
 
 
 def main():
