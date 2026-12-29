@@ -92,6 +92,20 @@ impl App {
             for k in form::AUX {
                 task.options.remove(*k);
             }
+            if task.format == Format::Json
+                && (task.action == Action::Demography || task.opt("panel").is_some())
+                && task.opt("column-batch").is_none()
+                && sophy_service::specs(task.action)
+                    .iter()
+                    .any(|f| f.name == "preview-width")
+            {
+                let width = crossterm::terminal::size()
+                    .map_or(80, |s| s.0)
+                    .clamp(8, 400);
+                task.options
+                    .entry("preview-width".into())
+                    .or_insert_with(|| (4 * width).to_string());
+            }
             if task.action == Action::Monitor
                 && !task.options.contains_key("cutoffs")
                 && !task.options.contains_key("snapshots")
@@ -234,6 +248,21 @@ impl App {
                 .collect()
         }
     }
+    fn selected_column(&self) -> Option<String> {
+        let selected = self.lines().get(self.scroll).copied()?;
+        let index = self
+            .view
+            .text
+            .lines()
+            .position(|line| line.as_ptr() == selected.as_ptr())?
+            .saturating_sub(1);
+        self.view
+            .rows
+            .get(index)?
+            .get("column")?
+            .as_str()
+            .map(str::to_owned)
+    }
     fn input(&mut self, key: KeyEvent) -> Result<bool> {
         if key.kind == KeyEventKind::Release {
             return Ok(false);
@@ -323,6 +352,41 @@ impl App {
                 }
                 .into();
             }
+            K::Char('n') if self.view.live.is_some() => {
+                self.view.next_parameter();
+                self.status = format!("Chart · {}", self.view.label);
+            }
+            K::Char('g') if self.view.live.is_some() => {
+                self.view.cycle_metric();
+                self.status = if self.view.series.is_empty() {
+                    format!(
+                        "{} unavailable · set curve-every and supply enough samples",
+                        self.view.label
+                    )
+                } else {
+                    format!("Chart · {}", self.view.label)
+                };
+            }
+            K::Char('a')
+                if self.tab == Tab::Results
+                    && matches!(self.r.action, Action::Trace | Action::Analyse) =>
+            {
+                let name = self
+                    .selected_column()
+                    .ok_or_else(|| anyhow::anyhow!("Select a parameter in the summary first"))?;
+                self.r.action = Action::Trace;
+                self.r.columns = vec![name];
+                self.r.options.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "recursive" | "types" | "missing" | "common-prefix"
+                    )
+                });
+                self.r.options.insert("panel".into(), "trace".into());
+                self.r.format = Format::Json;
+                self.r.output = None;
+                self.start(false)?;
+            }
             K::Char('e') => self.export_config()?,
             K::Char('x') => self.start(true)?,
             K::Char('r') => self.start(false)?,
@@ -335,6 +399,7 @@ impl App {
                 self.scroll = 0;
             }
             K::Char('?') => {
+                self.scroll = 0;
                 self.tab = if self.tab == Tab::Help {
                     Tab::Results
                 } else {
@@ -342,6 +407,7 @@ impl App {
                 }
             }
             K::Char('!') => {
+                self.scroll = 0;
                 self.tab = if self.tab == Tab::Command {
                     Tab::Results
                 } else {
@@ -360,9 +426,9 @@ impl App {
             K::Char('-') => self.zoom = (self.zoom / 2).max(1),
             K::Char('[') | K::Char(']') => {
                 let at = if key.code == K::Char('[') {
-                    self.view.offset.saturating_sub(result::PAGE)
+                    self.view.page_index.saturating_sub(1)
                 } else {
-                    self.view.offset + result::PAGE
+                    self.view.page_index + 1
                 };
                 self.view.page(at)?;
                 self.scroll = 0;
@@ -403,14 +469,9 @@ impl App {
                 self.scroll = 0;
             }
             K::Char(' ') if self.tab == Tab::Results => {
-                if let Some(name) = self
-                    .view
-                    .rows
-                    .get(self.scroll.saturating_sub(1))
-                    .and_then(|v| v["column"].as_str())
-                {
-                    if !self.marked.remove(name) {
-                        self.marked.insert(name.into());
+                if let Some(name) = self.selected_column() {
+                    if !self.marked.remove(&name) {
+                        self.marked.insert(name);
                     }
                     self.status = format!("{} columns marked · m to apply", self.marked.len());
                 }

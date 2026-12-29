@@ -17,7 +17,11 @@ use std::{
 };
 use tempfile::SpooledTempFile;
 
+/// Approximate payload size for a result page. Never split a JSON object
+/// between two structured pages, even when it crosses the nominal limit.
+pub const PAGE_BYTES: u64 = 128 * 1024;
 pub struct Pages {
+    windows: Vec<std::ops::Range<u64>>,
     file: SpooledTempFile,
     bytes: u64,
     memory: u64,
@@ -27,10 +31,123 @@ impl Pages {
     fn new(r: &Request) -> Self {
         let memory = (r.memory_limit / 16).min(4 << 20);
         Self {
+            windows: Vec::new(),
             file: tempfile::spooled_tempfile_in(memory as usize, &r.temp_dir),
             bytes: 0,
             memory,
             limit: r.temp_limit,
+        }
+    }
+    /// Build an index in the background worker, never in the event loop.
+    /// Unstructured results, unusually large individual values, or a dense
+    /// index exceeding the budget fall back to bounded byte navigation.
+    fn index_rows(&mut self, ctx: &Context) -> Result<()> {
+        if self.bytes <= PAGE_BYTES {
+            return Ok(());
+        }
+        let mut pages = Vec::new();
+        let mut depth = 0usize;
+        let mut string = false;
+        let mut escape = false;
+        let mut first = None;
+        let mut last = 0;
+        let mut started = false;
+        let mut finished = false;
+        let mut offset = 0;
+        while offset < self.bytes {
+            ctx.check()?;
+            let bytes = self.read_range(offset, PAGE_BYTES as usize)?;
+            for (i, b) in bytes.iter().copied().enumerate() {
+                let pos = offset + i as u64;
+                if string {
+                    if escape {
+                        escape = false;
+                    } else if b == b'\\' {
+                        escape = true;
+                    } else if b == b'"' {
+                        string = false;
+                    }
+                    continue;
+                }
+                if b.is_ascii_whitespace() {
+                    continue;
+                }
+                if !started {
+                    if b != b'[' {
+                        return Ok(());
+                    }
+                    started = true;
+                    continue;
+                }
+                if finished {
+                    return Ok(());
+                }
+                if depth == 0 {
+                    match b {
+                        b'{' => {
+                            first.get_or_insert(pos);
+                            depth = 1;
+                        }
+                        b',' => {}
+                        b']' => {
+                            finished = true;
+                        }
+                        _ => return Ok(()),
+                    }
+                    continue;
+                }
+                match b {
+                    b'"' => string = true,
+                    b'[' | b'{' => depth += 1,
+                    b']' | b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            last = pos + 1;
+                            let start = first.unwrap();
+                            if last - start > self.memory.clamp(PAGE_BYTES, 1 << 20) {
+                                return Ok(());
+                            }
+                            if last - start >= PAGE_BYTES {
+                                pages.push(start..last);
+                                first = None;
+                                if pages.len() as u64 * 32 > self.memory {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            offset += bytes.len() as u64;
+        }
+        if finished && depth == 0 {
+            if let Some(start) = first {
+                pages.push(start..last)
+            }
+            self.windows = pages;
+        }
+        Ok(())
+    }
+    pub fn page_count(&self) -> usize {
+        if self.windows.is_empty() {
+            self.bytes.div_ceil(PAGE_BYTES) as usize
+        } else {
+            self.windows.len()
+        }
+    }
+    /// Return a complete JSON row slice when available, with its original
+    /// byte offset. Raw ranges and full exports remain byte-for-byte exact.
+    pub fn page(&mut self, page: usize) -> Result<(u64, Vec<u8>)> {
+        ensure!(page < self.page_count(), "result page out of range");
+        if let Some(range) = self.windows.get(page).cloned() {
+            let mut data = self.read_range(range.start, (range.end - range.start) as usize)?;
+            data.insert(0, b'[');
+            data.push(b']');
+            Ok((range.start, data))
+        } else {
+            let offset = page as u64 * PAGE_BYTES;
+            Ok((offset, self.read_range(offset, PAGE_BYTES as usize)?))
         }
     }
     pub fn len_bytes(&self) -> u64 {
@@ -139,6 +256,12 @@ impl Worker {
                             } else {
                                 let mut pages = Pages::new(&r);
                                 run(&r, &c, &mut pages)?;
+                                if r.output.is_none()
+                                    && r.format == sophy_model::Format::Json
+                                    && r.action != Action::Combine
+                                {
+                                    pages.index_rows(&c)?;
+                                }
                                 publish(
                                     Ok(if r.output.is_some() {
                                         Product::Written
@@ -213,6 +336,27 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn json_windows_preserve_every_record_and_quoted_delimiter() -> Result<()> {
+        let request = Request::default();
+        let mut pages = Pages::new(&request);
+        let rows: Vec<_> = (0..6500)
+            .map(|i| serde_json::json!({"n":i,"label":"a } ] \" , [ { λ","nested":[{},[1,2]]}))
+            .collect();
+        let raw = serde_json::to_vec_pretty(&rows)?;
+        pages.write_all(&raw)?;
+        pages.index_rows(&Context::default())?;
+        assert!(pages.page_count() > 1);
+        let mut got = vec![];
+        for i in 0..pages.page_count() {
+            let (_, v) = pages.page(i)?;
+            got.extend(serde_json::from_slice::<Vec<serde_json::Value>>(&v)?);
+        }
+        assert_eq!(got, rows);
+        assert_eq!(pages.read_range(0, raw.len())?, raw);
+        Ok(())
+    }
+
     #[test]
     fn paging_and_replacement() -> Result<()> {
         let temp = tempfile::tempdir()?;
