@@ -32,6 +32,9 @@ pub(crate) struct Column {
     pub(crate) lexical_real: bool,
 }
 
+// Keep absent cells distinct from IEEE NaN during selection, without a second
+// bitmap. Only unmodified cell values are inspected for this payload.
+pub(crate) const ABSENT_BITS: u64 = 0x7ff8_0000_0000_0001;
 impl Column {
     fn new(name: &str, index: usize, kind: Kind) -> Self {
         Self {
@@ -65,7 +68,9 @@ impl Column {
     }
     fn append(&mut self, s: &str, line: usize) -> Result<()> {
         let x = if missing(s) {
-            f64::NAN
+            s.trim()
+                .parse::<f64>()
+                .unwrap_or_else(|_| f64::from_bits(ABSENT_BITS))
         } else {
             match self.kind {
                 Kind::Real | Kind::Integer => {
@@ -109,6 +114,11 @@ impl Column {
                 },
             }
         };
+        ensure!(
+            x.is_finite() || missing(s),
+            "number outside f64 range in {} at line {line}",
+            self.name
+        );
         self.data.push(x);
         Ok(())
     }
@@ -123,21 +133,14 @@ impl Column {
 }
 
 pub(crate) fn missing(s: &str) -> bool {
-    matches!(
-        s,
-        "" | "?"
-            | "NA"
-            | "NaN"
-            | "nan"
-            | "N/A"
-            | "null"
-            | "."
-            | "Inf"
-            | "+Inf"
-            | "-Inf"
-            | "Infinity"
-            | "-Infinity"
-    )
+    let t = s.trim();
+    if matches!(t, "" | "?" | "NA" | "N/A" | "null" | ".") {
+        return true;
+    }
+    let t = t.strip_prefix(['+', '-']).unwrap_or(t);
+    t.eq_ignore_ascii_case("nan")
+        || t.eq_ignore_ascii_case("inf")
+        || t.eq_ignore_ascii_case("infinity")
 }
 
 /// Gregorian year with an exact leap-year denominator. A decimal year is
@@ -346,7 +349,13 @@ pub(crate) fn paths(r: &Request) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn selection(r: &Request, chain: usize, states: &[i128], step: i128) -> Result<(Burnin, usize)> {
+fn selection(
+    r: &Request,
+    chain: usize,
+    states: &[i128],
+    step: i128,
+    irregular: bool,
+) -> Result<(Burnin, usize)> {
     let burn = r
         .chain_burnin
         .get(&chain)
@@ -362,7 +371,11 @@ fn selection(r: &Request, chain: usize, states: &[i128], step: i128) -> Result<(
     let count = match burn {
         Burnin::States(k) if matches!(r.compat, Compat::Beastx | Compat::Tracer) => {
             ensure!(k >= 0, "state burn-in must be nonnegative for X and Tracer");
-            usize::try_from(k / step).unwrap_or(usize::MAX)
+            if irregular {
+                states.partition_point(|s| *s < k)
+            } else {
+                usize::try_from(k / step).unwrap_or(usize::MAX)
+            }
         }
         Burnin::States(k) => states.partition_point(|s| *s < k),
         _ => burn.removed(states.len(), false),
@@ -424,6 +437,7 @@ fn load_one(
     let paired = r.action == Action::Demography && r.opt("trees").is_some();
     let overhead = if paired { 41 } else { 25 };
     let mut restarted = false;
+    let mut past_cutoff = false;
     let mut code_bytes = 0usize;
     if let Some(table) = crate::numeric::read(r, ctx, path, requested, limit)? {
         columns = table.columns;
@@ -435,8 +449,14 @@ fn load_one(
     } else {
         visit(path, ctx, limit, |names, row| {
             if until.is_some_and(|k| row.state > k) {
+                past_cutoff = true;
                 return Ok(());
             }
+            ensure!(
+                !past_cutoff,
+                "chain {chain}: state cutoff is ambiguous on restarted logs (record {})",
+                row.index + 1
+            );
             if row.index == 0 {
                 delphy = sophy_io::delphy::is_header(names);
             }
@@ -563,7 +583,7 @@ fn load_one(
             "state cutoff is ambiguous on restarted logs"
         );
     }
-    let (burn, burn_count) = selection(r, chain, &states, step)?;
+    let (burn, burn_count) = selection(r, chain, &states, step, irregular)?;
     let original_states = if paired { states.clone() } else { vec![] };
     let first_values = if r.action == Action::Demography {
         columns.iter().map(|c| c.data[0]).collect()

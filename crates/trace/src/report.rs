@@ -110,12 +110,6 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
     ctx.check()?;
     let values = col.clean(frame.start);
     let missing = frame.rows() - values.len();
-    ensure!(
-        missing == 0 || r.opt("missing") != Some("error"),
-        "missing value in {} (chain {})",
-        col.name,
-        frame.chain
-    );
     let mut row = json!({
        "chain":frame.chain,"file":frame.path.file_name().unwrap_or_default().to_string_lossy(),"column":col.name,
        "kind":col.kind,"compat":r.compat,"compat_version":crate::version(r.compat),"filter":r.opt("filter"),
@@ -126,6 +120,47 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
        "raw_first_state":integer(frame.raw_first),"raw_last_state":integer(frame.raw_last),"segment":1,
        "step_states":if frame.irregular {Value::Null}else{integer(frame.sample_step)},"act_unit":if frame.irregular{"retained_draws"}else{"states"}
     });
+    if frame.irregular {
+        row["input_step"] = Value::Null;
+        row["irregular"] = json!(true);
+        row["initial_step"] = integer(frame.step);
+        if matches!(frame.burn, sophy_model::Burnin::States(_)) {
+            row["burnin_rule"] = json!("first state at or above threshold");
+        }
+    }
+    if missing > 0 {
+        let (mut absent, mut nan, mut positive, mut negative) = (0usize, 0usize, 0usize, 0usize);
+        for (index, &v) in col
+            .data
+            .iter()
+            .enumerate()
+            .skip(frame.start)
+            .filter(|(_, x)| !x.is_finite())
+        {
+            let reason = if v.to_bits() == crate::data::ABSENT_BITS {
+                absent += 1;
+                "absent cell"
+            } else if v.is_nan() {
+                nan += 1;
+                "NaN"
+            } else if v.is_sign_positive() {
+                positive += 1;
+                "+infinity"
+            } else {
+                negative += 1;
+                "-infinity"
+            };
+            ensure!(
+                r.opt("missing") != Some("error"),
+                "missing value ({reason}) in {} (chain {}, record {}, state {})",
+                col.name,
+                frame.chain,
+                frame.indices[index] + 1,
+                frame.states[index]
+            );
+        }
+        row["missing_reasons"] = json!({"absent":absent,"nan":nan,"positive_infinity":positive,"negative_infinity":negative});
+    }
     if frame.delphy {
         row["delphy_meaning"] = serde_json::to_value(sophy_io::delphy::meaning(&col.name))?;
     }
@@ -149,9 +184,14 @@ fn parameter(r: &Request, ctx: &Context, frame: &Frame, col: &Column) -> Result<
             row["acf"] = serde_json::to_value(acf)?
         }
         if missing > 0 || r.opt("filter").is_some() {
-            row["warnings"].as_array_mut().unwrap().push(json!(
-                "ACT uses nominal sample step on retained observations"
-            ))
+            row["warnings"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(if frame.irregular {
+                    "ACT uses retained draws on an irregular state axis"
+                } else {
+                    "ACT uses nominal sample step on retained observations"
+                }))
         }
         if let Some(runtime) = r.opt("runtime-seconds") {
             let secs: Vec<f64> = runtime
