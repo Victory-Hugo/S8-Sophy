@@ -6,7 +6,7 @@ import { Shortcuts } from "./Options"
 import { Input } from "./ui/input"
 import { Field, IconButton } from "./Common"
 import { addFiles, change, editSource, failure, get, setOption, update, useApp } from "@/lib/store"
-import { action, amendOption, fileName, kind, names, type Kind } from "@/lib/workspace"
+import { action, fileName, kind, names, type Kind } from "@/lib/workspace"
 import { chooseFiles } from "@/lib/hooks"
 import type { Burnin, Compat, InputFormat } from "@/lib/engine"
 
@@ -92,14 +92,13 @@ export function Sources({ group }: { group: Kind }) {
     try {
       const path = await open({ directory: true, multiple: false, title: "Choose a log or chain directory" })
       if (!path || get().host || get().modal) return
-      change({ options: amendOption(w, a, folder, "true") })
-      addFiles([path], group)
+      addFiles([path], group, folder)
     } catch (err) {
       failure(err)
     }
   }
   function move(i: number, delta: number) {
-    const next = [...items]
+    const next = items.map((s, i) => ({ ...s, slot: s.slot ?? i + 1 }))
     const j = i + delta
     const old = next[i]
     next[i] = next[j]

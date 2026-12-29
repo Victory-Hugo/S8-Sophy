@@ -23,7 +23,7 @@ def find(title):
 
 
 def pick(app, file):
-    app.button('Browse files')
+    app.click('[aria-label="Browse files"]')
     window=find('Add posterior files')
     xdo('windowfocus','--sync',window)
     time.sleep(.24)

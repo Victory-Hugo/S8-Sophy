@@ -71,10 +71,12 @@
   --danger-bg: #3c252d;
   --nav: #0f1924;
 }
-*,
-*::before,
-*::after {
-  border-color: var(--edge);
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-color: var(--edge);
+  }
 }
 body {
   margin: 0;
@@ -215,7 +217,7 @@ footer,
   padding: 0 14px;
   white-space: nowrap;
 }
-header {
+header:not(.sp-top, .sp-page-head) {
   height: 52px;
   border-bottom: 1px solid var(--edge);
 }

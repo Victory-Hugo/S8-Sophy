@@ -64,7 +64,19 @@ export function useTask() {
     if (w.screen === "Traces" && !publication) {
       task.columns = w.selected.slice(0, 1)
       task.options.workspace = "true"
-      delete task.options.tag
+      // Other analysis panels can keep their own export and table options.
+      for (const key of [
+        "tag",
+        "combined",
+        "independent",
+        "short",
+        "oneline",
+        "marginal",
+        "fields",
+        "diagnostic-step",
+        "column-batch",
+      ])
+        delete task.options[key]
       // Bound total chart points even when many chains are visible. Only
       // drawing resolution changes; summary statistics use the complete data.
       task.options["preview-width"] = String(

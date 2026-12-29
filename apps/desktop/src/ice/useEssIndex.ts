@@ -17,7 +17,7 @@ export function useEssIndex(names: string[]) {
   let spec = ""
   if (task && names.length && task.inputs.length) {
     const options = { ...task.options }
-    for (const k of ["panel", "workspace", "preview-width", "tag", "combined", "independent"])
+    for (const k of ["panel", "workspace", "preview-width", "tag", "rename", "combined", "independent"])
       delete options[k]
     options["workspace-index"] = "true"
     spec = JSON.stringify({ ...task, columns: names, options })

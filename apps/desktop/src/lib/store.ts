@@ -23,7 +23,7 @@ interface State {
   w: Workspace
   inspector: boolean
   plotWidth: number
-  review?: { paths: string[]; kind?: Kind }
+  review?: { paths: string[]; kind?: Kind; directory?: string }
   snapshotKey?: string
   publication: boolean
   forcedKind?: Kind
@@ -83,24 +83,32 @@ export async function initialize() {
   }
 }
 
-export function addFiles(paths: string[], force?: Kind) {
+export function addFiles(paths: string[], force?: Kind, directory?: string) {
   if (get().modal === "connection" || !paths.length) return
-  update({ review: { paths, kind: force }, modal: "inspect", error: "" })
+  update({ review: { paths, kind: force, directory }, modal: "inspect", error: "" })
 }
 export function confirmFiles(entries: { path: string; kind?: Kind }[]) {
   if (get().modal === "connection") return
   const { w } = get()
   const logs = [...w.logs],
     trees = [...w.trees]
+  const map = (list: Source[]) => ({
+    positions: new Map(list.map((s, i) => [s.path, i])),
+    next: list.reduce((n, s, i) => Math.max(n, s.slot ?? i + 1), 0) + 1,
+  })
+  const catalog = { logs: map(logs), trees: map(trees) }
   let log = false
   for (const { path, kind: force } of entries) {
     if (!path) continue
     const list = (force ?? guessKind(path)) === "trees" ? trees : logs
     if (list === logs) log = true
-    const existing = list.findIndex((s) => s.path === path)
-    if (existing >= 0) list[existing] = { ...list[existing], enabled: true }
-    else
-      list.push({ path, enabled: true, slot: 1 + list.reduce((n, s, i) => Math.max(n, s.slot ?? i + 1), 0) })
+    const state = list === logs ? catalog.logs : catalog.trees
+    const existing = state.positions.get(path)
+    if (existing !== undefined) list[existing] = { ...list[existing], enabled: true }
+    else {
+      state.positions.set(path, list.length)
+      list.push({ path, enabled: true, slot: state.next++ })
+    }
   }
   if (!entries.length) return
   const stay =
@@ -108,7 +116,9 @@ export function confirmFiles(entries: { path: string; kind?: Kind }[]) {
     (log && ["Traces", "Estimates", "Distributions", "Diagnostics"].includes(w.screen))
   const screen = stay ? w.screen : log ? "Traces" : "Trees"
   const first = (s: Source[]) => s.find((v) => v.enabled)?.path
+  const directory = get().review?.directory
   change({
+    options: directory ? amendOption(w, action(w), directory, "true") : w.options,
     logs,
     trees,
     screen,

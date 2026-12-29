@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useMemo, useEffect, useState } from "react"
 import { ArrowDown, ArrowUp, FileChartLine, Folder, Network } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -60,10 +60,17 @@ type Choice = Kind | "skip"
 
 function labels(paths: string[]) {
   const parts = paths.map((path) => path.split(/[\\/]/))
+  const occurrences = new Map<string, number>()
+  for (const tokens of parts) {
+    for (let i = 0; i < tokens.length; i++) {
+      const key = tokens.slice(-1 - i).join("/")
+      occurrences.set(key, (occurrences.get(key) ?? 0) + 1)
+    }
+  }
   return parts.map((tokens, i) => {
-    for (let width = 1; width < tokens.length; width++) {
-      const part = tokens.slice(-width).join("/")
-      if (!parts.some((other, j) => j !== i && other.slice(-width).join("/") === part)) return part
+    for (let j = 1; j < tokens.length; j++) {
+      const key = tokens.slice(-j).join("/")
+      if (occurrences.get(key) === 1) return key
     }
     return paths[i]
   })
@@ -84,7 +91,7 @@ export function Inspection() {
   const [data, setData] = useState<Review>()
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState("")
-  const names = labels(paths)
+  const names = useMemo(() => labels(paths), [paths])
   const limit = 256
   const pages = Math.ceil(paths.length / limit)
   const offset = page * limit
@@ -141,21 +148,26 @@ export function Inspection() {
   }, [catalog, review, paths, offset, reload, w.resources])
   const pick = (i: number): Choice =>
     choice[i] ??
-    kind ??
     (files[i]?.error
       ? "skip"
-      : files[i]?.kind === "tree"
-        ? "trees"
-        : files[i]?.kind === "log"
-          ? "logs"
-          : guessKind(paths[i]))
+      : (kind ??
+        (files[i]?.kind === "tree" ? "trees" : files[i]?.kind === "log" ? "logs" : guessKind(paths[i]))))
   const entries = order.flatMap((i) => {
     const type = pick(i)
     return type === "skip" ? [] : [{ path: paths[i], kind: type }]
   })
-  const chains = { logs: w.logs.map((s) => s.path), trees: w.trees.map((s) => s.path) }
-  for (const entry of entries)
-    if (!chains[entry.kind].includes(entry.path)) chains[entry.kind].push(entry.path)
+  const chains = { logs: new Map<string, number>(), trees: new Map<string, number>() }
+  const nextSlot = { logs: 1, trees: 1 }
+  for (const k of ["logs", "trees"] as const)
+    w[k].forEach((s, i) => {
+      const id = s.slot ?? i + 1
+      chains[k].set(s.path, id)
+      nextSlot[k] = Math.max(nextSlot[k], id + 1)
+    })
+  for (const entry of entries) {
+    const map = chains[entry.kind]
+    if (!map.has(entry.path)) map.set(entry.path, nextSlot[entry.kind]++)
+  }
   function move(index: number, delta: number) {
     const next = [...order]
     const i = next.indexOf(index)
@@ -209,7 +221,7 @@ export function Inspection() {
                         <div className="spacer" />
                         {group !== "skip" && (
                           <span>
-                            {group === "logs" ? "Chain" : "Tree set"} {chains[group].indexOf(paths[i]) + 1}
+                            {group === "logs" ? "Chain" : "Tree set"} {chains[group].get(paths[i])}
                           </span>
                         )}
                         <select
