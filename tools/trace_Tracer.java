@@ -132,8 +132,13 @@ class TraceDriver {
         });
     }
     static void menuState(String phase)throws Exception{
+        inspectMenu(phase,frame);
+        inspect(phase,frame);
+    }
+    static void inspectMenu(String phase,JFrame owner)throws Exception{
         edt(()->{
-            JMenuBar bar=frame.getJMenuBar();
+            JMenuBar bar=owner.getJMenuBar();
+            if(bar==null)return null;
             for(int i=0;i<bar.getMenuCount();i++){
                 JMenu m=bar.getMenu(i);
                 for(int j=0;j<m.getItemCount();j++){
@@ -143,7 +148,6 @@ class TraceDriver {
             }
             return null;
         });
-        inspect(phase,frame);
     }
     static void waitUntil(String description,Callable<Boolean> ready,long timeoutMs)throws Exception {
         long end=System.nanoTime()+timeoutMs*1000000L;
@@ -242,7 +246,59 @@ class TraceDriver {
         }catch(IOException ex){log("dialog","open",key,false,ex.toString(),"");}
         flushUI();
     }
-    static void filter(boolean clear)throws Exception{
+    static void button(Container owner, String phase, String label,boolean dialog)throws Exception{
+        AbstractButton b=edt(()->{
+            for(Component c:children(owner))if(c instanceof AbstractButton&&c.isShowing()&&label.equals(((AbstractButton)c).getText())){
+                AbstractButton candidate=(AbstractButton)c;
+                log(phase,"invoke",label,c.isEnabled(),candidate.isSelected(),"");
+                return candidate;
+            }
+            throw new IOException("missing button "+phase+" / "+label);
+        });
+        if(!b.isEnabled())return;
+        if(dialog){
+            SwingUtilities.invokeLater(()->b.doClick(0));
+            waitUntil("inspect "+phase,()->{
+                for(Window w:Window.getWindows())if(w instanceof Dialog&&w.isShowing()){
+                    inspect(phase,w);
+                    log(phase,"title",((Dialog)w).getTitle(),true,"","");
+                    for(Component c:children(w))if(c instanceof JButton&&"Cancel".equals(((JButton)c).getText())){
+                        ((JButton)c).doClick(0);
+                        return true;
+                    }
+                    w.dispose();
+                    return true;
+                }
+                return false;
+            },3000);
+        }else{
+            edt(()->{b.doClick(0);return null;});
+        }
+        flushUI();
+    }
+    static void choices(Container owner,String phase,String first)throws Exception{
+        JComboBox<?> menu=edt(()->{
+            for(Component c:children(owner))if(c instanceof JComboBox&&c.isShowing()){
+                JComboBox<?> box=(JComboBox<?>)c;
+                if(box.getItemCount()>0&&first.equals(String.valueOf(box.getItemAt(0))))return box;
+            }
+            throw new IOException("missing menu "+phase+" / "+first);
+        });
+        if(!menu.isEnabled()){log(phase,"invoke",first,false,"","");return;}
+        int selected=edt(menu::getSelectedIndex);
+        for(int k=0;k<menu.getItemCount();k++){
+            final int index=k;
+            edt(()->{
+                menu.setSelectedIndex(index);
+                log(phase,"invoke",menu.getSelectedItem(),menu.isEnabled(),menu.getSelectedIndex(),first);
+                return null;
+            });
+            flushUI();
+        }
+        edt(()->{menu.setSelectedIndex(selected);return null;});
+    }
+    static void filter(String key)throws Exception{
+        boolean clear=key.startsWith("cleared");
         String operation=clear?"Remove All Filters":"Apply Filter Changes";
         Action apply=frame.getConditionalPosteriorDistAction();
         SwingUtilities.invokeLater(()->apply.actionPerformed(new java.awt.event.ActionEvent(frame,0,operation)));
@@ -257,8 +313,29 @@ class TraceDriver {
                         Object ranges=panels.get("theta");
                         ((JTextField)field(ranges,"minField")).setText("23.0");
                         ((JTextField)field(ranges,"maxField")).setText("26.0");
+                        if(key.equals("multi-numeric")){
+                            int k=files().get(0).getTraceIndex("beta");
+                            table.setRowSelectionInterval(k,k);
+                            Object bounds=panels.get("beta");
+                            ((JTextField)field(bounds,"minField")).setText("3.1");
+                            ((JTextField)field(bounds,"maxField")).setText("5.8");
+                        }
+                        if(key.equals("multi-filter")){
+                            int k=files().get(0).getTraceIndex("category");
+                            table.setRowSelectionInterval(k,k);
+                            Object groups=panels.get("category");
+                            JList<?> all=(JList<?>)field(groups,"allValues");
+                            all.clearSelection();
+                            for(int i=0;i<all.getModel().getSize();i++){
+                                String s=all.getModel().getElementAt(i).toString();
+                                if(s.equals("blue")||s.equals("red"))all.addSelectionInterval(i,i);
+                            }
+                            for(Component c:children((Component)groups)){
+                                if(c instanceof JButton&&"Select >>>".equals(((JButton)c).getText()))((JButton)c).doClick(0);
+                            }
+                        }
                     }
-                    inspect("conditional."+operation,w);
+                    inspect("conditional."+key,w);
                     for(Component c:children(w))if(c instanceof JButton&&operation.equals(((JButton)c).getText())){
                         ((JButton)c).doClick(0);return true;
                     }
@@ -267,9 +344,25 @@ class TraceDriver {
             return false;
         },5000);
         flushUI();
+        // The release compares categorical labels against numeric codes.
+        // Preserve the resulting modal error. Its cached table is not a reference.
+        boolean failed=edt(()->{
+            for(Window w:Window.getWindows())if(w instanceof Dialog&&w.isShowing()&&"Filter Error".equals(((Dialog)w).getTitle())){
+                for(Component child:children(w))if(child instanceof JOptionPane){
+                    Object error=((JOptionPane)child).getMessage();
+                    log("conditional."+key,"error","Filter Error",false,error,operation);
+                    Files.writeString(output.resolve(key+".error"),String.valueOf(error),StandardOpenOption.CREATE_NEW);
+                    if(!key.equals("multi-filter"))throw new IOException("unexpected filter error: "+error);
+                }
+                w.dispose();
+                return true;
+            }
+            return false;
+        });
+        flushUI();
         waitUntil("recompute "+operation,()->ready(files().get(0)),15000);
         LogFileTraces t=edt(()->files().get(0));
-        save(t,output.resolve(clear?"cleared.tsv":"filtered.tsv"));
+        save(t,output.resolve(key+(failed?".stale":"")+".tsv"));
         log("conditional","action",operation,true,t.getCorrelationStatistics(0).getSize(),t.getCorrelationStatistics(0).getMean());
     }
     static void openFile(File input)throws Exception{
@@ -317,7 +410,12 @@ class TraceDriver {
         selected(0);
         menuState("single");
         exportPanel(0,"single");
+        button(frame,"estimates.setup","Setup...",true);
+        choices(frame,"estimates.bins","10");
         exportPanel(1,"single");
+        button(frame,"density.setup","Setup...",true);
+        choices(frame,"density.legend","None");
+        choices(frame,"density.color","Trace");
         for (String setting:new String[]{"Histogram","Violin","Box and whisker","KDE"}){
             edt(()->{
               for(Component c:children(frame)) if(c instanceof JComboBox && c.isShowing()){
@@ -331,6 +429,8 @@ class TraceDriver {
             exportPanel(1,setting.replace(' ','-'));
         }
         exportPanel(3,"single");
+        choices(frame,"trace.legend","None");
+        choices(frame,"trace.color","Trace");
         for(String setting:new String[]{"Show Burn-in","Sample only","Draw line plot"}){
             edt(()->{
                for(Component c:children(frame))if(c instanceof JCheckBox&&c.isShowing()&&setting.equals(((JCheckBox)c).getText()))((JCheckBox)c).doClick(0);
@@ -343,16 +443,29 @@ class TraceDriver {
         action("pdf",frame.getExportPDFAction(),output.resolve("chart.pdf"));
         if(t.getTraceCount()>1){
            selected(0,1);menuState("paired");
-           for(int i=0;i<4;i++)exportPanel(i,"paired");
+           exportPanel(0,"paired");
+           choices(frame,"estimates.display","box and whisker");
+           exportPanel(1,"paired");
+           exportPanel(2,"paired");
+           button(frame,"scatter.setup","Setup...",true);
+           for(String setting:new String[]{"Sample only","Draw as points","Use translucency"}){
+               button(frame,"scatter",setting,false);
+               exportPanel(2,"scatter-"+setting.replace(' ','-'));
+           }
+           exportPanel(3,"paired");
         }
         if(t.getTraceCount()>2){
            selected(0,1,2);exportPanel(2,"matrix");
+           button(frame,"matrix","Show points",false);
+           exportPanel(2,"matrix-points");
         }
         int discrete=t.getTraceIndex("integer"), category=t.getTraceIndex("category");
         if(discrete>=0&&category>=0){
            selected(category);exportPanel(0,"category");exportPanel(1,"category");
            selected(discrete,category);exportPanel(2,"discrete");
            selected(0,category);exportPanel(2,"grouped");
+           choices(frame,"grouped.display","box and whisker");
+           button(frame,"grouped.setup","Setup...",true);
            selected(discrete);
            for(String button:new String[]{"realButton","temporalButton","realButton","integerButton","categoricalButton"}){
                edt(()->{((JButton)field(frame,button)).doClick(0);return null;});
@@ -372,7 +485,12 @@ class TraceDriver {
         dialog("skygrid",frame.getSkyGridAction(),false);
         dialog("lineages",frame.getLineagesThroughTimeAction(),false);
         dialog("conditional",frame.getConditionalPosteriorDistAction(),false);
-        if(t.getTraceIndex("theta")==0){filter(false);filter(true);}
+        if(t.getTraceIndex("theta")==0){
+            filter("filtered");
+            filter("multi-numeric");
+            filter("cleared");
+            if(category>=0){filter("multi-filter");filter("cleared-category");}
+        }
         dialog("temporal",frame.getCreateTemporalAnalysisAction(),true);
         waitUntil("temporal action",()->frame.getAddDemographicAction().isEnabled(),3000);
         menuState("temporal");

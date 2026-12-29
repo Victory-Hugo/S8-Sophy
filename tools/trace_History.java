@@ -44,6 +44,7 @@ class HistoryDriver extends TraceDriver {
            }
            return null;
         });
+        inspectMenu(key+".window",view);
         inspect(key+".window",view);
     }
     static void configure(Dialog d, Object panel,String key,int id,int change,boolean growth)throws Exception{
@@ -71,6 +72,18 @@ class HistoryDriver extends TraceDriver {
                 }
             }
             combo((JComboBox<?>)field(panel,"rootHeightCombo"),"rootHeight");
+            if(key.startsWith("root-")){
+                ((JComboBox<?>)field(panel,"maxHeightCombo")).setSelectedIndex(change);
+                ((JTextField)field(panel,"binCountField")).setText("21");
+                ((JTextField)field(panel,"maxHeightField")).setText("7.75");
+                boolean calendar=key.contains("calendar"), manual=key.contains("manual");
+                ((JTextField)field(panel,"ageOfYoungestField")).setText(calendar?"2025.5":key.endsWith("offset")?"-1.5":"0.0");
+                ((JCheckBox)field(panel,"manualRangeCheckBox")).setSelected(manual);
+                if(manual){
+                    ((JTextField)field(panel,"minTimeField")).setText(calendar?"2016.5":"2.0");
+                    ((JTextField)field(panel,"maxTimeField")).setText(calendar?"2024.0":"10.0");
+                }
+            }
             if(id<0&&!key.equals("skygrid")){
                 JButton choose=(JButton)field(panel,"button");
                 SwingUtilities.invokeLater(()->choose.doClick(0));
@@ -106,6 +119,9 @@ class HistoryDriver extends TraceDriver {
                  if(fileDone[0]&&active[0]==d){
                     for(Component c:children(d))if(c instanceof JButton&&"OK".equals(((JButton)c).getText())){
                         log(key,"confirm",d.getTitle(),true,change,growth);
+                        // The release mutates JChart from the worker thread. Hide
+                        // the existing view until Tracer shows the complete plot.
+                        if(added)temporal.setVisible(false);
                         ((JButton)c).doClick(0);return true;
                     }
                  }
@@ -114,8 +130,8 @@ class HistoryDriver extends TraceDriver {
         },7000);
         final TemporalAnalysisFrame[] produced={null};
         waitUntil("curve "+key,()->{
-            if(added&&layers(temporal).size()>n){produced[0]=temporal;return true;}
-            for(Frame f:Frame.getFrames())if(f instanceof TemporalAnalysisFrame&&!previous.contains(f)&&!layers((TemporalAnalysisFrame)f).isEmpty()){
+            if(added&&temporal.isShowing()&&layers(temporal).size()>n){produced[0]=temporal;return true;}
+            for(Frame f:Frame.getFrames())if(f instanceof TemporalAnalysisFrame&&f.isShowing()&&!previous.contains(f)&&!layers((TemporalAnalysisFrame)f).isEmpty()){
                 produced[0]=(TemporalAnalysisFrame)f;return true;
             }
             for(Window w:Window.getWindows())if(w instanceof Dialog&&w.isShowing()){
@@ -145,15 +161,30 @@ class HistoryDriver extends TraceDriver {
             analyse(models[i],frame.getAddDemographicAction(),"demographicDialog",true,i,-1,false);
         }
         TemporalAnalysisFrame view=(TemporalAnalysisFrame)field(frame,"temporalAnalysisFrame");
+        choices(view,"temporal.center","Median");
+        button(view,"temporal.interval","Solid interval",false);
+        button(view,"temporal.axes","Axes...",true);
         Files.writeString(output.resolve("temporal.tsv"),edt(view::toString));
         action("temporal-pdf",view.getExportPDFAction(),output.resolve("temporal.pdf"));
-        for(int k=0;k<4;k++){
-            analyse(new String[]{"skyline","skyline-linear","skyline-rate","skyline-exponential"}[k],frame.getAddBayesianSkylineAction(),"bayesianSkylineDialog",true,-1,new int[]{0,1,1,2}[k],k==2);
+        action("temporal-table",view.getExportDataTableAction(),output.resolve("temporal-data.tsv"));
+        edt(()->{
+            view.doCopy();
+            String text=(String)Toolkit.getDefaultToolkit().getSystemClipboard().getData(java.awt.datatransfer.DataFlavor.stringFlavor);
+            log("temporal","copy","table",true,text.equals(view.toString()),text.length());
+            Files.writeString(output.resolve("temporal-clipboard.tsv"),text,StandardOpenOption.CREATE_NEW);
+            return null;
+        });
+        for(int k=0;k<5;k++){
+            analyse(new String[]{"skyline","skyline-linear","skyline-rate","skyline-exponential","skyline-exponential-rate"}[k],frame.getAddBayesianSkylineAction(),"bayesianSkylineDialog",true,-1,new int[]{0,1,1,2,2}[k],k==2||k==4);
         }
         analyse("time-density",frame.getAddTimeDensityAction(),"timeDensityDialog",true,-1,-1,false);
         analyse("skyride",frame.getGMRFSkyrideAction(),"gmrfSkyrideDialog",false,-1,-1,false);
         analyse("skygrid",frame.getSkyGridAction(),"skyGridDialog",false,-1,-1,false);
         analyse("lineages",frame.getLineagesThroughTimeAction(),"lineagesThroughTimeDialog",false,-1,-1,false);
+        String[] cases={"lower","median","mean","upper","fixed","fixed-calendar","fixed-calendar-manual","fixed-manual","fixed-offset"};
+        for(int i=0;i<cases.length;i++){
+            analyse("root-"+cases[i],frame.getDemographicAction(),"demographicDialog",false,1,Math.min(i,4),false);
+        }
         audit.close();
     }
     public static void main(String[] args){
