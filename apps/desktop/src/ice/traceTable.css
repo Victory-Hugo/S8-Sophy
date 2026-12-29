@@ -319,9 +319,12 @@
   color: var(--sp-accent);
   font-weight: 400;
 }
+/* An inset shadow invalidates the whole glass surface on WebKitGTK.
+   Paint the same stripe inside each selected cell instead. */
 .sp-app .ice-params .sp-param[aria-selected="true"],
-.sp-app .tracer-files-table tr[data-active="true"] > td:first-child {
-  box-shadow: inset 2px 0 var(--sp-accent);
+.sp-app .ice-params .sp-param[aria-selected="true"]:hover,
+.sp-app .tracer-files-table tr[data-active="true"] > td:first-child:not([colspan]) {
+  background-image: linear-gradient(to right, var(--sp-accent) 0 2px, transparent 2px);
 }
 .sp-app .ice-params .sp-param-list > .sp-hint {
   padding: 12px 4px;

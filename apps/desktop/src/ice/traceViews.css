@@ -115,9 +115,8 @@
   background: var(--sp-hover);
 }
 .sp-app .tracer-tabs [role="tab"][aria-selected="true"] {
-  background: var(--sp-control);
+  background: linear-gradient(to top, var(--sp-accent) 0 2px, transparent 2px) var(--sp-control);
   color: var(--sp-accent);
-  box-shadow: inset 0 -2px var(--sp-accent);
 }
 .sp-app .tracer-advanced {
   height: 100%;
