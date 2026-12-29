@@ -389,7 +389,6 @@ impl Session {
             }
             Some(Product::Vector(svg)) => (0, json!({"svg":svg}), Value::Null),
             Some(Product::Live(f)) => {
-                self.displayed = f.replay(&self.task).ok().map(|r| (f.generation, r));
                 let start = index * LIVE_PAGE;
                 let end = f.parameters.len().min(start + LIVE_PAGE);
                 let v = json!({"generation":f.generation,"observed_seconds":f.observed_seconds,
@@ -415,6 +414,7 @@ impl Session {
             serde_json::to_vec(&request)?.len() <= REQUEST_BYTES,
             "request too large"
         );
+        let mut reading_page = false;
         let mut value = match serde_json::from_value(request).context("invalid worker request")? {
             Query::Catalog => catalog(),
             Query::Columns {
@@ -464,7 +464,10 @@ impl Session {
             Query::Render { task } => self.start(decode_task(task)?, Mode::Render)?,
             Query::Start { task, mode } => self.start(decode_task(task)?, mode)?,
             Query::Poll { id } => self.poll(id)?,
-            Query::Page { id, index } => self.page(id, index)?,
+            Query::Page { id, index } => {
+                reading_page = true;
+                self.page(id, index)?
+            }
             Query::Cancel { id } => {
                 self.check(id)?;
                 self.cancel();
@@ -532,6 +535,11 @@ impl Session {
             serde_json::to_vec(&value)?.len() <= RESPONSE_BYTES - 64,
             "page exceeds transfer limit, select fewer parameters or export to a file"
         );
+        // A rejected, over-limit response never reached the client. Preserve
+        // the previously displayed generation until a page passes all checks.
+        if reading_page && let Some(Product::Live(frame)) = &self.product {
+            self.displayed = frame.replay(&self.task).ok().map(|r| (frame.generation, r));
+        }
         Ok(value)
     }
 }
@@ -549,5 +557,41 @@ fn preserve_integers(value: &mut Value) {
         Value::Array(v) => v.iter_mut().for_each(preserve_integers),
         Value::Object(v) => v.values_mut().for_each(preserve_integers),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::monitor::Frame;
+
+    #[test]
+    fn rejected_monitor_page_does_not_pin_an_unseen_snapshot() -> Result<()> {
+        let mut session = Session::new()?;
+        session.id = 1;
+        session.product = Some(Product::Live(Frame {
+            generation: 1,
+            observed_seconds: 0.0,
+            parameters: vec![json!({"column":"x"}); LIVE_PAGE + 1],
+            chains: Vec::new(),
+            cutoffs: Vec::new(),
+        }));
+        let page = json!({"op":"page","id":1,"index":1});
+        let shown = session.call(page.clone())?;
+        assert_eq!(shown["offset"], LIVE_PAGE);
+        assert_eq!(shown["pages"], 2);
+        assert_eq!(shown["data"]["parameters"].as_array().unwrap().len(), 1);
+        let Some(Product::Live(frame)) = session.product.as_mut() else {
+            unreachable!()
+        };
+        frame.generation = 2;
+        // Escaping each control character takes six bytes on the wire.
+        frame.parameters[LIVE_PAGE] = Value::String("\u{1}".repeat(RESPONSE_BYTES / 6 + 1));
+        let rejected = session.call(page).unwrap_err();
+        assert!(rejected.to_string().contains("transfer limit"));
+        assert_eq!(session.displayed.as_ref().unwrap().0, 1);
+        session.call(json!({"op":"page","id":1,"index":0}))?;
+        assert_eq!(session.displayed.as_ref().unwrap().0, 2);
+        Ok(())
     }
 }
