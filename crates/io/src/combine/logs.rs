@@ -520,8 +520,23 @@ pub(super) fn write(
             if numeric {
                 layout.types[1..].fill(Kind::Number)
             }
-            sel.report.width = order.len();
-            sel.report.order = order.clone();
+            if opt.preview {
+                let report = &mut sel.report;
+                report.source_width = order.len();
+                report.order = std::iter::once(0)
+                    .chain(layout.output.iter().map(|&i| order[i]))
+                    .collect();
+                report.width = report.order.len();
+                if decoder.is_delphy() {
+                    report.delphy_columns = std::iter::once(crate::delphy::Meaning::State)
+                        .chain(
+                            report.order[1..]
+                                .iter()
+                                .map(|&index| crate::delphy::meaning(&decoder.names()[index])),
+                        )
+                        .collect();
+                }
+            }
         } else {
             let text = std::str::from_utf8(raw)?
                 .trim_start_matches('\u{feff}')

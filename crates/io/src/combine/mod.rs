@@ -44,13 +44,13 @@ fn preview(w: &mut dyn Write, opt: &Options<'_>, reports: &[Report], total: usiz
     if opt.r.format == Format::Tsv {
         writeln!(
             w,
-            "chain\tkind\tinput\tburned\tthinned\tretained\tfirst_state\tlast_state\tfirst_output\tlast_output\tsegments\tinterval_changes\twidth\twarnings"
+            "chain\tkind\tinput\tburned\tthinned\tretained\tfirst_state\tlast_state\tfirst_output\tlast_output\tsegments\tinterval_changes\twidth\twarnings\tsource_width\torder\tdelphy_columns"
         )?;
         let val = |s: Option<i128>| s.map(|v| v.to_string()).unwrap_or_default();
         for r in reports {
-            writeln!(
+            write!(
                 w,
-                "{}\t{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t",
                 r.chain,
                 r.input,
                 r.burned,
@@ -63,8 +63,13 @@ fn preview(w: &mut dyn Write, opt: &Options<'_>, reports: &[Report], total: usiz
                 r.segments,
                 r.interval_changes,
                 r.width,
-                r.warnings.join(" | ")
-            )?
+                r.warnings.join(" | "),
+                r.source_width,
+            )?;
+            serde_json::to_writer(&mut *w, &r.order)?;
+            w.write_all(b"\t")?;
+            serde_json::to_writer(&mut *w, &r.delphy_columns)?;
+            writeln!(w)?
         }
     } else {
         #[derive(serde::Serialize)]
@@ -181,7 +186,7 @@ fn merge(
                 sel.report.warnings.push("FX renumbering prevents includeEvery initialization; use --thin for actual record thinning".into())
             }
             let plan = indexed.get(i).and_then(Option::as_ref);
-            if plan.is_some() {
+            if count.is_some() {
                 ensure!(
                     stamp(path)? == origins[i],
                     "input {chain} changed between passes"

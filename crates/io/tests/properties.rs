@@ -311,8 +311,38 @@ fn generated_tree_chunks_and_namespaces() -> Result<()> {
         a.verify(&merged[0]);
         b.verify(&merged[1]);
         assert_eq!([merged[0].state, merged[1].state], [0, 1]);
+        write(&p, text, case % 2 == 0 || case % 25 == 0)?;
+        let workers = if case % 25 == 0 { 3 } else { 1 };
+        let count = newick::visit_packed(
+            &p,
+            &Context::default(),
+            workers,
+            65536,
+            true,
+            |index, packed| {
+                let owned = &merged[index];
+                assert_eq!(packed.state, owned.state);
+                assert_eq!(packed.nodes.len(), owned.nodes.len());
+                for (i, node) in owned.nodes.iter().enumerate() {
+                    assert_eq!(packed.children(i), node.children);
+                    assert_eq!(packed.label(i), node.label);
+                    assert_eq!(packed.nodes[i].length.to_bits(), node.length.to_bits());
+                    assert!(
+                        packed
+                            .node_attrs(i)
+                            .eq(node.node_attrs.iter().map(String::as_str))
+                    );
+                    assert!(
+                        packed
+                            .edge_attrs(i)
+                            .eq(node.edge_attrs.iter().map(String::as_str))
+                    );
+                }
+                Ok(())
+            },
+        )?;
+        assert_eq!(count, merged.len());
         if case % 25 == 0 {
-            write(&p, text, true)?;
             newick::visit_parallel(&p, &Context::default(), 3, 65536, |i, t| {
                 [&a, &b][i].verify(&t);
                 Ok(())
