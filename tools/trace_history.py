@@ -70,7 +70,7 @@ def compare(model,actual,reference):
         for field,v in a.items():
             x=float(v)
             y=float(b[field]) if b[field] is not None else math.nan
-            ok=math.isnan(x) and math.isnan(y) or math.isclose(x,y,abs_tol=1e-10,rel_tol=1e-9)
+            ok=math.isnan(x) and math.isnan(y) or abs(x-y)<=1e-10*max(1.,abs(x))
             yield [model,i,field,x,y,abs(x-y),ok]
 
 def main():

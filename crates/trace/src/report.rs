@@ -232,7 +232,35 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
         .flat_map(|frame| frame.columns.iter().map(move |col| (frame, col)))
         .collect();
     let stored = frames.iter().map(Frame::memory).sum::<u64>();
-    let remaining = r.memory_limit.saturating_sub(stored);
+    let mut remaining = r.memory_limit.saturating_sub(stored);
+    // Reserve space for the JSON tables before launching a sort or FFT. A
+    // dense lag report and discrete frequencies can dwarf the input columns.
+    let lags = if r.opt("panel") == Some("acf") {
+        r.opt("lags")
+            .unwrap_or("1999")
+            .parse::<usize>()?
+            .saturating_add(1)
+    } else {
+        0
+    };
+    for &(f, c) in &tasks {
+        let categories = if c.categorical() {
+            c.codes.len()
+        } else if c.kind == Kind::Integer {
+            c.data.len().min(200)
+        } else {
+            0
+        };
+        let extra = if c.categorical() {
+            categories
+        } else {
+            categories.saturating_add(lags.min(f.rows()))
+        };
+        let reserve = 8192u64.saturating_add((extra as u64).saturating_mul(1024));
+        remaining = remaining
+            .checked_sub(reserve)
+            .context("memory budget exceeded by parameter tables")?;
+    }
     let width = frames.iter().map(Frame::rows).max().unwrap();
     let scratch = (width as u64) * if r.opt("marginal").is_some() { 24 } else { 16 };
     ensure!(
@@ -240,7 +268,23 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
         "insufficient memory for exact sort: need {} additional bytes",
         scratch
     );
-    let parallel = (remaining / scratch).min(r.threads as u64).max(1) as usize;
+    let parallel = (remaining / scratch)
+        .min(r.threads as u64)
+        .min(tasks.len() as u64)
+        .max(1) as usize;
+    // Never initialize the process-global Rayon pool for a single-thread
+    // request. A caller's constrained pool may be reused only when bounded.
+    let pool = if parallel > 1
+        && (rayon::current_thread_index().is_none() || rayon::current_num_threads() > parallel)
+    {
+        Some(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(parallel)
+                .build()?,
+        )
+    } else {
+        None
+    };
     let mut rows = Vec::with_capacity(tasks.len());
     for batch in tasks.chunks(parallel) {
         if !r.flag("quiet") {
@@ -250,11 +294,19 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
                 Some(tasks.len() as u64),
             )?
         }
-        let results = batch
-            .par_iter()
-            .map(|&(f, c)| parameter(r, ctx, f, c))
-            .collect::<Result<Vec<_>>>()?;
-        rows.extend(results);
+        let work = || {
+            batch
+                .par_iter()
+                .map(|&(f, c)| parameter(r, ctx, f, c))
+                .collect::<Result<Vec<_>>>()
+        };
+        if batch.len() == 1 {
+            rows.push(parameter(r, ctx, batch[0].0, batch[0].1)?);
+        } else if let Some(pool) = &pool {
+            rows.extend(pool.install(work)?);
+        } else {
+            rows.extend(work()?);
+        }
         if !r.flag("quiet") {
             ctx.update(
                 "parameter summaries",
@@ -298,7 +350,16 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
                     .map(|frame| &frame.columns[k].data[frame.start..])
                     .collect();
                 if frames.len() > 1 {
-                    let required = series.iter().map(|x| x.len() as u64).sum::<u64>() * 56;
+                    let shortest = series.iter().map(|x| x.len() as u64).min().unwrap();
+                    let equal = series.iter().all(|x| x.len() as u64 == shortest);
+                    let required =
+                        if equal || r.flag("common-prefix") || r.opt("diagnostic-step").is_some() {
+                            shortest
+                                .saturating_mul(frames.len() as u64)
+                                .saturating_mul(64)
+                        } else {
+                            0
+                        };
                     ensure!(
                         remaining >= required,
                         "insufficient memory for rank diagnostics, need {required} additional bytes"
@@ -324,6 +385,15 @@ pub(crate) fn summaries(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<
                 }
             }
             if r.flag("combined") {
+                let additional = frames
+                    .iter()
+                    .map(|f| f.rows() as u64)
+                    .sum::<u64>()
+                    .saturating_mul(24);
+                ensure!(
+                    remaining >= additional,
+                    "insufficient memory for combined estimates"
+                );
                 rows.push(combine_parameter(r, ctx, frames, k)?)
             }
             if !r.flag("quiet") && frames.len() > 1 {

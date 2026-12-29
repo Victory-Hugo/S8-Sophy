@@ -330,7 +330,7 @@ pub(crate) fn traces(r: &Request, ctx: &Context, frames: &[Frame]) -> Result<()>
                         writeln!(w)?;
                     }
                     let mut idx = f.start;
-                    sophy_io::visit_log(&f.path, ctx, |_, source| {
+                    crate::data::visit(&f.path, ctx, r.memory_limit, |_, source| {
                         if source.index >= f.raw_count {
                             return Ok(());
                         }

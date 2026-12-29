@@ -1,4 +1,5 @@
 //! Reproducible analysis of posterior parameter traces, independent of any UI.
+mod batch;
 mod data;
 mod demography;
 mod diagnostic;
@@ -13,6 +14,11 @@ pub use stats::{Lag, Marginal, Summary, bootstrap_indices, marginal, summarize};
 use std::io::Write;
 
 pub const SPECS: &[Spec] = &[
+    Spec::new(
+        "column-batch",
+        "N",
+        "Read at most N parameters per pass for exact low-memory reports",
+    ),
     Spec::new(
         "recursive",
         "",
@@ -296,6 +302,9 @@ fn validate(r: &Request) -> Result<()> {
 pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     validate(r)?;
     ctx.check()?;
+    if batch::run(r, ctx, w)? {
+        return Ok(());
+    }
     let frames = data::load(r, ctx)?;
     if r.action == Action::Demography {
         return demography::run(r, ctx, &frames, w);
