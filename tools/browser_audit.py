@@ -57,7 +57,7 @@ def main():
                   frontend=sha(APP/'dist/index.html'),engine=sha(opt.exe),browser=sha(Path(browser)))
     if opt.suite=='publication':
         return publication(opt.out,base,report,identity)
-    assert report['status']=='PASS' and len(report['tests'])>=(19 if trace else 23)
+    assert report['status']=='PASS' and len(report['tests'])>=(20 if trace else 23)
     screens=report['screens' if trace else 'screenshots']
     assert len(screens)>=(26 if trace else 35)
     for s in screens:

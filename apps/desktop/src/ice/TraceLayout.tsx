@@ -76,10 +76,10 @@ export function clearScroll(key: string) {
   scrolls.delete(key)
 }
 
-// Reversing WebKit's animated End with Home can strand a chain viewport
+// Reversing WebKit's animated End with Home can strand a scrollable panel
 // one pixel from the edge. Jump only when the viewport itself has focus.
 // Plots inside it use these keys to inspect their first and last samples.
-export function jumpChainEdge(e: KeyboardEvent<HTMLDivElement>) {
+export function jumpPanelEdge(e: KeyboardEvent<HTMLDivElement>) {
   const node = e.currentTarget
   if (
     (e.key !== "Home" && e.key !== "End") ||
@@ -94,6 +94,7 @@ export function jumpChainEdge(e: KeyboardEvent<HTMLDivElement>) {
     return
   e.preventDefault()
   node.scrollTo({ top: e.key === "Home" ? 0 : node.scrollHeight, behavior: "instant" })
+  return node.scrollTop
 }
 
 // These keys identify a fixed number of panels, never individual log files

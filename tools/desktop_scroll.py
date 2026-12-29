@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify both native chain scrollbars with real mouse drags and keyboard input."""
+"""Exercise native dragging, keys and wheel input over tables and density curves."""
 import argparse
 import json
 from pathlib import Path
@@ -10,6 +10,7 @@ from desktop_ice import theme
 from desktop_x11 import xdo, find
 from pty_matrix import sha, write
 from ui_performance import Display, hover, prepare, sophy
+from ui_performance_x11 import FileWatch
 
 
 def geometry(app, selector):
@@ -81,6 +82,61 @@ def probe_samples(app):
     return [first, last]
 
 
+def wheel(app, display, selector, target):
+    """Scroll at the pointer. A working scrollbar need not imply working wheel input."""
+    box = 'document.querySelector(' + json.dumps(selector) + ')'
+    start = geometry(app, selector)
+    assert start['top'] == 0 and start['extra'] > 25
+    x = start['x'] + start['width'] // 2
+    y = start['y'] + 96
+    assert app.eval("""document.elementFromPoint(arguments[0]-screenX,arguments[1]-screenY)
+                     .closest(arguments[2]) !== null""", x, y, target)
+    display.move(x, y)
+    time.sleep(.2)
+    xdo('click', '--repeat', 3, '--delay', 110, 5)
+    app.wait(box+'.scrollTop > 0')
+    time.sleep(.5)
+    down = geometry(app, selector)['top']
+    assert 0 < down <= start['extra']
+    xdo('click', '--repeat', 5, '--delay', 110, 4)
+    app.wait(box+'.scrollTop === 0')
+    time.sleep(.3)
+    assert geometry(app, selector) == start
+    return dict(target=target, extra=start['extra'], down=down, up=0)
+
+
+def density_scroll(ui, display, files):
+    app = ui.app
+    checks = {'parameters': wheel(app, display, '#parameterList', '.sp-param')}
+    ui.check(1, 'trace')
+    hover(display, ui.rows()[4])
+    xdo('keydown', 'Shift_L')
+    try:
+        display.click()
+    finally:
+        xdo('keyup', 'Shift_L')
+    selected = """Array.from(document.querySelectorAll('#parameterList [aria-selected=true]'),
+                             el=>el.dataset.column)"""
+    app.wait(selected+'.length===4')
+    assert app.eval(selected) == ui.names[1:5]
+    hover(display, ui.switch('marginal'))
+    display.click()
+    app.wait("document.querySelector('#trace[data-tab=marginal][data-ready=true] .tracer-panel canvas')", 45)
+    app.click('.tracer-panel label[title^="Plot each parameter"] input')
+    selector = '.tracer-plot-frame[data-separate=true]'
+    app.wait("document.querySelector('.tracer-plot-frame[data-separate=true] canvas')")
+    time.sleep(.6)
+    job = app.eval("document.querySelector('footer[role=status]').dataset.jobId")
+    with FileWatch(files) as watch:
+        checks['curves'] = wheel(app, display, selector, 'canvas')
+        checks['opens'] = watch.opens()
+    assert checks['opens'] == 0
+    assert app.eval("document.querySelector('footer[role=status]').dataset.jobId") == job
+    assert app.eval(selected) == ui.names[1:5]
+    print('Wheel input', checks, flush=True)
+    return checks
+
+
 def run(a):
     assert __debug__
     a.out.mkdir(parents=True, exist_ok=False)
@@ -109,6 +165,7 @@ def run(a):
                         document.querySelector('.ice-trace-row svg').getBoundingClientRect().width) <= 1""")
                 result['probes'][mode] = probe_samples(app)
                 ui.check(1, 'trace')
+            result['wheel'] = density_scroll(ui, display, files)
     result['status'] = 'PASS'
     write(a.out/'summary.json', result)
     print('Native chain scrolling and numeric regression PASS', len(result['checks']))

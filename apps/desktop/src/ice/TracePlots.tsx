@@ -10,7 +10,7 @@ import {
   type PointerEvent,
 } from "react"
 import { useApp } from "@/lib/store"
-import { jumpChainEdge, lanePositions, usePanelScroll, useTracerUI } from "./TraceLayout"
+import { jumpPanelEdge, lanePositions, usePanelScroll, useTracerUI } from "./TraceLayout"
 import { useTraceBrush } from "./TraceZoom"
 import { drawingBudget } from "./traceZoom"
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
@@ -86,11 +86,41 @@ interface Dot {
 
 // Never interpolate over a missing interval. Show coordinates of actual
 // points retained by the engine for the current display resolution.
-function useProbe(points: Dot[]) {
-  const [cursor, setCursor] = useState<number>()
-  const active = cursor == null ? undefined : points[cursor]
+function useProbe(points: Dot[], { file, column }: Pick<Chain, "file" | "column">) {
+  const [cursor, setCursor] = useState<{
+    index: number
+    point: Dot
+    file: string
+    column: string
+    keyboard: boolean
+  }>()
+  // A delayed width-specific preview can replace all Dot objects between
+  // Home and the next paint. Preserve a keyboard readout only when the new
+  // preview actually contains that sample. End tracks the last position.
+  const at = cursor?.index === -1 ? points.length - 1 : cursor?.index
+  const candidate = at == null ? undefined : points[at]
+  const active =
+    cursor &&
+    candidate &&
+    cursor.file === file &&
+    cursor.column === column &&
+    (candidate === cursor.point ||
+      (cursor.keyboard &&
+        candidate.coordinate === cursor.point.coordinate &&
+        candidate.value === cursor.point.value &&
+        candidate.slot === cursor.point.slot &&
+        candidate.burn === cursor.point.burn))
+      ? candidate
+      : undefined
   const bins = useMemo(() => new Map<number, number[]>(), [points])
-  useEffect(() => setCursor(undefined), [points])
+  const clear = () => setCursor(undefined)
+  function inspect(index: number | undefined, keyboard: boolean) {
+    if (index == null) return clear()
+    const point = points.at(index)
+    if (!point) return clear()
+    if (cursor?.point === point && cursor.keyboard === keyboard && index === cursor.index) return
+    setCursor({ index, point, column, file, keyboard })
+  }
   function onPointerMove(e: PointerEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - rect.left,
@@ -121,30 +151,30 @@ function useProbe(points: Dot[]) {
         }
       }
     }
-    setCursor(index)
+    inspect(index, false)
   }
   function onKeyDown(e: KeyboardEvent<SVGSVGElement>) {
     if (!points.length) return
+    const index = active ? at : undefined
     const next =
       e.key === "Home"
         ? 0
         : e.key === "End"
           ? points.length - 1
           : e.key === "ArrowLeft"
-            ? (cursor ?? points.length) - 1
+            ? (index ?? points.length) - 1
             : e.key === "ArrowRight"
-              ? (cursor ?? -1) + 1
+              ? (index ?? -1) + 1
               : undefined
     if (next === undefined) return
     e.preventDefault()
-    setCursor(Math.min(points.length - 1, Math.max(0, next)))
+    inspect(e.key === "End" ? -1 : Math.min(points.length - 1, Math.max(0, next)), true)
   }
-  const clear = () => setCursor(undefined)
   return {
     active,
     events: {
       onPointerMove,
-      onPointerLeave: clear,
+      onPointerLeave: cursor?.keyboard ? undefined : clear,
       onBlur: clear,
       onKeyDown,
       tabIndex: points.length ? 0 : undefined,
@@ -297,7 +327,7 @@ const TraceRow = memo(function TraceRow({
     () => mapLines(overlay ?? [chain], x, y, left, span, height, labels, showBurn),
     [overlay, chain, x, y, left, span, height, labels, showBurn],
   )
-  const { active, events } = useProbe(mapping.points)
+  const { active, events } = useProbe(mapping.points, chain)
   const marks = useMemo(
     () => (
       <>
@@ -511,6 +541,10 @@ export const TracePlot = memo(function TracePlot({
   const first = Math.max(0, Math.min(count - 1, Math.floor(scroll / rowHeight) - 1))
   const last = Math.min(count, Math.ceil((scroll + height) / rowHeight) + 1)
   const budget = drawingBudget(width, dpr)
+  function rememberPosition(value: number) {
+    if (!overlay) lanePositions.set(scrollKey, value)
+    setScroll(value)
+  }
   useLayoutEffect(() => {
     const node = element.current
     if (!node || !width || !height) return
@@ -530,12 +564,13 @@ export const TracePlot = memo(function TracePlot({
         ref={element}
         data-overlay={overlay}
         {...brush.events}
-        onKeyDown={jumpChainEdge}
-        onScroll={(e) => {
-          const value = e.currentTarget.scrollTop
-          if (!overlay) lanePositions.set(scrollKey, value)
-          setScroll(value)
+        onKeyDown={(e) => {
+          // Commit the virtual rows in the same key event. A delayed scroll
+          // after End then Home can otherwise unmount a newly focused plot.
+          const top = jumpPanelEdge(e)
+          if (top !== undefined) rememberPosition(top)
         }}
+        onScroll={(e) => rememberPosition(e.currentTarget.scrollTop)}
         role="region"
         aria-label={overlay ? "Overlaid chains" : "Traces by chain"}
         tabIndex={rowHeight * count > height + 1 ? 0 : undefined}
@@ -648,7 +683,7 @@ export const DensityPlot = memo(function DensityPlot({
     () => densityMap(snapshot, width, height, showSummary),
     [snapshot, width, height, showSummary],
   )
-  const { active, events } = useProbe(map?.points ?? noPoints)
+  const { active, events } = useProbe(map?.points ?? noPoints, chains[0])
   const focus = active?.slot ?? highlight
   const missing = chains.filter((c) => !c.workspace.density.length)
   const reason = missing

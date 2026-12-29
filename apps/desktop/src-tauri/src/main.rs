@@ -141,14 +141,11 @@ async fn rpc(
 }
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    renderer::configure();
     let bridge: Bridge = Arc::new(Mutex::new(Some(Engine::local()?)));
     let app = tauri::Builder::default()
         .manage(bridge)
-        .setup(|_app| {
-            #[cfg(target_os = "linux")]
-            renderer::configure(_app)?;
-            Ok(())
-        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![rpc])
         .build(tauri::generate_context!())?;

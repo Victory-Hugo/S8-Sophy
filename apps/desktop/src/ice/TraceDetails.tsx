@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { jumpChainEdge, usePanelScroll, useTracerUI, setTracerUI } from "./TraceLayout"
+import { jumpPanelEdge, usePanelScroll, useTracerUI, setTracerUI } from "./TraceLayout"
 import { ChevronLeft, Info, TriangleAlert } from "lucide-react"
 import { chainColor } from "./traceAxis"
 import {
@@ -313,7 +313,7 @@ export function TraceDetails({
             key={String(expanded)}
             ref={ref}
             onScroll={onScroll}
-            onKeyDown={jumpChainEdge}
+            onKeyDown={jumpPanelEdge}
             className="sp-scroller"
             role="region"
             aria-label="Retained draws by chain"

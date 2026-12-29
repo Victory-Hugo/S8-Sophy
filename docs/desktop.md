@@ -63,6 +63,8 @@
 
 使用 **Display** 切换 KDE、Histogram、Violin 和 Box plot。直方图可选 **Bins**。图表支持时可切换 **Relative** 和 **Legend**，点击图例项可隐藏或显示对应曲线。箱线图中的线表示中位数，点表示均值。
 
+同时比较数量级差异很大的参数时，在密度曲线视图勾选 **Separate scales**。每个参数单独成图，同一参数的各链共用一组坐标轴。在曲线上滚动滚轮可以上下浏览，按住 Ctrl 滚动或拖动底部滑块可以同步缩放。用 Tab 聚焦绘图区后，Home 和 End 分别跳到最上方和最下方。**Reset zoom** 恢复完整范围。
+
 **Joint-Marginal**
 
 选择两个参数检查联合分布。根据参数类型，界面会显示散点、联合频数气泡或条件分布。选择更多参数查看相关矩阵。矩阵中的 NA 表示对应相关性无定义。多链时可用 **Correlation chain** 或 **Frequency chain** 查看不同的链。

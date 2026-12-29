@@ -752,6 +752,30 @@ try {
           ) < x,
         end,
       )
+      const readout = viewport.locator('[data-slot-id="1"] output')
+      assert.equal(await readout.textContent(), "Burn-in · State 0 · 0")
+      const size = page.viewportSize()
+      const before = await attr("#traces", "data-preview-width")
+      await page.keyboard.press("End")
+      assert.equal(await readout.textContent(), "State 95 · 16")
+      await page.setViewportSize({ ...size, width: 1250 })
+      await wait((n) => {
+        const width = document.querySelector("#traces")?.dataset.previewWidth
+        return width && width !== n
+      }, before)
+      await ready("x", count)
+      assert.equal(await readout.textContent(), "State 95 · 16")
+      await page.keyboard.press("ArrowLeft")
+      assert.equal(await readout.textContent(), "State 94 · 40")
+      await page.keyboard.press("Home")
+      const narrow = await attr("#traces", "data-preview-width")
+      await page.setViewportSize(size)
+      await wait((n) => {
+        const width = document.querySelector("#traces")?.dataset.previewWidth
+        return width && width !== n
+      }, narrow)
+      await ready("x", count)
+      assert.equal(await readout.textContent(), "Burn-in · State 0 · 0")
       assert.equal(await viewport.evaluate((el) => el.scrollTop), 0)
       await viewport.focus()
     }
@@ -790,6 +814,108 @@ try {
   await ready("x", 32)
   assert.notEqual(latestId, pinnedId)
   step("export holds the displayed trace across resize and resumes at the new resolution")
+  {
+    // A dataZoom inside a grid can swallow the wheel even with zoomOnMouseWheel="ctrl".
+    // Put the pointer over a curve, not the margins where the bug is invisible.
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await openLogs(paths)
+    await ready("rootHeight", 4)
+    await waitEss()
+    await page.locator('[data-tracer-tab="estimates"]').click()
+    await page.locator('#parameterList .sp-param[data-index="0"]').click()
+    await page.locator('#parameterList .sp-param[data-index="7"]').click({ modifiers: ["Shift"] })
+    const table = () =>
+      page
+        .locator("#estimateComparison [data-field]")
+        .evaluateAll((cells) => cells.map((td) => td.dataset.value))
+    await wait(() => document.querySelectorAll("#estimateComparison tr[data-column]").length === 8)
+    const selectedFields = await table()
+    assert.ok(selectedFields.length >= 48)
+    await page.locator('[data-tracer-tab="marginal"]').click()
+    const scales = page.getByLabel("Separate scales")
+    await scales.check()
+    const plot = page.locator(".tracer-plot-frame[data-separate=true]")
+    await plot.locator("canvas").first().waitFor()
+    await draw()
+    const height = await plot.evaluate((e) => e.scrollHeight - e.clientHeight)
+    assert.ok(height > 200)
+    const box = await plot.boundingBox()
+    const pos = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + 95) }
+    const wheel = async (deltaY, modifiers = 0) => {
+      await page.mouse.move(pos.x, pos.y)
+      const session = await browser.newCDPSession(page)
+      try {
+        await session.send("Input.dispatchMouseEvent", {
+          type: "mouseWheel",
+          ...pos,
+          deltaX: 0,
+          deltaY,
+          modifiers,
+        })
+      } finally {
+        await session.detach()
+      }
+    }
+    const edge = async (bottom) =>
+      wait((bottom) => {
+        const e = document.querySelector(".tracer-plot-frame")
+        return e.scrollTop === (bottom ? e.scrollHeight - e.clientHeight : 0)
+      }, bottom)
+    const canvas = async () => {
+      await page.mouse.move(4, 4)
+      await page.waitForTimeout(300)
+      return hash(
+        await page
+          .locator(".tracer-canvas canvas")
+          .first()
+          .evaluate((el) => el.toDataURL()),
+      )
+    }
+    // A crosshair can repaint part of the hovered stroke with slightly
+    // different antialiasing. Compare the entire zoom control for scrolling,
+    // then check the complete canvas again after activating Reset zoom.
+    const range = () =>
+      page
+        .locator(".tracer-canvas canvas")
+        .first()
+        .evaluate(async (el) => {
+          const { width, height } = el
+          const pixels = el.getContext("2d").getImageData(0, height - 22, width, 22).data
+          return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pixels)))
+        })
+    const initialAxes = await canvas()
+    const initialRange = await range()
+    const beforeJob = await attr("footer[role=status]", "data-job-id")
+    await wheel(140)
+    await wait(() => document.querySelector(".tracer-plot-frame").scrollTop > 100)
+    await wheel(-500)
+    await edge(false)
+    assert.deepEqual(await range(), initialRange)
+    await plot.focus()
+    await page.keyboard.press("End")
+    await edge(true)
+    await shot("separate-axes-end")
+    await page.keyboard.press("Home")
+    await edge(false)
+    await wheel(-120, 2)
+    assert.notEqual(await canvas(), initialAxes)
+    assert.notDeepEqual(await range(), initialRange)
+    assert.equal(await plot.evaluate((e) => e.scrollTop), 0)
+    await click("Reset zoom")
+    assert.equal(await canvas(), initialAxes)
+    await scales.uncheck()
+    await page.locator(".tracer-plot-frame[data-separate=false]").waitFor()
+    const shared = await canvas()
+    await wheel(-120)
+    assert.notEqual(await canvas(), shared)
+    await click("Reset zoom")
+    assert.equal(await canvas(), shared)
+    assert.equal(await attr("footer[role=status]", "data-job-id"), beforeJob)
+    await page.locator('[data-tracer-tab="estimates"]').click()
+    await wait(() => document.querySelectorAll("#estimateComparison tr[data-column]").length === 8)
+    assert.deepEqual(await table(), selectedFields)
+    step("separate density axes scroll over curves, Ctrl+wheel zooms, shared axes zoom and reset persist")
+  }
   assert.deepEqual(check.faults, [])
   check.status = "PASS"
 } catch (e) {

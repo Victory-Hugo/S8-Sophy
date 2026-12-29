@@ -445,6 +445,11 @@ def gui_checks(env):
                 'native chain scrolling '+case)
     require(set(scroll['probes'])=={'light','dark'} and
             all(0<=first<last for first,last in scroll['probes'].values()),'nested sample inspection')
+    wheel=scroll['wheel']
+    require(wheel['opens']==0 and wheel['parameters']['target']=='.sp-param'
+            and wheel['curves']['target']=='canvas' and all(
+                item['up']==0<item['down']<=item['extra']
+                for item in (wheel['parameters'],wheel['curves'])),'native wheel input')
     interaction=native['interaction']
     require(len(interaction['screens'])>=25 and interaction['drag']['deferred_until_release']
             and interaction['inputs']['retained']==8827 and interaction['inputs']['parameters']==77
@@ -470,7 +475,7 @@ def gui_checks(env):
     browser={}
     require(ice['export_resize']['identical_bytes'] and ice['export_resize']['pinned_width']!=
             ice['export_resize']['resumed_width'],'resize replaced an export')
-    for name,n,screens in [('browser',24,40),('trace-browser',19,26)]:
+    for name,n,screens in [('browser',24,40),('trace-browser',20,27)]:
         d=passed(E/name/'summary.json')
         require(d['engine']==linux and len(d['tests'])>=n and d['count']>=screens,name)
         require(len(list((E/name).glob('*.png')))==d['count'],name+' frames')
@@ -1015,7 +1020,7 @@ GUI={
   5:('desktop-real desktop-ice desktop-controls desktop-scale',[4],[5,13]),
   6:('desktop-real desktop-ice desktop-cases',[4,5],[3,5,13,18]),
   7:('desktop-controls desktop-matrix desktop-cases',[5,7,15],[1]),
-  8:('desktop-controls figures desktop-matrix',[7],[3,5]),
+  8:('desktop-controls figures desktop-matrix desktop-scroll',[7],[3,5,20]),
   9:('desktop-controls desktop-ice desktop-matrix',[7,22],[3,13]),
   10:('desktop-controls desktop-matrix figures',[8],[]),
   11:('desktop-controls desktop-matrix fixed tree-ess',[9,21,22,23],[]),

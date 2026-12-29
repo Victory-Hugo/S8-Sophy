@@ -11,6 +11,7 @@ import { TraceName } from "./TraceGrid"
 import {
   type ChartWindow,
   chartWindows,
+  jumpPanelEdge,
   lanePositions,
   setTracerUI,
   usePanelScroll,
@@ -258,6 +259,23 @@ const CanvasPlot = memo(function CanvasPlot({
   const columns = useMemo(() => (split ? [...new Set(layers.map((l) => l.column))] : []), [split, layers])
   const layout = useRef({ count: 1, legend })
   useLayoutEffect(() => {
+    if (!split) return
+    // ECharts cancels the browser's scroll inside each grid before checking
+    // the dataZoom modifier. Let only Ctrl+wheel reach the chart. Keep native
+    // scrolling, including touchpad inertia and the browser's line settings.
+    const box = node.current!
+    function routeWheel(event: Event) {
+      if (!(event as WheelEvent).ctrlKey) event.stopPropagation()
+    }
+    const options = { capture: true, passive: true }
+    box.addEventListener("wheel", routeWheel, options)
+    box.addEventListener("mousewheel", routeWheel, options)
+    return () => {
+      box.removeEventListener("wheel", routeWheel, options)
+      box.removeEventListener("mousewheel", routeWheel, options)
+    }
+  }, [split])
+  useLayoutEffect(() => {
     const box = node.current!
     const instance = init(box, undefined, { renderer: "canvas", useDirtyRect: true })
     chart.current = instance
@@ -316,6 +334,7 @@ const CanvasPlot = memo(function CanvasPlot({
       className="tracer-plot-frame"
       ref={frame.ref}
       onScroll={frame.onScroll}
+      onKeyDown={jumpPanelEdge}
       data-separate={split}
       tabIndex={split ? 0 : undefined}
     >
@@ -713,7 +732,7 @@ export function TracePanels({
                 : frequencies
                   ? "Discrete probabilities · Scroll to zoom"
                   : split
-                    ? "Separate axes · Drag the slider to zoom all scales together"
+                    ? "Scroll through plots · Ctrl + scroll or drag the slider to zoom"
                     : "Scroll to zoom · Select legend entries to isolate layers"}
           {omitted > 0 && (
             <span className="sp-warning"> · {omitted} layers omitted from preview. Select fewer chains.</span>
