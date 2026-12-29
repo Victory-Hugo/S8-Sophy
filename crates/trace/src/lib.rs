@@ -1,5 +1,6 @@
 //! Reproducible analysis of posterior parameter traces, independent of any UI.
 mod data;
+mod demography;
 mod diagnostic;
 mod export;
 mod fft;
@@ -117,6 +118,112 @@ pub const SPECS: &[Spec] = &[
         "",
         "Show discarded prefix only on the trace plot",
     ),
+    Spec::new(
+        "model",
+        "NAME",
+        "Demographic model or comma-separated models, default constant",
+    ),
+    Spec::new(
+        "overlay",
+        "MODELS",
+        "For --model temporal, shared-axis models including time-density",
+    ),
+    Spec::new(
+        "map",
+        "ROLE=EXPR,..",
+        "Parameter bindings to columns, exp(C), log(C), neg(C) or const:N",
+    ),
+    Spec::new(
+        "root-height",
+        "NAME",
+        "Relative root height column, auto-discovered by default",
+    ),
+    Spec::new(
+        "max-height",
+        "VALUE",
+        "Root HPD lower, median, mean, upper or numeric, default upper (Tracer lower)",
+    ),
+    Spec::new(
+        "age-of-youngest",
+        "TIME",
+        "Youngest sample as decimal time or YYYY-MM-DD, default 0",
+    ),
+    Spec::new(
+        "direction",
+        "AXIS",
+        "auto (positive age selects calendar), calendar or backward",
+    ),
+    Spec::new(
+        "time-range",
+        "MIN..MAX",
+        "Explicit increasing bounds in display coordinates",
+    ),
+    Spec::new("bins", "N", "Time grid points, 2..2000, default 100"),
+    Spec::new(
+        "trees",
+        "PATH,..",
+        "Identified posterior trees, one per input in chain order",
+    ),
+    Spec::new(
+        "pairing",
+        "POLICY",
+        "Strict state identity (default) or intersect with audit",
+    ),
+    Spec::new(
+        "populations",
+        "COLS",
+        "Population columns or numbered prefix",
+    ),
+    Spec::new(
+        "skyline-populations",
+        "COLS",
+        "Skyline population columns or numbered prefix",
+    ),
+    Spec::new(
+        "skyride-populations",
+        "COLS",
+        "Skyride log population columns or numbered prefix",
+    ),
+    Spec::new(
+        "skygrid-populations",
+        "COLS",
+        "SkyGrid log population columns or numbered prefix",
+    ),
+    Spec::new(
+        "groups",
+        "COLS",
+        "Skyline integer group sizes or numbered prefix",
+    ),
+    Spec::new(
+        "cutoff",
+        "EXPR",
+        "SkyGrid cutoff column or fixed number, default skygrid.cutOff",
+    ),
+    Spec::new(
+        "change",
+        "MODE",
+        "Skyline stepwise (default), linear or exponential",
+    ),
+    Spec::new(
+        "growth-rate",
+        "",
+        "Report log population change per time for interpolated Skyline",
+    ),
+    Spec::new(
+        "density-column",
+        "EXPR",
+        "Time density observation or transformed column",
+    ),
+    Spec::new(
+        "absolute-dates",
+        "",
+        "Time density column holds absolute calendar dates",
+    ),
+    Spec::new(
+        "panel-data",
+        "PATH",
+        "Write the exact panel table as UTF-8 TSV",
+    ),
     Spec::new("panel", "NAME", "Estimates or acf"),
     Spec::new(
         "lags",
@@ -190,6 +297,9 @@ pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
     validate(r)?;
     ctx.check()?;
     let frames = data::load(r, ctx)?;
+    if r.action == Action::Demography {
+        return demography::run(r, ctx, &frames, w);
+    }
     if let Some(col) = r.opt("marginal") {
         for f in &frames {
             ensure!(
