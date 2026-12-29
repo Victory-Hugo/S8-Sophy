@@ -114,9 +114,45 @@ select option:disabled {
     transform: translateX(-5px);
   }
 }
+/* Give the press a visible state without shrinking the hit box under the
+   pointer. The local release animation also runs for keyboard activation. */
+:where(.sp-app, [role="dialog"]) button:enabled:active:not([role="option"], [role="separator"], .sp-grip),
+.sp-app :is(.sp-pick, .tracer-advanced):active {
+  opacity: 0.72;
+}
+.sp-app :is(.sp-btn, .sp-rail-item):active:not(:disabled) {
+  transform: none;
+}
+@keyframes sophy-press-wave {
+  0% {
+    opacity: 0.94;
+    transform: scale(0.44, 0.78);
+  }
+  55% {
+    opacity: 0.68;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
+  :where([data-sophy-pulse]) {
+    position: relative;
+  }
+  [data-sophy-pulse]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+    background: color-mix(in srgb, currentColor 16%, transparent);
+    animation: sophy-press-wave 280ms ease-out both;
+  }
   .sp-app[data-motion="on"][data-screen-active] .sp-work :is(.sp-page-head h1, #welcome, .settings > h2) {
-    animation: sophy-heading-in 145ms var(--sp-ease);
+    animation: sophy-heading-in 210ms var(--sp-ease);
   }
   .sp-app[data-motion="on"] .tool-nav [data-screen] > .sp-icon {
     transition: transform 140ms var(--sp-ease);
@@ -128,16 +164,18 @@ select option:disabled {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    height: 2px;
+    height: 3px;
     background: var(--sp-accent);
     pointer-events: none;
     opacity: 0;
     transform: scaleX(0.25);
     transition:
-      transform 145ms var(--sp-ease),
-      opacity 90ms ease-out;
+      transform 245ms var(--sp-ease),
+      opacity 145ms ease-out;
   }
   .sp-app[data-motion="on"] .ice-trace[data-tab] .tracer-tabs [role="tab"][aria-selected="true"] {
+    /* The static, reduced-motion underline otherwise hides the moving one. */
+    background-image: none;
     box-shadow: none;
   }
   .sp-app[data-motion="on"] .ice-trace[data-tab] .tracer-tabs [aria-selected="true"]::after {
@@ -163,7 +201,7 @@ select option:disabled {
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (appearance: base-select) and selector(select::picker(select)) {
     body:has(.sp-app[data-motion="on"]) select:open::picker(select) {
-      animation: sophy-picker-in 115ms ease-out;
+      animation: sophy-picker-in 180ms ease-out;
     }
     .sp-app[data-motion="on"] .sp-pick .sp-caret {
       transition: transform 125ms var(--sp-ease);

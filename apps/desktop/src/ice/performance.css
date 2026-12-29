@@ -7,6 +7,11 @@
 .sp-app[data-screen-active]::before {
   filter: none;
 }
+/* The soft shadow around the full glacier image costs a second large
+   paint on entry. Its existing light border provides the separation. */
+.sp-app .sp-home .sp-hero {
+  box-shadow: none;
+}
 .sp-app[data-screen-active] :is(.sp-rail, .sp-card, .sp-import) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

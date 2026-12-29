@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow"
 import { useViewScroll } from "./lib/scroll"
 import { CircleHelp, LoaderCircle, Radio, SlidersHorizontal, CircleStop, Upload, X } from "lucide-react"
 import { Navigation, Toolbar, useAppearance, useDividers } from "./ice/Shell"
+import { useControlFeedback } from "./ice/useControlFeedback"
 import { TraceWorkspace } from "./ice/TraceWorkspace"
 import { Live } from "./ice/Live"
 import { Home } from "./ice/Home"
@@ -159,6 +160,7 @@ export function App() {
   const root = useRef<HTMLDivElement>(null)
   const dark = useTheme()
   const appearance = useAppearance()
+  useControlFeedback(appearance.motion)
   const over = useDrop()
   const { screen, theme, loaded, hasParams, inspector, rail, modal, catalog, manual, publication, firstLog } =
     useApp(useShallow(chrome))
