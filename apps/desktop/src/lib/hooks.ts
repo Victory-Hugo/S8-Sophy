@@ -87,15 +87,15 @@ export function usePreview() {
 }
 
 const pageSize = 100
-export function useColumns(search: string, offset: number) {
+export function useColumns(search: string, offset: number, autoSelect = true) {
   const reload = useApp((s) => s.reload)
-  const [result, setResult] = useState({ names: [] as string[], total: 0, delphy: false })
+  const [result, setResult] = useState({ names: [] as string[], total: 0, delphy: false, error: "" })
   const task = useTask()
   const key = task?.inputs.length ? JSON.stringify(columnTask(task)) : ""
   useEffect(() => {
     let old = false
     if (!key) {
-      setResult({ names: [], total: 0, delphy: false })
+      setResult({ names: [], total: 0, delphy: false, error: "" })
       return
     }
     const timer = setTimeout(
@@ -105,14 +105,14 @@ export function useColumns(search: string, offset: number) {
           .columns(JSON.parse(key), offset, pageSize, search)
           .then((res) => {
             if (old) return
-            setResult(res)
-            if (res.names.length && !get().w.selected.length && !search && offset === 0)
+            setResult({ ...res, error: "" })
+            if (autoSelect && res.names.length && !get().w.selected.length && !search && offset === 0)
               change({ selected: [res.names[0]] })
           })
           .catch((err) => {
             if (old) return
-            setResult({ names: [], total: 0, delphy: false })
-            if (get().w.screen !== "Monitor") failure(err)
+            setResult({ names: [], total: 0, delphy: false, error: String(err) })
+            if (autoSelect && get().w.screen !== "Monitor") failure(err)
           })
       },
       search ? 160 : 0,
@@ -121,6 +121,6 @@ export function useColumns(search: string, offset: number) {
       old = true
       clearTimeout(timer)
     }
-  }, [key, offset, search, reload])
+  }, [key, offset, search, reload, autoSelect])
   return { ...result, pageSize }
 }

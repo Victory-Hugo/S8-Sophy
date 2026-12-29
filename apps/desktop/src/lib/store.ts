@@ -3,7 +3,17 @@ import { engine, type Catalog, type Job, type Mode, type Page, type Row, type Ta
 import { action, amendOption, guessKind, initial, type Kind, type Source, type Workspace } from "./workspace"
 
 export type Modal =
-  "paths" | "export" | "command" | "help" | "options" | "save" | "open" | "new" | "connection" | null
+  | "paths"
+  | "export"
+  | "command"
+  | "help"
+  | "options"
+  | "save"
+  | "open"
+  | "new"
+  | "connection"
+  | "models"
+  | null
 interface State {
   catalog?: Catalog
   manual?: Row

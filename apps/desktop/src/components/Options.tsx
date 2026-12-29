@@ -75,7 +75,12 @@ export function PathField({ label, value, set, output, multiple, directory, sugg
   )
 }
 
-function Entry({ spec, value, set, detail }: { spec: Spec; detail?: boolean } & Omit<Control, "label">) {
+export function Entry({
+  spec,
+  value,
+  set,
+  detail,
+}: { spec: Spec; detail?: boolean } & Omit<Control, "label">) {
   const name = spec.name
   const id = useId()
   const opts = choices[name]

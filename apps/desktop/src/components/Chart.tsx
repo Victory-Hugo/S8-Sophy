@@ -57,6 +57,7 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
     const patterns = ["solid", [7, 3], [2, 3], [7, 2, 2, 2], [12, 4], [4, 2, 4, 5]]
     const symbols = ["circle", "diamond", "triangle", "rect", "roundRect"]
     const categorical = series.length > 0 && series.every((s) => s.categorical)
+    const units = [...new Set(series.map((s) => s.unit || ""))]
     const options: EChartsCoreOption = {
       color: colors,
       backgroundColor: "transparent",
@@ -83,7 +84,13 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
         textStyle: { color: ink },
         pageTextStyle: { color: ink },
       },
-      grid: { left: 12, right: 28, top: compact ? 42 : 57, bottom: compact ? 48 : 80, containLabel: true },
+      grid: {
+        left: 12,
+        right: 28,
+        top: compact ? 42 : units.some(Boolean) ? 72 : 57,
+        bottom: compact ? 48 : 80,
+        containLabel: true,
+      },
       xAxis: {
         type: categorical ? "category" : "value",
         scale: true,
@@ -95,13 +102,18 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
         nameTextStyle: { color: ink, fontSize: 11 },
         splitLine: { lineStyle: { color: line, type: "dotted" } },
       },
-      yAxis: {
+      yAxis: (units.length ? units : [""]).map((unit, i) => ({
+        name: unit,
+        nameLocation: "end",
+        nameGap: 10,
+        nameTextStyle: { color: ink, align: i ? "right" : "left", fontSize: 11 },
+        position: i ? "right" : "left",
         type: "value",
         scale: true,
         splitNumber: 5,
-        splitLine: { lineStyle: { color: line } },
+        splitLine: { show: i === 0, lineStyle: { color: line } },
         axisLabel: { hideOverlap: true, color: ink, margin: 11 },
-      },
+      })),
       dataZoom: [
         { type: "inside", filterMode: "none", throttle: 45 },
         {
@@ -121,6 +133,7 @@ export function Chart({ series, dark, xLabel, reset, dataId, compact = false }: 
       series: series.map((s, index) => ({
         name: s.name,
         data: s.data,
+        yAxisIndex: units.indexOf(s.unit || ""),
         type: s.kind ?? "line",
         showSymbol: s.data.length <= 36,
         markLine:

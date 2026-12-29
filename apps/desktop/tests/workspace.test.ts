@@ -5,6 +5,7 @@ import { display } from "../src/lib/format"
 import { inputSpecs, outputSpecs, setField } from "../src/lib/options"
 import { chainPalette, palette } from "../src/lib/palette"
 import { layers } from "../src/lib/series"
+import { binding, bindRole, modelOptions, modelRoles, selectedModels } from "../src/lib/history"
 import { openProject } from "../src/lib/project"
 import { readRequest, taskJson } from "../src/lib/request"
 import {
@@ -175,6 +176,33 @@ describe("project persistence", () => {
     ]) {
       expect(() => openProject({ ...project, workspace: { ...workspace, ...patch } }, catalog, "")).toThrow()
     }
+  })
+})
+describe("demographic model controls", () => {
+  it("preserves order and role expressions in a temporal overlay", () => {
+    const names = ["constant", "exponential", "time-density"]
+    const draft = bindRole(bindRole({}, "rate", "neg(rateLog)"), "n0", "const:200")
+    const { options } = modelOptions(draft, names, true)
+    expect(options).toEqual({
+      model: "temporal",
+      overlay: names.join(","),
+      map: "rate=neg(rateLog),n0=const:200",
+    })
+    expect(selectedModels(options)).toEqual(names)
+    expect(modelRoles(names, "sophy")).toEqual(["n0", "rate"])
+    expect(binding(options, "rate")).toBe("neg(rateLog)")
+    expect(bindRole(options, "n0", "").map).toBe("rate=neg(rateLog)")
+  })
+  it("lists bindings and incompatible options when changing models", () => {
+    expect(modelRoles(["two-epoch"], "tracer")).toContain("n2")
+    expect(modelRoles(["two-epoch"], "sophy")).not.toContain("n2")
+    const { options, removed } = modelOptions(
+      { model: "temporal", overlay: "skyline", trees: "a.trees", pairing: "strict", bins: "45" },
+      ["exponential"],
+      false,
+    )
+    expect(removed).toEqual(["trees", "pairing"])
+    expect(options).toEqual({ model: "exponential", bins: "45" })
   })
 })
 describe("CLI request exchange", () => {

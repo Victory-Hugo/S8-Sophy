@@ -13,16 +13,22 @@ function curves(data: Row[], center: string, intervals: boolean) {
   const chainContrast = new Set(data.map((h) => h.chain)).size > 1
   for (const [i, h] of data.entries()) {
     const points = rows(h.points)
-    const curve = (field: string) => points.map((point) => [point.time, point[field]])
-    series.push({ name: label(h), data: curve(center), colorGroup: i, chainContrast, traceIndex: i })
+    // Time-density bins carry their ordinate in mean. Match Rust's choice
+    // of the plotted field for rows without a median.
+    const curve = (field: string) =>
+      points.map((point) => [point.time, point[field] ?? (field === "median" ? point.mean : null)])
+    const unit = String(h.unit)
+    series.push({ name: label(h), data: curve(center), colorGroup: i, chainContrast, traceIndex: i, unit })
     if (intervals) {
       for (const field of ["lower", "upper"])
-        series.push({
-          name: label(h) + " " + field,
-          data: curve(field),
-          colorGroup: i,
-          dashed: true,
-        })
+        if (points.some((p) => p[field] != null))
+          series.push({
+            name: label(h) + " " + field,
+            unit,
+            data: curve(field),
+            colorGroup: i,
+            dashed: true,
+          })
     }
   }
   return series
@@ -41,9 +47,11 @@ export function History({ data, id, dark, reset }: Props) {
   const first = data[0]
   const calendar = isRow(first?.grid) && first.grid.calendar
   const series = useMemo(() => curves(data, center, intervals), [data, center, intervals])
+  const units = [...new Set(series.map((s) => s.unit))]
+  const axis = calendar ? "Calendar time" : "Time before present"
   return (
     <>
-      <Metrics record={first} labels={{ unit: "Unit" }}>
+      <Metrics record={first} labels={units.length === 1 ? { unit: "Unit" } : {}}>
         <span>{center === "mean" ? "Mean" : "Median"}</span>
         <Button variant="outline" size="xs" aria-pressed={intervals} onClick={() => setIntervals(!intervals)}>
           Interval bounds
@@ -63,13 +71,22 @@ export function History({ data, id, dark, reset }: Props) {
           ))}
         </select>
       </Metrics>
-      <Chart
-        series={series}
-        dark={dark}
-        reset={reset}
-        dataId={id}
-        xLabel={calendar ? "Calendar time" : "Time before present"}
-      />
+      {units.length > 2 ? (
+        <div className="small-multiples">
+          {units.map((unit) => (
+            <Chart
+              key={unit}
+              series={series.filter((s) => s.unit === unit)}
+              dark={dark}
+              reset={reset}
+              dataId={id + unit}
+              xLabel={axis}
+            />
+          ))}
+        </div>
+      ) : (
+        <Chart series={series} dark={dark} reset={reset} dataId={id} xLabel={axis} />
+      )}
       <div className="summary">
         {selected ? (
           <DataTable

@@ -30,6 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { Guide } from "./components/Guide"
+import { ModelDialog } from "./components/Models"
 import { t } from "./lib/i18n"
 import { Button } from "./components/ui/button"
 import { Preferences, ProjectDialog } from "./components/Projects"
@@ -459,6 +460,7 @@ export function App() {
       </div>
       <PathDialog />
       {modal === "help" && <Guide />}
+      {catalog && modal === "models" && <ModelDialog />}
       {catalog && modal === "options" && <OptionDialog />}
       {catalog && modal === "export" && <ExportDialog />}
       {catalog && modal === "command" && <CommandDialog />}

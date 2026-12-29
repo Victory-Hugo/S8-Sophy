@@ -140,7 +140,7 @@ const field = (name, value) =>
   )
 const table = (name) => page.getByRole("table", { name, exact: true }).waitFor()
 const shot = async (name) => {
-  const bytes = await page.screenshot({ path: join(folder, name + ".png") })
+  const bytes = await page.screenshot({ path: join(folder, name + ".png"), animations: "disabled" })
   check.screenshots.push({ name, sha256: hash(bytes), size: page.viewportSize() })
 }
 const step = (name) => {
@@ -360,6 +360,35 @@ try {
   await switchView("History table", "0")
   await table("Grid")
   step("estimates, distributions, diagnostics and demographic grids")
+  await click("Choose models")
+  const model = page.getByRole("dialog")
+  await model.getByRole("checkbox", { name: "exponential", exact: true }).check()
+  await model.getByRole("checkbox", { name: "time-density", exact: true }).check()
+  await model.getByRole("checkbox", { name: "Temporal overlay on a shared time grid" }).check()
+  for (const [role, column] of [
+    ["n0", "populationSize"],
+    ["rate", "rate"],
+    ["density-column", "rootHeight"],
+  ]) {
+    await model.getByLabel("Bind " + role, { exact: true }).focus()
+    await model.getByRole("button", { name: column, exact: true }).click()
+    assert.equal(await model.getByLabel("Bind " + role, { exact: true }).inputValue(), column)
+  }
+  assert.ok((await model.getByRole("button", { name: "rootHeight", exact: true }).boundingBox()).height < 40)
+  await shot("models")
+  await click("Apply models")
+  await field("model", "exponential")
+  await field("model", "time-density")
+  await field("unit", "probability/time")
+  await shot("temporal")
+  await click("CLI request")
+  const temporal = JSON.parse(await page.getByTestId("request-json").inputValue())
+  assert.equal(temporal.options.model, "temporal")
+  assert.equal(temporal.options.overlay, "constant,exponential,time-density")
+  assert.equal(temporal.options.map, "n0=populationSize,rate=rate")
+  assert.equal(temporal.options["density-column"], "rootHeight")
+  await click("Done")
+  step("temporal model selection, log bindings, mixed units and config parity")
   await nav("Combine")
   await table("Selection")
   await click("Mappings")
