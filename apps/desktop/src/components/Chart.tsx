@@ -3,7 +3,6 @@ import {init, use, type ECharts, type EChartsCoreOption} from "echarts/core"
 import {BarChart, LineChart, ScatterChart} from "echarts/charts"
 import {CanvasRenderer} from "echarts/renderers"
 import {DataZoomComponent, GridComponent, LegendComponent, TooltipComponent} from "echarts/components"
-import {short} from "@/lib/format"
 import {rows, type Row} from "@/lib/engine"
 
 use([CanvasRenderer, LineChart, BarChart, ScatterChart, TooltipComponent, GridComponent, DataZoomComponent, LegendComponent])
@@ -61,14 +60,14 @@ export function Chart({ series, dark, xLabel, reset, dataId }: Props) {
       xAxis: {
         type: "value", scale: true, name: xLabel, nameLocation: "middle", nameGap: 29,
         axisLine: {show: true, onZero: false, lineStyle: {color: line}},
-        axisLabel: {hideOverlap: true, formatter: short, color: ink},
+        axisLabel: {hideOverlap: true, color: ink},
         nameTextStyle: {color: ink, fontSize: 11},
         splitLine: {lineStyle: {color: line, type: "dotted"}},
       },
       yAxis: {
         type: "value", scale: true, splitNumber: 5,
         splitLine: {lineStyle: {color: line}},
-        axisLabel: {hideOverlap: true, formatter: short, color: ink, margin: 11},
+        axisLabel: {hideOverlap: true, color: ink, margin: 11},
       },
       dataZoom: [
         {type: "inside", filterMode: "none", throttle: 45},

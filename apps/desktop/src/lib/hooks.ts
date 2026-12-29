@@ -6,7 +6,7 @@ import { addFiles, change, failure, get, run, stop, update, useApp } from "./sto
 import { action, makeTask, type Kind } from "./workspace"
 
 export async function chooseFiles(kind?: Kind) {
-  if (get().host) { update({modal: "paths"}); return }
+  if (get().host) { update({modal: "paths", forcedKind: kind}); return }
   try {
     const files = await open({ multiple: true, title: "Add posterior files" })
     if (files) addFiles(files, kind)
@@ -50,6 +50,9 @@ export function usePreview() {
   const task = useTask()
   const w = useApp(s => s.w)
   const reload = useApp(s => s.reload)
+  const publication = useApp(s => s.publication)
+  const render = publication && !!task && ["trace", "analyse", "demography"].includes(task.action)
+  const watch = w.screen === "Monitor" && w.follow
   const ready = task && !["Dashboard", "Settings"].includes(w.screen) &&
     (task.inputs.length || task.options.services === "true") &&
     (action(w) !== "trace" && action(w) !== "monitor" || w.selected.length)
@@ -59,14 +62,13 @@ export function usePreview() {
     stop()
     if (!key) return
     const next: Task = JSON.parse(key)
-    const timer = setTimeout(() => run(next, next.action === "monitor" ? "watch" : "preview"), 230)
+    const timer = setTimeout(() => run(next, watch ? "watch" : "preview", render ? "render" : undefined), 230)
     return () => clearTimeout(timer)
-  }, [key, reload])
+  }, [key, reload, render, watch])
 }
 
 const pageSize = 100
 export function useColumns(search: string, offset: number) {
-  const w = useApp(s => s.w)
   const reload = useApp(s => s.reload)
   const [result, setResult] = useState({names: [] as string[], total: 0})
   const task = useTask()
@@ -74,7 +76,6 @@ export function useColumns(search: string, offset: number) {
     ...task, options: task.options.recursive ? { recursive: "true" } : {},
     columns: [], burnin: null, chain_burnin: {}, thin: 1,
   }) : ""
-  const blank = !w.selected.length
   useEffect(() => {
     let old = false
     if (!key) {setResult({names: [], total: 0}); return}
@@ -91,6 +92,6 @@ export function useColumns(search: string, offset: number) {
       })
     }, search ? 160 : 0)
     return () => {old = true; clearTimeout(timer)}
-  }, [key, offset, search, blank, reload])
+  }, [key, offset, search, reload])
   return {...result, pageSize}
 }

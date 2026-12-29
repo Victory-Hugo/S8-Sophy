@@ -1,12 +1,14 @@
-import {useState} from "react"
+import {useEffect, useState} from "react"
 import {
-  Activity, AreaChart, ChartNoAxesCombined, CircleStop, FileInput, FilePlus2,
+  Activity, AreaChart, BookOpen, Code2, Download, FilePlus, Save, Server, ChartNoAxesCombined, CircleStop, FileInput, FilePlus2,
   FolderOpen, GitMerge, LayoutDashboard, LoaderCircle, Moon, PanelLeft, PanelRight,
   Radio, RefreshCw, Settings2, SlidersHorizontal, Sun, TableProperties, Waypoints,
   type LucideIcon,
 } from "lucide-react"
 import {Button} from "./components/ui/button"
-import {Input} from "./components/ui/input"
+import {Preferences, ProjectDialog} from "./components/Projects"
+import {OptionDialog} from "./components/Options"
+import {CommandDialog, ExportDialog} from "./components/Exports"
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "./components/ui/dialog"
 import {ErrorBar, IconButton} from "./components/Common"
 import {Inspector} from "./components/Inspector"
@@ -15,7 +17,7 @@ import {Results} from "./components/Results"
 import {chooseFiles, useDrop, usePreview, useTheme} from "./lib/hooks"
 import {addFiles, change, retry, stop, update, useApp} from "./lib/store"
 import {action, fileName, kind, names, screens, type Screen} from "./lib/workspace"
-import {bytes, display} from "./lib/format"
+import {bytes} from "./lib/format"
 
 const icons: Record<Screen, LucideIcon> = {
   Dashboard: LayoutDashboard, Traces: Activity, Estimates: TableProperties,
@@ -52,32 +54,60 @@ function TopBar({dark}: {dark: boolean}) {
   const nav = useApp(s => s.nav)
   const inspector = useApp(s => s.inspector)
   const hasTools = !["Dashboard","Settings"].includes(w.screen)
+  const catalog = useApp(s => s.catalog)
+  const ready = catalog && (w[kind(w)].some(s => s.enabled) || w.options[action(w)]?.services === "true")
   return <header>
     <IconButton label="Toggle navigation" onClick={() => update({nav: !nav})}><PanelLeft/></IconButton>
     <span className="project-name truncate">{w.name}</span>
     <span className="separator">/</span><h1>{w.screen}</h1>
     <div className="spacer"/>
+    <IconButton label="Open project" onClick={() => update({modal: "open"})}><FolderOpen/></IconButton>
+    <IconButton label="Save project as" onClick={() => update({modal: "save"})}><Save/></IconButton>
+    {hasTools && <IconButton label="CLI request" disabled={!ready} onClick={() => update({modal: "command"})}><Code2/></IconButton>}
     {hasTools && <IconButton label="Reload inputs" onClick={retry}><RefreshCw/></IconButton>}
     <IconButton label={dark ? "Light theme" : "Dark theme"} onClick={() => change({theme: dark ? "light" : "dark"})}>{dark ? <Sun/> : <Moon/>}</IconButton>
-    <Button size="sm" onClick={() => chooseFiles()}><FilePlus2/>Add files</Button>
+    <Button size="sm" variant={hasTools ? "outline" : "default"} onClick={() => chooseFiles()}><FilePlus2/>Add files</Button>
+    {hasTools && <Button size="sm" disabled={!ready} onClick={() => update({modal: "export"})}><Download/>Export</Button>}
     {hasTools && <IconButton label="Toggle properties" aria-pressed={inspector} onClick={() => update({inspector: !inspector})}><PanelRight/></IconButton>}
   </header>
 }
 function Welcome() {
   const w = useApp(s => s.w)
+  const host = useApp(s => s.host)
+  const count = w.logs.length + w.trees.length
   return <div className="welcome">
     <div className="kicker">Sophy · Summaries of Phylogenies</div>
-    <h2>Posterior workspace</h2>
+    <h2>{count ? w.name : "Posterior workspace"}</h2>
     <p>Inspect chains, compare distributions and summarise posterior trees.</p>
-    <div className="drop-target">
-      <FolderOpen size={32} strokeWidth={1.45}/>
-      <strong>Drop logs or trees here</strong>
-      <span className="hint">Delimited logs, NEXUS, Newick and gzip</span>
-      <div className="row">
-        <Button size="sm" onClick={() => chooseFiles()}><FilePlus2/>Browse files</Button>
-        <Button size="sm" variant="outline" onClick={() => update({modal: "paths"})}>Enter paths</Button>
+    <div className="welcome-grid">
+      <div className="drop-target">
+        <FilePlus2 size={30} strokeWidth={1.5}/>
+        <strong>{host ? "Add files from the server" : "Drop logs or trees here"}</strong>
+        <span className="hint">Delimited logs, NEXUS, Newick and gzip</span>
+        <div className="row">
+          {!host && <Button size="sm" onClick={() => chooseFiles()}><FolderOpen/>Browse files</Button>}
+          <Button size="sm" variant={host ? "default" : "outline"} onClick={() => update({modal: "paths", forcedKind: undefined})}>Enter paths</Button>
+        </div>
+      </div>
+      <div className="welcome-actions">
+        <button onClick={() => update({modal: "open"})}><FolderOpen/><span><strong>Open project</strong><small>Restore files and settings</small></span></button>
+        <button onClick={() => update({modal: "new"})}><FilePlus/><span><strong>New project</strong><small>Start a separate workspace</small></span></button>
+        <button onClick={() => change({screen: "Settings"})}><Server/><span><strong>{host || "Connect via SSH"}</strong><small>Manage the compute location</small></span></button>
       </div>
     </div>
+    {w.screen === "Dashboard" && <div className="launch">
+      <div className="section-title">Analysis tools</div>
+      <div className="launch-grid">
+        {([["Traces", "Plot chains and inspect burn-in"], ["Estimates", "Compare estimates and intervals"],
+          ["Distributions", "Explore joint and marginal densities"], ["Diagnostics","Inspect ESS, R̂ and autocorrelation"],
+          ["Demography", "Reconstruct population histories"], ["Trees", "Summarise and annotate trees"],
+          ["Combine", "Preview and merge posterior files"], ["Monitor", "Follow active chains"]] as const).map(([screen, text]) => {
+          const Icon = icons[screen]
+          return <button key={screen} onClick={() => change({screen})}><Icon/><span><strong>{screen}</strong><small>{text}</small></span></button>
+        })}
+      </div>
+    </div>}
+    {count === 0 && <div className="tip"><BookOpen size={16}/>Add one file per chain. Choose a parameter to plot it, then use the checkboxes to compare parameters.</div>}
     {(w.logs.length + w.trees.length > 0) && <div className="file-overview">
       <div className="section-title">Project files</div>
       {(["logs","trees"] as const).map(key => w[key].map((s, i) =>
@@ -106,7 +136,8 @@ function Status() {
 function PathDialog() {
   const visible = useApp(s => s.modal === "paths")
   const [text, setText] = useState("")
-  function close() { update({modal: null}); setText("") }
+  const forced = useApp(s => s.forcedKind)
+  function close() { update({modal: null, forcedKind: undefined}); setText("") }
   return <Dialog open={visible} onOpenChange={open => {if (!open) close()}}>
     <DialogContent>
       <DialogHeader><DialogTitle>Add files by path</DialogTitle>
@@ -115,35 +146,32 @@ function PathDialog() {
       <textarea rows={6} aria-label="File paths" value={text} onChange={e => setText(e.target.value)}/>
       <DialogFooter>
         <Button variant="outline" onClick={close}>Cancel</Button>
-        <Button disabled={!text.trim()} onClick={() => {addFiles(text.split(/\r?\n/).filter(Boolean)); close()}}>Import</Button>
+        <Button disabled={!text.trim()} onClick={() => {addFiles(text.split(/\r?\n/).filter(Boolean), forced); close()}}>Import</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
 }
-function Preferences() {
-  const w = useApp(s => s.w)
-  const catalog = useApp(s => s.catalog)
-  return <div className="welcome">
-    <h2>Settings</h2>
-    <section className="section">
-      <div className="section-title">Workspace</div>
-      <label className="field"><span>Project name</span><Input value={w.name} onChange={e => change({name: e.target.value})}/></label>
-      <label className="field"><span>Theme</span><select value={w.theme} onChange={e => change({theme: e.target.value as typeof w.theme})}>
-        <option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option>
-      </select></label>
-    </section>
-    <section className="section">
-      <div className="section-title">Rust engine</div>
-      <p>Worker threads · {display(catalog?.defaults.threads)}</p>
-    </section>
-  </div>
-}
 export function App() {
   const dark = useTheme()
   const over = useDrop()
-  const {w, inspector, rail} = useApp()
-  const hasParams = ["analyse", "trace", "monitor"].includes(action(w))
-  const loaded = w[kind(w)].some(s => s.enabled)
+  const {w, inspector, rail, modal, catalog} = useApp()
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (modal || event.altKey || !(event.ctrlKey || event.metaKey)) return
+      const k = event.key.toLowerCase()
+      if (["o", "s", "n", "i", "r"].includes(k)) event.preventDefault()
+      if (k === "o") update({modal: "open"})
+      if (k === "s") update({modal: "save"})
+      if (k === "n") update({modal: "new"})
+      if (k === "i") void chooseFiles()
+      if (k === "r") retry()
+    }
+    window.addEventListener("keydown", down)
+    return () => window.removeEventListener("keydown", down)
+  }, [modal])
+  const hasParams = ["analyse", "trace", "monitor"].includes(action(w)) ||
+    (action(w) === "combine" && !w.combineAll && w.combineKind === "logs")
+  const loaded = w[kind(w)].some(s => s.enabled) || w.options[action(w)]?.services === "true"
   usePreview()
   return <div className="app">
     <SideNav/>
@@ -155,7 +183,7 @@ export function App() {
           {loaded && hasParams && <div className={rail ? "param-container" : "hidden"}><Parameters/></div>}
           <div className="work">
             {loaded && hasParams && <IconButton label="Toggle parameters" className="toggle-params" onClick={() => update({rail: !rail})}><SlidersHorizontal/></IconButton>}
-            {loaded ? <Results dark={dark}/> : <Welcome/>}
+            {loaded ? <Results key={w.screen} dark={dark}/> : <Welcome/>}
           </div>
           {inspector && <Inspector/>}
         </>}
@@ -163,6 +191,10 @@ export function App() {
       <Status/>
     </div>
     <PathDialog/>
+    {catalog && modal === "options" && <OptionDialog/>}
+    {catalog && modal === "export" && <ExportDialog/>}
+    {catalog && modal === "command" && <CommandDialog/>}
+    {(modal === "open" || modal === "new" || modal === "save") && <ProjectDialog/>}
     {over && <div className="drop-overlay">Release to add posterior files</div>}
   </div>
 }

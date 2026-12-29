@@ -1,5 +1,6 @@
 import {useMemo, useState} from "react"
 import {RotateCcw, Table2} from "lucide-react"
+import {Figure, PlotMode, ViewSelect} from "./Views"
 import {Chart, layers} from "./Chart"
 import {IconButton, Pager} from "./Common"
 import {display} from "@/lib/format"
@@ -22,7 +23,6 @@ export function DataTable({data, labels}: {data: Row[]; labels: Record<string, s
 }
 export function Results({dark}: {dark: boolean}) {
   const result = useApp(s => s.result)
-  const w = useApp(s => s.w)
   const job = useApp(s => s.job)
   const [raw, setRaw] = useState(false)
   const [reset, setReset] = useState(0)
@@ -32,16 +32,20 @@ export function Results({dark}: {dark: boolean}) {
   const d = first?.diagnostics
   const chart = !raw && series.length > 0
   const panel = first?.panel
-  const axis = panel === "trace" || panel === "diagnostics" ? "MCMC state" : panel === "acf" ? "Lag" : "Value"
+  const origin = rows(first?.layers)[0]?.state_origin
+  const stateLabel = origin && origin !== "0" ? "State offset from " + String(origin) : "MCMC state"
+  const axis = panel === "trace" || panel === "diagnostics" ? stateLabel : panel === "acf" ? "Lag" : "Value"
   return <div className="analysis">
     <div className="tools">
-      <strong className="truncate">{w.selected.join(", ") || w.screen}</strong>
+      <ViewSelect/>
       <div className="spacer"/>
       <Pager/>
+      <PlotMode/>
       {chart && <IconButton label="Reset chart zoom" onClick={() => setReset(reset + 1)}><RotateCcw/></IconButton>}
       <IconButton label="Inspect original result" aria-pressed={raw} onClick={() => setRaw(!raw)}><Table2/></IconButton>
     </div>
     {!result ? <div className="center hint">{job?.status === "failed" ? "Adjust settings and retry" : "Waiting for results"}</div>
+      : !raw && typeof first?.svg === "string" ? <Figure svg={first.svg}/>
       : raw || result.text != null || !first || !("column" in first)
         ? <pre className="source-code">{result.text ?? JSON.stringify(result.data, null, 2)}</pre>
         : <>

@@ -5,7 +5,7 @@ export const actions = ["analyse", "trace", "demography", "annotate", "treetrace
 export type Action = typeof actions[number]
 export type Compat = "sophy" | "tracer" | "beastx" | "beast2"
 export type InputFormat = Exclude<Compat, "sophy" | "tracer"> | "auto" | "delphy"
-export type Burnin = { percent: number } | { samples: number } | { states: number }
+export type Burnin = { percent: number } | { samples: number } | { states: number | string }
 export type Options = Record<string, string>
 export interface Task {
   version: 1
@@ -51,7 +51,7 @@ export interface Page {
   offset: number
   pages: number
 }
-interface Columns { names: string[]; total: number }
+interface Columns { names: string[]; total: number; delphy: boolean }
 function rpc<T>(op: string, args: Row = {}) {
   return invoke<T>("rpc", { request: { op, ...args } })
 }
@@ -63,7 +63,8 @@ export const engine = {
   poll: (id: number) => rpc<Job>("poll", { id }),
   page: (id: number, index: number) => rpc<Page>("page", { id, index }),
   cancel: (id: number) => rpc<{cancelled: true}>("cancel", { id }),
-  snapshot: (id: number, output: string) => rpc<{id: number}>("snapshot", { id, output }),
+  snapshot: (id: number, output: string, generation: number) => rpc<{id: number}>("snapshot", { id, output, generation }),
+  render: (task: Task) => rpc<{id: number}>("render", {task}),
   connect: (host: string, executable: string) => rpc<Catalog>("connect", { host, executable }),
   disconnect: () => rpc<Catalog>("disconnect"),
   save: (path: string, project: object) => rpc<{saved: true}>("save_project", { path, project }),

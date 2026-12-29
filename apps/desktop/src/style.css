@@ -207,3 +207,57 @@ th:first-child, td:first-child, td[data-field=column] {text-align: left;}
   .tools {height: 44px;}
   .work > .toggle-params {top: 6px;}
 }
+/* Dialogs and input forms */
+[data-slot="dialog-content"] {font-size: 13px; max-height: calc(100dvh - 30px); overflow: auto;}
+[data-slot="dialog-content"].wide-modal {width: min(720px, 94vw); max-width: min(720px, 94vw);}
+[data-slot="dialog-description"] {font-size: 13px;}
+[data-slot="switch"] {border-color: transparent;}
+.invalid {color: var(--danger); overflow-wrap: anywhere; padding: 4px 0;}
+.wrap {white-space: pre-wrap; overflow-wrap: anywhere;}
+.path {min-width: 0;}
+.path .row {gap: 2px;}
+.path button {border: 1px solid var(--edge); width: 30px; height: 30px;}
+.shortcuts > div + div {margin-top: 11px;}
+.entry {display: grid; grid-template-columns: 1fr; gap: 4px; align-items: center; min-width: 0;}
+.entry.flag {grid-template-columns: 1fr auto;}
+.entry.flag .entry-control {display: flex;}
+.entry-label {font-size: 12px;}
+.entry .link {text-align: left; font-size: 11px;}
+.shortcuts .hint {margin-top: 4px; font-size: 11px;}
+.option-row {border-bottom: 1px solid var(--faint); padding: 9px 4px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 7px;}
+.option-row .entry {grid-template-columns: 165px minmax(0, 1fr); gap: 4px 13px;}
+.option-row .entry-label {font-family: var(--mono); font-weight: 600; color: var(--brand);}
+.option-row .entry p, .option-row .entry .link {grid-column: span 2;}
+.options-list {height: min(54vh, 520px); overflow: auto; border-block: 1px solid var(--edge);}
+.output-list {overflow: auto; max-height: 54vh; padding-right: 5px;}
+.output-list > * + * {margin-top: 9px;}
+.output-list .section-title {border-top: 1px solid var(--edge); padding-top: 12px; margin-top: 12px;}
+.field > *, .entry > * {min-width: 0;}
+select.view {width: auto; max-width: 195px; font-weight: 550;}
+.figure {overflow: auto; flex: 1; border-block: 1px solid var(--edge); background: var(--paper);}
+.figure img {max-width: none; margin: 0 auto; background: white;}
+.figure-footer {padding: 8px 14px; color: var(--muted); font-size: 12px;}
+.welcome-grid {display: grid; grid-template-columns: minmax(320px, 1.32fr) minmax(255px, 1fr); gap: 24px; margin: 24px 0 30px;}
+.welcome-grid .drop-target {margin: 0;}
+.welcome-actions, .launch-grid {display: grid; grid-template-columns: 1fr; align-items: stretch; gap: 3px;}
+.welcome-actions button, .launch-grid button {display: flex; align-items: center; gap: 14px; border-radius: 5px; padding: 10px 13px; text-align: left;}
+.welcome-actions button:hover, .launch-grid button:hover {background: var(--hover);}
+.welcome-actions svg, .launch-grid svg {width: 20px; height: 20px; stroke-width: 1.7; color: var(--brand);}
+.welcome-actions small, .launch-grid small {display: block; color: var(--muted); margin-top: 1px; font-size: 12px;}
+.welcome-actions strong, .launch-grid strong {font-weight: 590;}
+.launch, .file-overview {border-top: 1px solid var(--edge); padding: 16px 0;}
+.launch-grid {grid-template-columns: 1fr 1fr;}
+.tip {display: flex; align-items: center; gap: 9px; padding: 12px 6px; color: var(--muted); font-size: 12px;}
+.tip svg {flex-shrink: 0;}
+.settings {margin: 0 auto; flex: 1; max-width: 880px; padding: 26px 34px; overflow: auto;}
+.settings > .hint {margin-top: 20px;}
+.setting {display: grid; grid-template-columns: minmax(142px, 1fr) minmax(345px, 2fr); gap: 30px; padding: 22px 0; align-items: start; font-size: 13px;}
+.setting h3 {font-weight: 620; font-size: 14px; display: flex; align-items: center; gap: 8px; min-height: 30px;}
+.setting h3 svg {height: 18px; width: 18px; color: var(--brand);}
+.setting > div > * + * {margin-top: 12px;}
+.engine-name {font-weight: 650; color: var(--brand); overflow-wrap: anywhere;}
+.work .welcome-grid {grid-template-columns: 1fr;}
+@media (max-width: 1000px) {
+  .project-name,.separator {display: none;}
+  header {gap: 5px;}
+}
