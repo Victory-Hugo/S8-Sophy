@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess as sp
 import tarfile
@@ -22,8 +23,10 @@ PROOF=Path("reports/evidence")
 LINUX={"sophy":Path("target/release/sophy"),
        "sophy-desktop":Path("apps/desktop/src-tauri/target/release/sophy-desktop")}
 WINDOWS=("sophy.exe","sophy-desktop.exe","WebView2Loader.dll")
-PRIVATE=tuple(str(p).encode() for p in (ROOT, Path.home()) if str(p)!="/")
-EXCLUDE={".git",".sophy","__pycache__","node_modules","reference","references","target","datasets",
+PRIVATE=tuple({name.encode(encoding) for p in (ROOT, Path.home()) if str(p)!="/"
+              for name in (str(p),str(p).replace("/", "\\"),str(p).replace("/", "\\\\"))
+              for encoding in ("utf-8","utf-16le")})
+EXCLUDE={".git",".sophy",".java",".userPrefs","__pycache__","node_modules","reference","references","target","datasets",
          ".local",".env",".venv","Sophy-UI-Kit","scratch","worktrees"}
 
 
@@ -158,7 +161,7 @@ def programs(head,epoch,windows):
     for p in [Path("KIT.sha256"),Path("TASKS.md"),Path("START.txt"),*Path("tasks").glob("0[0-7]-*.md")]:
         source[p.as_posix()]=p
     common={k:p for k,p in source.items() if k=="LICENSE" or k.startswith(("docs/","tests/fixtures/"))}
-    common.update({"README.md":Path("docs/README.md"),"UI-NOTICES.md":Path("apps/desktop/src/ui/NOTICES.md"),
+    common.update({"UI-NOTICES.md":Path("apps/desktop/src/ui/NOTICES.md"),
         "Inter-OFL.txt":Path("apps/desktop/src/ui/assets/OFL.txt"),"NotoSans-OFL.txt":Path("crates/trace/assets/NotoSans-OFL.txt"),
         "SHADCN-LICENSE.md":Path("apps/desktop/SHADCN-LICENSE.md")})
     result={"commit":head,"archives":[],"artifacts":{k:receipt(v) for k,v in LINUX.items()}}
@@ -166,6 +169,16 @@ def programs(head,epoch,windows):
         revision=Path(temp)/"REVISION"
         revision.write_text(head+"\n")
         common["REVISION"]=source["REVISION"]=revision
+        # Relative links inside the copy at the application root must still
+        # resolve to the original guides and machine-readable examples.
+        def to_docs(match):
+            path="docs/"+match[1]
+            require(path in common,"dangling link in user manual "+path)
+            return "]("+path+")"
+        manual=Path(temp)/"README.md"
+        body=Path("docs/README.md").read_text(encoding="utf-8")
+        manual.write_text(re.sub(r"\]\((?![a-z]+:|#)([^)]+)\)",to_docs,body),encoding="utf-8")
+        common["README.md"]=manual
         result["archives"].append(archive("sophy-source",source,epoch))
         runtime={**common,**license_files("linux"),**{"bin/"+k:v for k,v in LINUX.items()}}
         result["archives"].append(archive("sophy-linux-x86_64",runtime,epoch))
@@ -203,6 +216,11 @@ def evidence(head,epoch):
     for p in files(Path("reports")):
         name=p.as_posix()
         if name.startswith(("reports/private/","reports/build-cache/","reports/supervisor/")):
+            continue
+        # Runtime-created lock names under user preferences can themselves
+        # contain the OS account name. Do not index or copy those paths.
+        if {".java",".userPrefs","__pycache__","classes"}.intersection(p.parts) or p.suffix in (
+                ".pyc",".class",".jar",".jmod",".dll",".exe"):
             continue
         if name in {"reports/STATE.md","reports/session.json"}:
             continue

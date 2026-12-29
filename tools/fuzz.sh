@@ -14,5 +14,7 @@ done
 git rev-parse HEAD > "$d/commit"
 echo "$$ $d"
 cargo +nightly fuzz run "$1" "$root/scratch/fuzz/$1" -- -seed=20261229 -max_len=32768 -max_total_time="${2:-1801}" -rss_limit_mb=2048 -print_final_stats=1 >"$d/run.log" 2>&1
-tar czf "$d/corpus.tar.gz" "scratch/fuzz/$1"
+# A corpus is archived again in the evidence package. Keep local user and
+# group names as well as directory timestamps out of its nested tar headers.
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$d/corpus.tar.gz" "scratch/fuzz/$1"
 tail "$d/run.log"

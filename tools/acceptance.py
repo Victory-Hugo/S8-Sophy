@@ -161,6 +161,7 @@ def stage_list(a):
             run('apple-'+cpu,2600,'cargo','check','--workspace','--locked','--offline','--target',cpu+'-apple-darwin')
     test('programs',1250,'package_release','programs',*(['--windows'] if a.windows else []))
     test('unpacked',2100,'unpacked_check','--archive','dist/sophy-linux-x86_64.tar.gz','--out',E/'unpacked',env=pyte)
+    gui('desktop-unpacked','unpacked','--archive','dist/sophy-linux-x86_64.tar.gz',cap=1980)
     test('generate',1950,'prepare_bench')
     test('layout',650,'bench_nexus')
     gui('desktop-scale','scale','--desktop',DESK,'--cli',CLI,cap=3800,env={'RAYON_NUM_THREADS':'1'})
@@ -181,6 +182,7 @@ def stage_list(a):
     test('evidence',2000,'evidence')
     test('check-release',650,'check_release')
     test('final-archive',1900,'package_release','evidence')
+    test('verify-bundle',1100,'verify_delivery','dist')
     return suite
 
 def sanitized(src,dst):

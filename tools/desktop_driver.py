@@ -17,8 +17,9 @@ class Rejected(Exception):
 
 
 class Native:
-    def __init__(self, exe, folder):
+    def __init__(self, exe, folder, *, args=()):
         self.exe = exe.resolve()
+        self.args = list(args)
         self.folder = folder
         self.port = None
         self.process = None
@@ -64,7 +65,7 @@ class Native:
                 time.sleep(.025)
         self.t0=time.perf_counter()
         info=self.http('/session',{'capabilities':{'alwaysMatch':{
-            'webkitgtk:browserOptions':{'binary':str(self.exe),'args':[]}}}})
+            'webkitgtk:browserOptions':{'binary':str(self.exe),'args':self.args}}}})
         self.sid=info['sessionId']
         self.wait('document.querySelector("nav") && document.querySelector("button")')
         self.startup_s=time.perf_counter()-self.t0

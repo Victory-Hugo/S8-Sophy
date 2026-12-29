@@ -23,7 +23,19 @@ python3 tools/unpacked_check.py \
 - 通过实际 PTY 启动空白 TUI 和示例工作区，发送帮助、查看重放命令、设置目标、执行导出及退出按键。检查终端属性恢复，并将 TUI 轨迹导出与相同配置的 CLI 结果逐字节比较。
 - 对文档中代指用户文件的名称生成小型合成输入。`a.log` 和 `b.log` 各有 100 条记录，首状态 0，间距 1000。两份同名树链逐状态配对。`fixed.trees` 沿用第一条固定拓扑树链，`posterior.trees` 使用包内五树夹具。检查全部 180 个绘图点、PDF 文件结构、SVG 路径、逐链烧入、180 条合并映射以及两种注释模式的支持度和高度。这里的文件结构检查是发行包运行证据，图形数值验收另见[绘图核验](figure-audit.md)。
 
-此项为 QA-08 和 QA-09 中 Linux 终端发行包部分提供证据。桌面二进制在这里核对包内身份和权限，窗口交互由独立桌面验证执行。Windows、macOS、源码重建、离线回归和完整基准另行验收。
+## 桌面程序
+
+在同一目录单独运行下列命令。驱动再次解压原始包，使用宿主机上的 Xvfb、DBus 会话和 WebKitWebDriver 驱动真实的 Tauri 窗口。
+
+```sh
+bash tools/desktop-test.sh tools/desktop_unpacked.py \
+  --archive dist/sophy-linux-x86_64.tar.gz \
+  --out reports/evidence/desktop-unpacked
+```
+
+应用的挂载命名空间只提供只读发行包、Linux 图形运行库及字体配置、显示和会话套接字、临时主目录及 WebKit 所需的 bwrap 与 xdg-dbus-proxy。保留 WebDriver 使用的本地回环连接。宿主机的 Python 验证程序在隔离区外。该检查依赖 Debian 系 x86_64 图形库目录布局。
+
+测试从包内导入 10 和 20 条记录的两条链，设置 20% 烧入，检查剩余 8 和 16 条记录及界面上的 18 个数值字段。将真实导出与同一包中 CLI 在相同轨迹宽度下的结果逐字节比较。最后复核原归档及每个包内文件的摘要。结果在 `desktop-unpacked/summary.json`。Windows、macOS、源码重建、离线回归和完整基准另行验收。
 
 ## 读取结果
 

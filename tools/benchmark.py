@@ -147,8 +147,7 @@ class Trials(Bench):
                 # The input hashes were just recomputed. Ambient is a fresh process
                 # without an explicit pre-read, not a claim of cold disk caches.
                 precision=self.high_precision(case,paths,series) if spec['workload']=='analyse' else None
-                if ambient:
-                    self.compare_pair(case,'ambient',paths,series,precision,'ambient')
+                first=self.compare_pair(case,'ambient',paths,series,precision,'ambient') if ambient else None
                 warm=self.compare_pair(case,'warmup',paths,series,precision)
                 rows=[]
                 for trial in range(1,trials+1):
@@ -157,8 +156,10 @@ class Trials(Bench):
                     log.flush()
                     rows.append(data)
                     all_rows.append(data)
-                ok=warm['correct']=='PASS' and all(d['correct']=='PASS' for d in rows)
-                summary=dict(case=case,warmup=warm['correct'],trials=trials,correct=ok,status='FAIL')
+                ok=(not ambient or first['correct']=='PASS') and warm['correct']=='PASS' and all(
+                    d['correct']=='PASS' for d in rows)
+                summary=dict(case=case,ambient=first['correct'] if first else None,warmup=warm['correct'],
+                             trials=trials,correct=ok,status='FAIL')
                 values={k:[r[k] for r in rows] for k in ('reference_s','sophy_s','reference_rss_kib','sophy_rss_kib')}
                 if all(all(v) for v in values.values()):
                     summary.update({k:stats(v) for k,v in values.items()})
