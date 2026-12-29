@@ -110,3 +110,45 @@ fn rejected_modes_and_empty_selection() {
     req.chain_burnin.insert(2, Burnin::States(9000));
     assert!(sophy_tree::run(&req, &Context::default(), &mut vec![]).is_err());
 }
+
+#[test]
+fn eight_distances_distinguish_x_and_scientific_rules() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut r = base(Action::Annotate, false);
+    r.options.insert("topology".into(), "mcc".into());
+    for legacy in [false, true] {
+        r.compat = if legacy {
+            Compat::Beastx
+        } else {
+            Compat::Sophy
+        };
+        let path = dir.path().join(format!("metrics-{legacy}.tsv"));
+        r.options
+            .insert("metrics".into(), path.to_string_lossy().into_owned());
+        let _ = json(&r);
+        let table = std::fs::read_to_string(path).unwrap();
+        let rows: Vec<Vec<f64>> = table
+            .lines()
+            .skip(1)
+            .map(|l| l.split('\t').map(|x| x.parse().unwrap()).collect())
+            .collect();
+        assert_eq!(rows.len(), 5);
+        let offset = if legacy { 1 } else { 3 };
+        assert!(rows.iter().all(|r| r.len() == offset + 8));
+        // AB/CD each carry length 3 on the target. AC/BD are 4 on
+        // sample 2. X does not close the residual sorted-list tail.
+        let branch2 = if legacy { 41. } else { 50. };
+        let expected: [f64; 8] = [branch2, 50., 4., 21.5, 54., 4., branch2 + 4., 200.];
+        for (x, y) in rows[2][offset..].iter().zip(expected) {
+            assert!((x * x - y).abs() < 1e-12);
+        }
+        if legacy {
+            // X scans the hash set for the first containing group. In this
+            // case the root precedes CD, even on two identical trees.
+            assert!((rows[1][offset + 1].powi(2) - 18.).abs() < 1e-12);
+        } else {
+            assert!(rows[1][offset..].iter().all(|v| *v == 0.));
+            assert_eq!(rows[2][2], 2000.);
+        }
+    }
+}

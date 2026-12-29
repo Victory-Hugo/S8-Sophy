@@ -4,6 +4,7 @@ mod collect;
 mod distribution;
 mod export;
 pub mod frechet;
+mod metrics;
 mod options;
 mod selection;
 mod topology;
@@ -69,6 +70,9 @@ pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
         None
     };
     let annotations = collect::collect(&mut plan, &mut cat, &mut target, &opt)?;
+    if let Some(path) = r.opt("metrics") {
+        metrics::export(&mut plan, &mut cat, &target, path)?;
+    }
     export::Export {
         plan: &plan,
         cat: &cat,
