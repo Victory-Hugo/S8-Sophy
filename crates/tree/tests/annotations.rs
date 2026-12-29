@@ -308,3 +308,43 @@ fn spill_fails_before_partial_output_and_removes_private_files() {
         assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn automatic_fixed_detection_and_external_fallback_are_lossless() {
+    let d = TempDir::new().unwrap();
+    let temp = TempDir::new().unwrap();
+    let summary = d.path().join("auto-fixed.json");
+    let mut r = fixture(&d, "((A:1,B:1):1,C:2);(C:3,(B:2,A:2):1);", Compat::Sophy);
+    r.format = Format::Native;
+    output(&mut r, "tree-summary", &summary);
+    let expected = run(&r);
+    let meta: Value = serde_json::from_slice(&std::fs::read(&summary).unwrap()).unwrap();
+    assert_eq!(meta["settings"]["fixed"], true);
+    r.options.remove("tree-summary");
+    r.options.insert("fixed-topology".into(), "true".into());
+    assert_eq!(run(&r), expected);
+
+    let mut data = String::new();
+    // A sequence of distinct caterpillars. The posterior catalogue exceeds
+    // one third of this memory budget but each single tree easily fits.
+    for step in 0..120 {
+        let mut row = format!("T{}:1", step);
+        for k in 1..120 {
+            row = format!("({row},T{}:1):1", (step + k) % 120);
+        }
+        data.push_str(&row);
+        data.push_str(";\n");
+    }
+    let mut r = fixture(&d, &data, Compat::Sophy);
+    r.format = Format::Native;
+    r.temp_dir = temp.path().to_owned();
+    let expected = run(&r);
+    r.memory_limit = 4 << 20;
+    let summary = d.path().join("auto-external.json");
+    output(&mut r, "tree-summary", &summary);
+    assert_eq!(run(&r), expected);
+    let meta: Value = serde_json::from_slice(&std::fs::read(&summary).unwrap()).unwrap();
+    assert_eq!(meta["settings"]["external"], true);
+    assert_eq!(meta["source"]["index"], 0);
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+}

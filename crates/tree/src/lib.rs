@@ -47,7 +47,7 @@ pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
     );
     let keep_splits = matches!(opt.topology, Topology::Hipstr | Topology::Mrhipstr);
     let mut cat = Catalog::new(keep_splits, opt.sampled_ancestors, r.memory_limit);
-    let mut target = topology::choose(&mut plan, &mut cat, &opt)?;
+    let mut target = topology::choose(&mut plan, &mut cat, &mut opt)?;
     // A comb expands to quadratic output if each clade contains its leaf list.
     // Keep a self-contained, linear-size DAG including the tip dictionary.
     if cat.names.len() > 4096 || cat.entries.iter().map(|c| c.size as u64).sum::<u64>() > 2_000_000
