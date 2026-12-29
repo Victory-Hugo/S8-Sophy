@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ArrowDown, ArrowUp, ChevronRight, ExternalLink } from "lucide-react"
 import { Button } from "./ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog"
@@ -14,11 +14,20 @@ interface Props {
   name?: string
   limit?: number
   onSelect?: (row: Row) => void
+  rowControl?: (row: Row) => ReactNode
 }
 function compare(a: unknown, b: unknown) {
   if (a == null || b == null) return Number(a == null) - Number(b == null)
   if (typeof a === "number" && typeof b === "number") return a - b
   return display(a, false).localeCompare(display(b, false), "en", { numeric: true })
+}
+function cell(value: unknown, compact: boolean, field: string) {
+  if (["clade", "children"].includes(field) && Array.isArray(value) && value.length > 12) {
+    return compact
+      ? display(value.slice(0, 3), true, field) + " …"
+      : number.format(value.length) + " entries · open this row for the full list"
+  }
+  return display(value, compact, field)
 }
 export function Inspect({ item, title, close }: { item: Row; title: string; close: () => void }) {
   const w = useApp((s) => s.w)
@@ -54,10 +63,16 @@ export function Inspect({ item, title, close }: { item: Row; title: string; clos
     </Dialog>
   )
 }
-export function DataTable({ data, labels, name = "Result", limit = 80, onSelect }: Props) {
+export function DataTable({ data, labels, name = "Result", limit = 80, onSelect, rowControl }: Props) {
   const [sort, setSort] = useState({ key: "", reverse: false })
   const [offset, setOffset] = useState(0)
   const [inspect, setInspect] = useState<Row | null>(null)
+  const resultPage = useApp((s) => s.page)
+  const view = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    setOffset(0)
+    if (view.current) view.current.scrollTop = 0
+  }, [resultPage, name])
   const fields = Object.keys(labels)
   const sorted = useMemo(() => {
     if (!sort.key) return data
@@ -78,10 +93,11 @@ export function DataTable({ data, labels, name = "Result", limit = 80, onSelect 
   }
   return (
     <div className="table-area">
-      <div className="table-wrap" data-testid="results">
+      <div className="table-wrap" data-testid="results" ref={view}>
         <table aria-label={name}>
           <thead>
             <tr>
+              {rowControl && <th aria-label="Row controls" />}
               {Object.entries(labels).map(([key, label]) => (
                 <th
                   key={key}
@@ -99,9 +115,14 @@ export function DataTable({ data, labels, name = "Result", limit = 80, onSelect 
           <tbody>
             {visible.map((row, i) => (
               <tr key={i} className="clickable" onClick={() => (onSelect ?? setInspect)(row)}>
+                {rowControl && (
+                  <td className="row-control" onClick={(event) => event.stopPropagation()}>
+                    {rowControl(row)}
+                  </td>
+                )}
                 {fields.map((key) => (
-                  <td key={key} data-field={key} title={display(row[key], false, key)}>
-                    {display(row[key], true, key)}
+                  <td key={key} data-field={key} title={cell(row[key], false, key)}>
+                    {cell(row[key], true, key)}
                   </td>
                 ))}
                 <td>
@@ -119,7 +140,15 @@ export function DataTable({ data, labels, name = "Result", limit = 80, onSelect 
         <div className="row table-footer">
           <span>{number.format(data.length)} records on this result page</span>
           <div className="spacer" />
-          <Stepper page={page} pages={pages} setPage={setOffset} />
+          <Stepper
+            page={page}
+            pages={pages}
+            jumpLabel="Table page"
+            setPage={(value) => {
+              setOffset(value)
+              if (view.current) view.current.scrollTop = 0
+            }}
+          />
         </div>
       )}
       {inspect && <Inspect item={inspect} title={name + " details"} close={() => setInspect(null)} />}

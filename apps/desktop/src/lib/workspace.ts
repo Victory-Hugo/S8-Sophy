@@ -118,6 +118,9 @@ export function panel(w: Workspace) {
         : undefined
 }
 
+export const needsInterval = (w: Workspace) =>
+  w.screen === "Diagnostics" && w.diagnosticPanel === "diagnostics" && !w.options.trace?.["diagnostic-step"]
+
 export function amendOption(w: Workspace, a: Action, key: string, value: string) {
   const options = { ...w.options[a] }
   if (value.length) options[key] = value

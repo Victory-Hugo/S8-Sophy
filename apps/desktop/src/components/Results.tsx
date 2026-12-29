@@ -3,12 +3,17 @@ import { RotateCcw, Table2 } from "lucide-react"
 import { Chart, layers } from "./Chart"
 import { IconButton, Pager } from "./Common"
 import { DataTable, Diagnostics, Warnings, type Labels } from "./Table"
-import { MergeReport, Services, TreeSummary, TreeTrace } from "./Files"
+import { MergeReport, Services } from "./Files"
+import { TreeSummary } from "./Clades"
+import { TreeTrace } from "./Topology"
 import { Monitoring } from "./Monitoring"
 import { History } from "./History"
 import { Figure, PlotMode, ViewSelect } from "./Views"
 import { display, number } from "@/lib/format"
-import { useApp } from "@/lib/store"
+import { setOption, useApp } from "@/lib/store"
+import { needsInterval } from "@/lib/workspace"
+import { Input } from "./ui/input"
+import { Button } from "./ui/button"
 import { isRow, rows, type Row } from "@/lib/engine"
 
 const fields: Labels = {
@@ -179,6 +184,39 @@ function Estimates({ data, dark, id, reset }: Props) {
     </>
   )
 }
+function IntervalPrompt() {
+  const [step, setStep] = useState("")
+  const valid = /^\d+$/.test(step) && /[1-9]/.test(step)
+  return (
+    <div className="center">
+      <form
+        className="interval-form stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (valid) setOption("diagnostic-step", step)
+        }}
+      >
+        <h3>Convergence over time</h3>
+        <p className="hint">
+          Select the interval between diagnostics in original MCMC states. Smaller intervals require more
+          computation.
+        </p>
+        <label className="stack">
+          Diagnostic interval in states
+          <Input
+            value={step}
+            onChange={(e) => setStep(e.target.value)}
+            inputMode="numeric"
+            placeholder="Positive integer"
+          />
+        </label>
+        <Button disabled={!valid} type="submit">
+          Plot convergence
+        </Button>
+      </form>
+    </div>
+  )
+}
 export function Results({ dark }: { dark: boolean }) {
   const result = useApp((s) => s.result)
   const w = useApp((s) => s.w)
@@ -193,6 +231,7 @@ export function Results({ dark }: { dark: boolean }) {
     <pre className="source-code">{result?.text ?? (raw ? JSON.stringify(result?.data, null, 2) : "")}</pre>
   )
   function view() {
+    if (needsInterval(w)) return <IntervalPrompt />
     if (!result)
       return (
         <div className="center hint">
@@ -225,7 +264,7 @@ export function Results({ dark }: { dark: boolean }) {
         return w.treeAction === "treetrace" ? (
           <TreeTrace report={first} {...args} />
         ) : (
-          <TreeSummary data={data} />
+          <TreeSummary data={data} {...args} />
         )
       default:
         return <Estimates data={data} {...args} />

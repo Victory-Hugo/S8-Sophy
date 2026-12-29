@@ -149,6 +149,22 @@ const step = (name) => {
 }
 const drop = (paths) => page.evaluate((p) => window.dropFiles(p), paths)
 const switchView = async (name, value) => page.getByLabel(name, { exact: true }).selectOption(value)
+const jump = async (pageNumber, label = "Result page") => {
+  const input = page.getByLabel(label, { exact: true })
+  await input.fill(String(pageNumber))
+  await input.press("Enter")
+}
+const visibleRecords = async (name) =>
+  page
+    .getByRole("table", { name, exact: true })
+    .locator("tbody tr")
+    .evaluateAll((items) =>
+      items.map((row) =>
+        Object.fromEntries(
+          [...row.querySelectorAll("[data-field]")].map((field) => [field.dataset.field, field.title]),
+        ),
+      ),
+    )
 const freshProject = async () => {
   await page.keyboard.press("Control+n")
   await click("Create project")
@@ -161,6 +177,22 @@ const wideLog = (width) => {
     lines.push([row, ...columns.map((_, i) => row + i)].join("\t"))
   }
   return lines.join("\n") + "\n"
+}
+const longTreeTrace = async (n) => {
+  const source = (await readFile(join(project, fixture("part1.trees")), "utf8")).split(/\r?\n/)
+  const examples = source.filter((line) => line.startsWith("tree STATE_")).map((line) => line.split(" = ")[1])
+  const rows = Array.from(
+    { length: n },
+    (_, i) => "tree STATE_" + i * 1000 + " = " + examples[i % examples.length],
+  )
+  return [...source.slice(0, 3), ...rows, "End;", ""].join("\n")
+}
+const broadPosterior = (n) => {
+  const branches = Array.from({ length: n }, (_, i) => "tip" + String(i).padStart(5, "0") + ":1").join(",")
+  const sample = " = [&R] (" + branches + ");"
+  return ["#NEXUS", "Begin trees;", "tree STATE_0" + sample, "tree STATE_1000" + sample, "End;", ""].join(
+    "\n",
+  )
 }
 const emulatedLog = (n) => {
   const data = ["state\tnumMuts\tlikelihood_really_logG\trootHeight\tpopulationSize\trate"]
@@ -353,6 +385,13 @@ try {
   await switchView("Detail table", "acf")
   await field("lag", 0)
   await shot("diagnostics")
+  await page.getByRole("combobox", { name: "Diagnostics", exact: true }).selectOption("diagnostics")
+  await page.getByLabel("Diagnostic interval in states").fill("200000")
+  await click("Plot convergence")
+  await field("column", "rootHeight")
+  await switchView("Detail table", "diagnostic_series")
+  await table("Diagnostic history")
+  await shot("convergence")
   await nav("Demography")
   await table("History")
   await shot("history")
@@ -399,6 +438,11 @@ try {
   await drop([fixture("part1.trees"), fixture("part2.trees")])
   await field("support", "0.6")
   await shot("trees")
+  await click("Plot support")
+  await page.getByTestId("plot").locator("canvas").first().waitFor()
+  await shot("clade-support")
+  await click("Reset support zoom")
+  await click("Plot support")
   await controls("annotate")
   await page.getByRole("switch", { name: "Fixed topology" }).click()
   await page.getByRole("alert").waitFor()
@@ -413,6 +457,18 @@ try {
   await table("Tree chain")
   await field("pairs", 10)
   await shot("tree-trace")
+  await switchView("Topology detail", "lags")
+  await switchView("Topology chain", "1")
+  await field("rho", "0.25")
+  await field("lag_squares", 16)
+  await switchView("Topology detail", "distances")
+  await field("symmetric_rf", 4)
+  await field("x_one_sided_rf", 2)
+  await switchView("Topology detail", "between")
+  await field("pairs", 6)
+  await switchView("Topology detail", "clades")
+  await field("max_difference", "0.166667")
+  await switchView("Topology detail", "chains")
   await controls("treetrace")
   step("combine preview, translated clade support and tree distances")
   await nav("Monitor")
@@ -482,9 +538,24 @@ try {
   assert.equal(await parameters.locator(".param-name").count(), 100)
   await next.click()
   await option("param.100").waitFor()
+  await parameters.getByRole("checkbox", { name: "Include param.100", exact: true }).click()
   await next.click()
   await option("param.200").waitFor()
   assert.equal(await parameters.locator(".param-name").count(), 60)
+  await parameters.getByRole("checkbox", { name: "Include param.200", exact: true }).click()
+  await field("column", "param.000")
+  await field("column", "param.100")
+  await field("column", "param.200")
+  await jump(2, "Parameter page")
+  await option("param.100").waitFor()
+  assert.equal(
+    await parameters
+      .getByRole("checkbox", { name: "Include param.100", exact: true })
+      .getAttribute("aria-checked"),
+    "true",
+  )
+  await click("Keep first")
+  await field("column", "param.000")
   await page.keyboard.press("Control+f")
   await wait(() => document.activeElement?.getAttribute("aria-label") === "Filter parameters")
   await page.keyboard.type("param.20")
@@ -523,6 +594,12 @@ try {
   })
   await field("column", "param.209")
   check.rapidSelectionRequests = check.requests.slice(started)
+  const filter = page.getByLabel("Filter parameters")
+  await filter.fill("param.241")
+  await filter.press("Enter")
+  await field("column", "param.241")
+  await filter.fill("param.20")
+  await option("param.205").waitFor()
   await nav("Estimates")
   await field("column", "param.000")
   await page.locator(".analysis .tools").getByRole("button", { name: "Next page" }).click()
@@ -550,6 +627,91 @@ try {
   await field("total", 2)
   await shot("fixed")
   step("verified fixed topology with reordered siblings")
+  await freshProject()
+  const longFile = path("long.trees")
+  await writeFile(join(project, longFile), await longTreeTrace(1700))
+  const treeCommand = ["treetrace", "--burnin-percent", "10", longFile]
+  const treeJson = execFileSync(exe, treeCommand, { cwd: project, encoding: "utf8" })
+  const reference = JSON.parse(treeJson).chains[0]
+  check.topology = { cmd: treeCommand, sha256: hash(treeJson), checks: [] }
+  await drop([longFile])
+  await switchView("Tree analysis", "treetrace")
+  await field("samples", reference.samples)
+  await switchView("Topology detail", "lags")
+  await switchView("Topology chain", "1")
+  await page.locator(".slice summary").waitFor()
+  for (const outer of [3, 1, Math.ceil(reference.samples / 256)]) {
+    const offset = (outer - 1) * 256
+    await switchView("Topology detail", "lags")
+    await jump(outer)
+    await field("lag", offset)
+    const lags = await visibleRecords("Tree lag")
+    assert.ok(lags.length >= 1 && lags.length <= 80)
+    for (const [i, row] of lags.entries()) {
+      assert.equal(row.lag, String(offset + i))
+      assert.equal(row.rho, String(reference.rho[offset + i]))
+      assert.equal(row.lag_squares, String(reference.lag_squares[offset + i]))
+      assert.equal(row.pairs, String(reference.lag_pairs[offset + i]))
+    }
+    if (outer === 3) await shot("tree-lags")
+    await switchView("Topology detail", "distances")
+    await switchView("RF metric", "x_one_sided_rf")
+    await field("state", reference.distance_trace[offset].source.state)
+    const distances = await visibleRecords("RF distance")
+    assert.equal(distances.length, lags.length)
+    for (const [i, row] of distances.entries()) {
+      const expected = reference.distance_trace[offset + i]
+      assert.equal(row.index, String(expected.source.index))
+      assert.equal(row.state, String(expected.source.state))
+      assert.equal(row.symmetric_rf, String(expected.symmetric_rf))
+      assert.equal(row.x_one_sided_rf, String(expected.x_one_sided_rf))
+    }
+    assert.equal(await page.getByLabel("Topology chain").inputValue(), "1")
+    check.topology.checks.push({ offset, records: lags.length, lag: lags[0], distance: distances[0] })
+    if (outer === 3) {
+      await jump(3, "Table page")
+      await field("state", reference.distance_trace[offset + 160].source.state)
+      await shot("distance-page")
+    }
+  }
+  step("paged tree ACF, lag sums and both RF distances exactly match the CLI")
+  await freshProject()
+  const broadFile = path("broad.trees")
+  await writeFile(join(project, broadFile), broadPosterior(2500))
+  await drop([broadFile])
+  await page.getByRole("switch", { name: "Fixed topology" }).click()
+  await page.getByRole("switch", { name: "Compact clades" }).click()
+  await page.getByText("Fixed topology verified").waitFor()
+  await page.getByLabel("Result page", { exact: true }).waitFor()
+  const firstNode = page.locator("td[data-field=id]").first()
+  const node1 = await firstNode.getAttribute("title")
+  await click("Pin node " + node1)
+  await jump(3)
+  await wait(
+    (id) =>
+      document.querySelector("td[data-field=id]")?.title !== id &&
+      !!document.querySelector("td[data-field=id]"),
+    node1,
+  )
+  const node2 = await firstNode.getAttribute("title")
+  await click("Pin node " + node2)
+  await click("Compare pinned (2)")
+  const pinned = await visibleRecords("Pinned node")
+  assert.deepEqual(
+    pinned.map((row) => [row.id, row.page]),
+    [
+      [node1, "1"],
+      [node2, "3"],
+    ],
+  )
+  await shot("pinned")
+  await click("Inspect Pinned node row 1")
+  const detail = page.getByRole("dialog").locator(".source-code")
+  assert.equal(String(JSON.parse(await detail.innerText()).id), node1)
+  await page.keyboard.press("Escape")
+  await click("All nodes")
+  assert.equal(await firstNode.getAttribute("title"), node1)
+  step("2,500-tip fixed tree with cross-page clade comparison and exact node recovery")
   assert.deepEqual(faults, [])
   check.status = "PASS"
 } catch (err) {

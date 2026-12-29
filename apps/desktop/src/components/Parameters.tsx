@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react"
+import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Check, Search, X } from "lucide-react"
 import { Input } from "./ui/input"
 import { change, useApp } from "@/lib/store"
@@ -11,12 +11,20 @@ import { IconButton, Stepper } from "./Common"
 export function Parameters() {
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
-  const { names, total, pageSize, delphy } = useColumns(search, offset)
+  const { names, total, pageSize, delphy, loading } = useColumns(search, offset)
+  const queued = useRef<{ search: string; offset: number; multiple: boolean } | null>(null)
   const w = useApp((s) => s.w)
   const tag = w.options[action(w)]?.tag
   const all = w.screen === "Estimates" && w.useAll
   const selected = all || tag ? [] : w.selected
   const [manual, setManual] = useState("")
+  useEffect(() => {
+    if (loading || !queued.current) return
+    const pending = queued.current
+    queued.current = null
+    if (pending.search === search && pending.offset === offset && names.length)
+      choose(names[0], pending.multiple)
+  }, [loading, names, search, offset])
   function select(columns: string[]) {
     if (!columns.length) return
     change({
@@ -27,6 +35,7 @@ export function Parameters() {
   }
   function keydown(e: KeyboardEvent<HTMLElement>) {
     if (e.target instanceof HTMLTextAreaElement) return
+    if (e.target instanceof HTMLInputElement && e.target.inputMode === "numeric") return
     if (e.key === "Escape" && search) {
       filter("")
       return
@@ -35,7 +44,8 @@ export function Parameters() {
     const index = list.findIndex((button) => button === e.target)
     if (e.key === "Enter" && (index >= 0 || e.target instanceof HTMLInputElement)) {
       e.preventDefault()
-      if (names.length) choose(names[Math.max(index, 0)], e.shiftKey)
+      if (loading) queued.current = { search, offset, multiple: e.shiftKey }
+      else if (names.length) choose(names[Math.max(index, 0)], e.shiftKey)
       return
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
@@ -75,7 +85,7 @@ export function Parameters() {
           </IconButton>
         )}
       </div>
-      <div className="param-list" data-testid="parameters">
+      <div className="param-list" data-testid="parameters" aria-busy={loading}>
         {names.map((name) => (
           <div key={name} className="param-row" data-selected={selected.includes(name)}>
             <button
@@ -96,8 +106,9 @@ export function Parameters() {
             </button>
           </div>
         ))}
-        {names.length === 0 && search && <p className="hint">No matching parameters</p>}
-        {names.length === 0 && !search && (
+        {loading && <p className="hint">Reading log header…</p>}
+        {!loading && names.length === 0 && search && <p className="hint">No matching parameters</p>}
+        {!loading && names.length === 0 && !search && (
           <form
             className="manual-columns"
             onSubmit={(e) => {
@@ -122,6 +133,7 @@ export function Parameters() {
         )}
       </div>
       <Stepper
+        jumpLabel="Parameter page"
         page={Math.floor(offset / pageSize)}
         pages={Math.ceil(total / pageSize)}
         setPage={(p) => setOffset(p * pageSize)}

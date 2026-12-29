@@ -50,6 +50,10 @@ export function Guide() {
               The interactive view uses bounded previews. The publication view and Export use the original
               Rust calculations.
             </p>
+            <p>
+              Type a page number and press Enter to jump through large results. Pin tree nodes from different
+              pages to compare them within one analysis.
+            </p>
           </div>
           <div>
             <h3>{t("keyboard")}</h3>
