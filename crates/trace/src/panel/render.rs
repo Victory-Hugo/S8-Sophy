@@ -40,6 +40,24 @@ fn discrete(i: usize, count: usize) -> String {
         ramp(SET, i as f64 / (count - 1) as f64)
     }
 }
+/// Choose the higher contrast of black and white in linear-light sRGB.
+/// The background always comes from our six-digit palettes above.
+fn contrast_ink(background: &str) -> &'static str {
+    let linear = |offset: usize| {
+        let n = u8::from_str_radix(&background[offset..offset + 2], 16).unwrap() as f64 / 255.;
+        if n <= 0.04045 {
+            n / 12.92
+        } else {
+            libm::pow((n + 0.055) / 1.055, 2.4)
+        }
+    };
+    let light = 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
+    if (light + 0.05).powi(2) >= 1.05 * 0.05 {
+        "#000000"
+    } else {
+        "#ffffff"
+    }
+}
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -805,20 +823,32 @@ fn marks(
         match l.kind {
             "bubble" => {
                 let p = d.weight.unwrap_or(0.);
+                let radius = 0.37 * size * (p / max_weight).sqrt();
+                let fill = ramp(MONO, p / max_weight);
                 if p > 0. {
-                    let radius = 0.37 * size * (p / max_weight).sqrt();
-                    let fill = ramp(MONO, p / max_weight);
                     write!(out,r#"<circle cx="{x:.2}" cy="{y:.2}" r="{radius:.2}" fill="{fill}" stroke="{color}" stroke-width="1.3"/>"#).unwrap();
                 }
                 if size > 29. {
-                    text(
-                        out,
-                        x,
-                        y + 4.,
-                        "middle",
-                        11.,
-                        &d.count.unwrap_or(0).to_string(),
-                    );
+                    let label = d.count.unwrap_or(0).to_string();
+                    let mut font = 11f64.min(1.2 * cell_w / label.len() as f64);
+                    let half = font * 0.34 * label.len() as f64;
+                    let (mut tx, mut ty, mut ink) = (x, y, "#000000");
+                    if radius >= half.hypot(font / 2.) + 1. {
+                        ink = contrast_ink(&fill);
+                    } else if p > 0. {
+                        // The label would straddle a tiny bubble. Keep the
+                        // bubble centred and put its count in the free space.
+                        if radius + 2. * half + 5. < cell_w / 2. {
+                            tx += radius + half + 3.;
+                        } else {
+                            let room = cell_h / 2. - radius;
+                            ty += radius + room / 2.;
+                            font = font.min(room * 0.7);
+                        }
+                    }
+                    write!(out, r#"<g fill="{ink}">"#).unwrap();
+                    text(out, tx, ty + font * 0.36, "middle", font, &label);
+                    out.push_str("</g>");
                 }
             }
             "correlation" => {
@@ -827,11 +857,7 @@ fn marks(
                     .map_or_else(|| "#e1e5eb".into(), |z| ramp(DIVERGING, (z + 1.) / 2.));
                 write!(out,r#"<rect x="{}" y="{}" width="{cell_w}" height="{cell_h}" fill="{fill}" stroke="white"/>"#,x-cell_w/2.,y-cell_h/2.).unwrap();
                 let label = d.weight.map_or_else(|| "NA".into(), |z| format!("{z:.2}"));
-                let ink = if d.weight.is_some_and(|z| z.abs() > 0.76) {
-                    "white"
-                } else {
-                    "#152433"
-                };
+                let ink = contrast_ink(&fill);
                 write!(out, r#"<g fill="{ink}">"#).unwrap();
                 if r.flag("show-points") && d.x != d.y {
                     let cx = l.source[d.x as usize];
