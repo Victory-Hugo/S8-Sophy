@@ -348,3 +348,31 @@ fn automatic_fixed_detection_and_external_fallback_are_lossless() {
     assert_eq!(meta["source"]["index"], 0);
     assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn version_file_matches_structured_providers_not_substrings_or_comments() {
+    let d = TempDir::new().unwrap();
+    let path = d.path().join("version.xml");
+    std::fs::write(&path,r#"<package name="BEAST.app" version="2.7.8">
+      <service type="beastfx.app.treeannotator.services.TopologySettingService">
+       <provider classname="beastfx.app.treeannotator.services.MCCTopologyService" />
+       <!-- <provider classname="beastfx.app.treeannotator.services.MaxSumCladeCrediblityTopologyService" /> -->
+       <provider classname="beastfx.app.treeannotator.services.KeepHeightsNodeHeightsService"/>
+      </service>
+      <service type="beastfx.app.treeannotator.services.NodeHeightSettingService">
+       <provider classname="beastfx.app.treeannotator.services.MeanNodeHeightService"/>
+      </service></package>"#).unwrap();
+    let mut r = fixture(&d, "((A:1,B:1):2,C:3);", Compat::Beast2);
+    output(&mut r, "version-file", &path);
+    r.options.insert("services".into(), "true".into());
+    let v: Vec<Value> = serde_json::from_str(&run(&r)).unwrap();
+    assert_eq!(v.len(), 2);
+    assert_eq!(v[0][1], "MCC");
+    assert_eq!(v[1][1], "mean");
+    r.options.remove("services");
+    assert!(sophy_tree::run(&r, &Context::default(), &mut vec![]).is_err());
+    r.options.insert("heights".into(), "mean".into());
+    assert!(run(&r).contains("posterior"));
+    std::fs::write(&path, "<package>").unwrap();
+    assert!(sophy_tree::run(&r, &Context::default(), &mut vec![]).is_err());
+}

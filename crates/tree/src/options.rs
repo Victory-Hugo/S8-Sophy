@@ -204,13 +204,33 @@ const SERVICES: &[(&str, &str, &str)] = &[
 pub(crate) fn services(r: &Request) -> Result<Vec<(&'static str, &'static str, &'static str)>> {
     if let Some(file) = r.opt("version-file") {
         let data = std::fs::read_to_string(file).context("read tree service allowlist")?;
+        let xml =
+            roxmltree::Document::parse(&data).context("invalid XML in tree service allowlist")?;
+        let package = xml.root_element();
+        ensure!(
+            package.has_tag_name("package"),
+            "expected a BEAST package version file"
+        );
+        let mut providers = std::collections::BTreeSet::new();
+        for service in package.children().filter(|n| n.has_tag_name("service")) {
+            let kind = match service.attribute("type") {
+                Some("beastfx.app.treeannotator.services.TopologySettingService") => "topology",
+                Some("beastfx.app.treeannotator.services.NodeHeightSettingService") => "height",
+                _ => continue,
+            };
+            for provider in service.children().filter(|n| n.has_tag_name("provider")) {
+                if let Some(class) = provider
+                    .attribute("classname")
+                    .and_then(|s| s.strip_prefix("beastfx.app.treeannotator.services."))
+                {
+                    providers.insert((kind, class));
+                }
+            }
+        }
         let listed: Vec<_> = SERVICES
             .iter()
             .copied()
-            .filter(|(_, _, class)| {
-                let name = format!("beastfx.app.treeannotator.services.{class}");
-                data.split(['"', '\'']).any(|token| token == name)
-            })
+            .filter(|&(kind, _, class)| providers.contains(&(kind, class)))
             .collect();
         ensure!(
             !listed.is_empty(),
