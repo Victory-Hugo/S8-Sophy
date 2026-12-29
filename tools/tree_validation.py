@@ -281,6 +281,13 @@ def evaluate(case, record, folder):
     check(not source["timeout"],"release invocation timed out")
     if case.gui:
         check("WINDOW\t" in logs and "CLICK\t" in logs,"GUI did not reach the action button")
+        if "drop=true" in case.upstream:
+            hits=re.findall(r"^DROP_HIT\t(\d+,\d+)\t(true|false)$", logs, re.MULTILINE)
+            check(len(hits)>=2 and hits[-2]==hits[-1] and hits[-1][1]=="true",
+                  "GUI drag destination did not settle under the pointer")
+            check("DRAG_READY\tCOPY" in logs and "TRANSFER\ttrue" in logs
+                  and f"DROP\t{Path(case.input).name}" in logs,
+                  "native file drop did not acknowledge, transfer and load the requested tree")
     if case.kind=="quit":
         check(source["returncode"]==0 and "CLICK\tQuit" in logs and not (folder/"upstream.tree").exists(),
               "GUI quit did not finish without output")

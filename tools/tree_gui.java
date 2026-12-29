@@ -12,6 +12,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.*;
 
 class TreeGui {
@@ -112,8 +113,15 @@ class TreeGui {
     static void dragSource(File input,int tx,int ty)throws Exception{
         keys=new Robot();keys.setAutoDelay(28);
         CountDownLatch accepted=new CountDownLatch(1);
+        AtomicBoolean copyReady=new AtomicBoolean();
         java.awt.dnd.DragSource.getDefaultDragSource().addDragSourceListener(
             new java.awt.dnd.DragSourceAdapter(){
+                public void dragEnter(java.awt.dnd.DragSourceDragEvent e){dragOver(e);}
+                public void dropActionChanged(java.awt.dnd.DragSourceDragEvent e){dragOver(e);}
+                public void dragOver(java.awt.dnd.DragSourceDragEvent e){
+                    copyReady.set((e.getDropAction()&java.awt.dnd.DnDConstants.ACTION_COPY)!=0);
+                }
+                public void dragExit(java.awt.dnd.DragSourceEvent e){copyReady.set(false);}
                 public void dragDropEnd(java.awt.dnd.DragSourceDropEvent e){
                     log("TRANSFER\t"+e.getDropSuccess());
                     if(e.getDropSuccess())accepted.countDown();
@@ -148,20 +156,55 @@ class TreeGui {
             keys.mousePress(InputEvent.BUTTON1_DOWN_MASK);
             try{
                 keys.delay(250);
-                for(int i=1;i<=36;i++) keys.mouseMove(x+(tx-x)*i/36,y+(ty-y)*i/36);
-                keys.delay(280);
+                // Keep one continuous gesture. The X server can coalesce
+                // moves, so the last robot move alone is not a drop permit.
+                // Approach horizontally inside the input field and wait
+                // for the other JVM to negotiate COPY over native Xdnd.
+                for(int i=1;i<=36;i++) keys.mouseMove(x+(tx-30-x)*i/36,y+(ty-y)*i/36);
+                for(int dx=28;dx>=0;dx-=2)keys.mouseMove(tx-dx,ty);
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                int offset=1;
+                while(!copyReady.get() && System.nanoTime()<deadline){
+                    keys.mouseMove(tx+offset,ty);
+                    offset=-offset;
+                    keys.delay(45);
+                }
+                check(copyReady.get(),"target did not acknowledge native file copy");
+                log("DRAG_READY\tCOPY");
             }finally{keys.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);}
             check(accepted.await(4,TimeUnit.SECONDS),"native drag was not accepted");
         }finally{awt(()->{frame.dispose();return null;});}
     }
+    static Point dropPoint(JTextField target)throws Exception{
+        // isShowing() may be true before the X server positions the modal
+        // window. Check that the pointer is actually over its input before
+        // handing a single real drag to the separate source process.
+        Point previous=null;
+        for(int i=0;i<24;i++){
+            keys.waitForIdle();
+            Point center=awt(()->{
+                check(target.getDropTarget()!=null&&target.getDropTarget().isActive(),"no drop listener");
+                Point at=target.getLocationOnScreen();
+                return new Point(at.x+target.getWidth()/2,at.y+target.getHeight()/2);
+            });
+            keys.mouseMove(center.x,center.y);
+            keys.waitForIdle();
+            boolean hit=awt(()->{
+                Point pointer=target.getMousePosition();
+                return pointer!=null && Math.abs(pointer.x-target.getWidth()/2)<=1
+                    && Math.abs(pointer.y-target.getHeight()/2)<=1 && target.isValid();
+            });
+            log("DROP_HIT\t"+center.x+","+center.y+"\t"+hit);
+            if(hit&&center.equals(previous))return center;
+            previous=hit?center:null;
+            keys.delay(40);
+        }
+        throw new AssertionError("cannot verify input field at the drop point");
+    }
     static void dropInput(JDialog d,String file)throws Exception{
         File input=Path.of(file).toAbsolutePath().toFile();
-        Point p=awt(()->{
-            JTextField target=controls(d,JTextField.class).get(4);
-            Point at=target.getLocationOnScreen();
-            check(target.getDropTarget()!=null&&target.getDropTarget().isActive(),"no drop listener");
-            return new Point(at.x+target.getWidth()/2,at.y+target.getHeight()/2);
-        });
+        JTextField target=awt(()->controls(d,JTextField.class).get(4));
+        Point p=dropPoint(target);
         Process source=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),
                 "-cp",System.getProperty("java.class.path"),"TreeGui","drag-source",input.getPath(),
                 Integer.toString(p.x),Integer.toString(p.y)).inheritIO().start();
