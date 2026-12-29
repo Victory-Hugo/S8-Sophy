@@ -1,0 +1,66 @@
+id	original_entry	default	sophy_cli	output	case_ids
+UP-X-TREE-DEFAULT	CLI input [output]	HIPSTR、均值、零烧入	--compat beastx --format native	NEXUS 或标准输出	X-DEFAULT
+UP-X-TREE-HELP	CLI --help/-h	关闭	annotate --help	帮助	X-HELP
+UP-X-TREE-HIPSTR	CLI --type/-t hipstr	是	--topology hipstr	重建树	X-HIPSTR
+UP-X-TREE-MRHIPSTR	CLI --type/-t mrhipstr	否	--topology mrhipstr	重建树	X-MRHIPSTR
+UP-X-TREE-MCC	CLI --type/-t mcc	否	--topology mcc	样本树及评分	X-MCC,X-TIE,X-REVERSE
+UP-X-TREE-TARGET	CLI --target/-tt	未设	--target FILE	目标树及独有分支	X-TARGET
+UP-X-TREE-MEAN	CLI --heights/-nh mean	是	--heights mean	枝长及条件高度	X-MCC
+UP-X-TREE-MEDIAN	CLI --heights/-nh median	否	--heights median	枝长及条件高度	X-MEDIAN
+UP-X-TREE-CA	CLI --heights ca 或 --mrcaHeights/-ca	否	--heights ca	共同祖先高度	X-CA,X-CA-ALIAS
+UP-X-TREE-BURN-STATES	CLI --burnin/-b	0	--burnin-states N	源状态与保留数	X-BURN-STATES
+UP-X-TREE-BURN-TREES	CLI --burninTrees/-bt	0	--burnin-samples N	保留数	X-BURN-TREES
+UP-X-TREE-LIMIT-FREQUENCY	CLI --limitFrequency/-lf	0.0	--limit-frequency P	字段存在性	X-LIMIT-FREQUENCY
+UP-X-TREE-LIMIT-COUNT	CLI --limitCount/-lc	1	--limit-count N	字段存在性	X-LIMIT-COUNT
+UP-X-TREE-HPD-INTERVALS	CLI --hpdIntervals/-hi	0.95	--hpd-intervals LIST	最短区间	X-HPD-CLI,X-GUI-KDE
+UP-X-TREE-HPD-LIMIT	CLI --hpdLimit/-hl	10	--hpd-limit N	高度 HPD	X-N9,X-N10,X-N11,X-HPD-LIMIT
+UP-X-TREE-KDE	CLI --kde/-k	关	--kde	高度 KDE	X-N99,X-N100,X-N101
+UP-X-TREE-KDE-COUNT	CLI --kdeCount/-kc	100	--kde-count N	曲线及门槛	X-KDE-COUNT
+UP-X-TREE-KDE-LIMIT	CLI --kdeLimit/-kl	200	--kde-limit N	高度 KDE	X-N199,X-N200,X-N201,X-KDE-LIMIT
+UP-X-TREE-HPD2D	CLI --hpd2D	CLI 80，GUI 0.80	--hpd2d LIST	模态数及坐标	X-2D,X-2D-DEFAULT
+UP-X-TREE-THREADS	CLI --threads/-nt	自动	--threads N	一致性	X-THREADS
+UP-X-TREE-HEADER	CLI --nexusHeader/-nx	关	--nexus-header	翻译表与树	X-HEADER
+UP-X-TREE-REFERENCE	CLI --reference/-rt	无	--reference FILE --tree-summary JSON	目标、参考及共同计数	X-REFERENCE
+UP-X-TREE-METRICS	CLI --metrics/-tm	无	--metrics TSV	逐树距离表	X-METRICS
+UP-X-TREE-CREDIBILITY	CLI stderr	启用	--tree-summary JSON --clade-report TSV	分支可信度及汇总	X-CREDIBILITY
+UP-X-TREE-TRAITS	CLI 注释阶段	整数作离散	--compat beastx	NEXUS 节点字段	X-TRAITS
+UP-X-TREE-DISABLED	CLI 注释掉的标志	不可用	外部算法明确拒绝	入口边界	X-DISABLED
+UP-X-TREE-GUI-BURN	GUI 两组烧入输入	状态、0	--burnin-states N 或 --burnin-samples N	保留数	X-GUI-DEFAULT,X-GUI-TREES
+UP-X-TREE-GUI-LIMIT	GUI Posterior probability limit	0.0	--limit-frequency P	属性	X-GUI-TREES
+UP-X-TREE-GUI-TOPOLOGY	GUI Target tree type	HIPSTR	--topology METHOD	重建树或目标树	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE,X-GUI-TARGET
+UP-X-TREE-GUI-MAJORITY	GUI Majority-rule consensus tree	不可从 CLI --type mrc 进入	--compat sophy --topology majority	严格多数共识树	X-GUI-MAJORITY,X-MRC
+UP-X-TREE-GUI-HEIGHTS	GUI Node heights	均值	--heights METHOD	节点高度	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE
+UP-X-TREE-GUI-HPD	GUI Height HPD intervals	0.95	--hpd-intervals LIST	高度区间	X-GUI-DEFAULT,X-GUI-TREES,X-GUI-KDE
+UP-X-TREE-GUI-KDE	GUI Include heights density curve	关，曲线门槛 200	--kde-count 200 --kde-limit 100	KDE 曲线	X-GUI-KDE
+UP-X-TREE-GUI-TARGET	GUI Target Tree File	禁用	--target FILE	目标树	X-GUI-TARGET
+UP-X-TREE-GUI-FILES	GUI Input Tree File、Output File	未选	INPUT -o PATH	完整输出树	X-GUI-DEFAULT,X-GUI-TREES
+UP-X-TREE-GUI-ACTION	GUI Run、Quit	等待	运行、校验或取消	输出或诊断	X-GUI-DEFAULT,X-GUI-EMPTY,X-GUI-QUIT
+UP-FX-TREE-DEFAULT	CLI input [output]	MCC、CA、10%	--compat beast2 --format native	完整 NEXUS	FX-DEFAULT
+UP-FX-TREE-HELP	CLI -help	关闭	annotate --help	帮助	FX-HELP
+UP-FX-TREE-MCC	CLI -topology MCC	MCC	--topology mcc	目标及评分	FX-MCC,FX-TIE,FX-REVERSE
+UP-FX-TREE-MSCC	CLI -topology MSCC	否	--topology mscc	目标及评分	FX-MSCC
+UP-FX-TREE-TARGET	CLI -topology target -target	无	--target FILE	指定树	FX-TARGET
+UP-FX-TREE-CA	CLI -height CA	是	--heights ca	CAheight 和条件高度	FX-DEFAULT,FX-CA
+UP-FX-TREE-MEAN	CLI -height mean	否	--heights mean	枝长及条件高度	FX-MCC
+UP-FX-TREE-MEDIAN	CLI -height median	否	--heights median	枝长及条件高度	FX-MSCC
+UP-FX-TREE-KEEP	CLI -height keep	否	--heights keep	原枝长	FX-KEEP
+UP-FX-TREE-BURN	CLI -burnin	10%	--burnin-percent P	保留数	FX-BURN,FX-BURN-INVALID
+UP-FX-TREE-LIMIT	CLI -limit	0.0	--limit-frequency P	字段存在性	FX-LIMIT
+UP-FX-TREE-DISCRETE	CLI -forceDiscrete	关	--force-discrete	离散字段及类别概率	FX-DISCRETE
+UP-FX-TREE-TRAITS	CLI 注释阶段	按解析类型	--compat beast2	NEXUS 节点字段	FX-TRAITS
+UP-FX-TREE-LOW	CLI -lowMem	关	--low-memory	逐节点精确统计	FX-LOW,FX-LOW-SHORT
+UP-FX-TREE-HPD2D	CLI -hpd2D	0.80	--hpd2d P	模态及轮廓	FX-2D,FX-2D-INVALID
+UP-FX-TREE-NOHPD2D	CLI -nohpd2D	关	--no-hpd2d	各维度字段	FX-NO2D
+UP-FX-TREE-SA	CLI 采样祖先识别	开	--heights mean	直接祖先及零长枝	FX-SA,FX-SA-CA
+UP-FX-TREE-NOSA	CLI -noSA	关	--no-sa	普通节点	FX-NOSA
+UP-FX-TREE-SERVICES	CLI -topology 与 -height	内置三种拓扑和四种高度	--services	标识和类名	FX-DESCRIPTION,FX-UNKNOWN
+UP-FX-TREE-VERSION	CLI -version_file	自动发现	--version-file XML	显式服务选择	FX-VERSION
+UP-FX-TREE-FILE	CLI -file	标准输出	INPUT [-o PATH]	文件或标准输出	FX-STDOUT
+UP-FX-TREE-GUI-BURN	GUI Burn in percentage	10%	--burnin-percent P	保留样本数	FX-GUI-DEFAULT,FX-GUI-INVALID
+UP-FX-TREE-GUI-LIMIT	GUI Posterior probability limit	0.0	--limit-frequency P	字段存在性	FX-GUI-MSCC
+UP-FX-TREE-GUI-TOPOLOGY	GUI Target tree type	MCC	--topology METHOD	选定拓扑	FX-GUI-DEFAULT,FX-GUI-MSCC,FX-GUI-TARGET
+UP-FX-TREE-GUI-HEIGHTS	GUI Node heights	CA	--heights METHOD	节点高度	FX-GUI-DEFAULT,FX-GUI-MSCC,FX-GUI-TARGET,FX-GUI-MEAN
+UP-FX-TREE-GUI-LOW	GUI Low memory	关	--low-memory	输出树	FX-GUI-MSCC
+UP-FX-TREE-GUI-TARGET	GUI Target Tree File	禁用	--target FILE	目标或诊断	FX-GUI-TARGET
+UP-FX-TREE-GUI-FILES	GUI Input Tree File、Output File	dna.trees、dna.tree	INPUT -o PATH	输出树	FX-GUI-DEFAULT,FX-GUI-MSCC
+UP-FX-TREE-GUI-ACTION	GUI Run、Quit	等待	运行、校验或取消	输出或诊断	FX-GUI-DEFAULT,FX-GUI-INVALID,FX-GUI-QUIT
