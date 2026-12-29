@@ -230,10 +230,13 @@ fn expand(r: &Request) -> Result<Vec<PathBuf>> {
         }
         paths.sort();
     } else {
-        ensure!(
-            r.opt("particles").is_none(),
-            "--particles requires --particle-dir"
-        );
+        if let Some(value) = r.opt("particles") {
+            ensure!(
+                r.compat == Compat::Beast2,
+                "--particles requires --particle-dir"
+            );
+            value.parse::<i32>().context("invalid FX particle count")?;
+        }
         paths = r.inputs.clone();
     }
     ensure!(!paths.is_empty(), "no matching input files");
