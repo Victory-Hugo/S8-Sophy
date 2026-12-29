@@ -44,7 +44,8 @@ export function layers(data: Row[], by?: string, mark = "line"): Series[] {
     const occurrence = used.get(key) ?? 0
     used.set(key, occurrence + 1)
     return {
-      name: String(layer.label),
+      name:
+        type === "diagnostics" && meta?.chain === 0 ? "Across chains · " + meta.column : String(layer.label),
       data: points,
       categorical: discrete,
       colorGroup,

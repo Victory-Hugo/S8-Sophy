@@ -123,7 +123,11 @@ export function TreeTrace({ report, dark, id, reset }: Props) {
                 <option value="x_one_sided_rf">X one-sided RF</option>
               </select>
             ) : (
-              <span className="hint">Dashed vertical lines mark the cutoff on this page.</span>
+              <span className="hint">
+                {series.some((s) => s.threshold != null)
+                  ? "Dashed vertical lines mark the cutoff."
+                  : "See the Cutoff column for each chain."}
+              </span>
             )}
           </div>
           {series.length ? (
@@ -188,7 +192,15 @@ export function TreeTrace({ report, dark, id, reset }: Props) {
             )}
           </div>
           <div className="explainer">
-            {display(report.metric)} · Reference {display(report.reference)}
+            Tree ESS uses {display(report.metric)} · Reference{" "}
+            {isRow(report.reference)
+              ? "chain " +
+                display(report.reference.chain) +
+                ", tree index " +
+                display(report.reference.index) +
+                ", state " +
+                display(report.reference.state)
+              : display(report.reference)}
           </div>
         </>
       )}
