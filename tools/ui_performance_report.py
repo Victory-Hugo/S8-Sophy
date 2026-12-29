@@ -158,6 +158,15 @@ def bundle(folder):
         timing = json.loads(path.read_bytes())
         app = timing['app']
         info = timing['input']
+        if timing['status'] == 'measured':
+            key = f"{info['axis']}-{info['retained']}-{app}"
+            for pane in ('estimates', 'trace'):
+                if pane not in timing:
+                    continue
+                # Observe the later matching region of each individual click
+                # before aggregation. The graph can appear before the highlight.
+                completed = stats(max(e['result_ms'], e['highlight_ms']) for e in timing[pane]['events'])
+                timings[key][pane]['all_regions_ms'] = [completed['median'], completed['p95']]
         if app != 'tracer' and info['axis'] == 'raw' and info['retained'] == 8827:
             baselines[app] = timing
         if app != 'after':
@@ -168,7 +177,8 @@ def bundle(folder):
             profile[name] = dict(
                 highlighted_under_16_ms=sum(evt['highlight_ms'] < 16 for evt in clicks),
                 max_highlight_ms=max(evt['highlight_ms'] for evt in clicks),
-                result_p95_under_50_ms=stats(evt['result_ms'] for evt in clicks)['p95'] < 50)
+                result_p95_under_50_ms=stats(evt['result_ms'] for evt in clicks)['p95'] < 50,
+                all_regions_p95_under_50_ms=timings[key][name]['all_regions_ms'][1] < 50)
         for page in ('tabs', 'tools'):
             profile[page + '_p95_under_100_ms'] = stats(
                 evt['page_ms'] for evt in timing[page]['events'])['p95'] < 100
