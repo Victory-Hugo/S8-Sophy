@@ -372,7 +372,10 @@ impl Monitor {
             chains.push(Chain {
                 log: (!tree_only).then(|| Feed::open(p, stop.log)),
                 tree: tp.map(|p| Feed::open(p, stop.tree)),
-                trace: Trace::default(),
+                trace: Trace {
+                    decoder: sophy_io::LogDecoder::with_limit(budget),
+                    ..Trace::default()
+                },
                 trees: Trees {
                     decoder: sophy_io::newick::Decoder::with_limit(budget),
                     states: vec![],

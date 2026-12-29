@@ -1,64 +1,470 @@
-use anyhow::Result;
+//! Keyboard workspace. Analysis and file observation happen on the service worker.
+mod form;
+mod result;
+mod ui;
+use anyhow::{Result, ensure};
 use crossterm::{
-    event::{Event, KeyCode, read},
+    event::{self, Event, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as Mod},
     execute,
     terminal::*,
 };
-use ratatui::{Terminal, backend::CrosstermBackend, widgets::Paragraph};
+use ratatui::{Terminal, backend::CrosstermBackend};
+use result::View;
 use sophy_model::*;
+use sophy_service::jobs::{Product, Worker};
+use std::{path::Path, time::Duration};
+
 struct Screen;
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = disable_raw_mode();
         let _ = execute!(
             std::io::stdout(),
+            event::DisableBracketedPaste,
             LeaveAlternateScreen,
             crossterm::cursor::Show
         );
+        let _ = disable_raw_mode();
     }
 }
-pub fn run(mut r: Request, save: Option<&str>) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Results,
+    Settings,
+    Raw,
+    Command,
+    Help,
+}
+struct App {
+    r: Request,
+    save: String,
+    worker: Worker,
+    view: View,
+    tab: Tab,
+    status: String,
+    editing: Option<(&'static str, String)>,
+    focus: usize,
+    scroll: usize,
+    horizontal: usize,
+    search: String,
+    zoom: usize,
+    paused: bool,
+    running: bool,
+    marked: std::collections::BTreeSet<String>,
+}
+impl App {
+    fn new(r: Request, save: Option<&str>) -> Result<Self> {
+        Ok(Self {
+            r,
+            save: save.unwrap_or("sophy.json").into(),
+            worker: Worker::spawn()?,
+            view: View::default(),
+            tab: Tab::Results,
+            status: "Ready".into(),
+            editing: None,
+            focus: 0,
+            scroll: 0,
+            horizontal: 0,
+            search: String::new(),
+            zoom: 1,
+            paused: false,
+            running: false,
+            marked: Default::default(),
+        })
+    }
+    fn invalidate(&mut self) {
+        self.worker.cancel();
+        self.running = false;
+        self.paused = false;
+        self.view = View::default();
+        self.scroll = 0;
+        self.horizontal = 0;
+        self.marked.clear();
+        self.status = "Changed · Enter to run".into();
+    }
+    fn start(&mut self, export: bool) -> Result<()> {
+        self.invalidate();
+        let mut task = self.r.clone();
+        if !export {
+            task.output = None;
+            for k in form::AUX {
+                task.options.remove(*k);
+            }
+            if task.action == Action::Monitor
+                && !task.options.contains_key("cutoffs")
+                && !task.options.contains_key("snapshots")
+            {
+                task.options.insert("follow".into(), "true".into());
+            }
+        } else {
+            ensure!(
+                task.output.is_some() || form::AUX.iter().any(|k| task.opt(k).is_some()),
+                "Set output with o or configure an export path first"
+            );
+            ensure!(
+                task.action != Action::Monitor
+                    || !task.flag("follow")
+                    || task.opt("snapshots").is_some(),
+                "Choose a finite number of snapshots for file export"
+            );
+        }
+        sophy_service::validate(&task)?;
+        let id = self.worker.start(task, !export);
+        self.running = true;
+        self.status = format!("Computing · request {id}");
+        self.tab = Tab::Results;
+        Ok(())
+    }
+    fn receive(&mut self) -> Result<bool> {
+        if self.paused {
+            return Ok(false);
+        }
+        if let Some(update) = self.worker.take() {
+            self.running = false;
+            let time = update.elapsed.as_secs_f64() * 1000.;
+            match update.result? {
+                Product::Result(p) => {
+                    self.status = format!("Ready · {} bytes · {time:.1} ms", p.len_bytes());
+                    self.view.pages = Some(p);
+                    self.view.page(0)?;
+                }
+                Product::Written => self.status = format!("Exported · {time:.1} ms"),
+                Product::Live(f) => {
+                    self.running = !self.r.options.contains_key("cutoffs")
+                        && self.r.opt("snapshots").and_then(|s| s.parse().ok())
+                            != Some(f.generation);
+                    self.status = format!(
+                        "{} · frame {} · {time:.1} ms",
+                        if self.running { "Watching" } else { "Snapshot" },
+                        f.generation
+                    );
+                    self.view.frame(f)?;
+                }
+            }
+            return Ok(true);
+        }
+        if self.running
+            && let Some(p) = self.worker.progress()
+        {
+            self.status = format!("{} · {}", p.stage, p.done);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn field(&self) -> Spec {
+        let v = form::fields(&self.r);
+        v[self.focus.min(v.len() - 1)]
+    }
+    fn edit(&mut self, key: &'static str) {
+        self.editing = Some((
+            key,
+            if key == "search" {
+                self.search.clone()
+            } else {
+                form::value(&self.r, key)
+            },
+        ))
+    }
+    fn export_config(&mut self) -> Result<()> {
+        let mut request = self.r.clone();
+        if let Some(frame) = &self.view.live {
+            request = frame.replay(&request)?
+        }
+        atomic(Path::new(&self.save), |w| {
+            Ok(serde_json::to_writer_pretty(w, &request)?)
+        })?;
+        self.status = format!(
+            "sophy {} --config {}",
+            request.action,
+            form::shell_path(&self.save)
+        );
+        Ok(())
+    }
+    fn cycle(&mut self, direction: isize) {
+        let names = Action::names();
+        let current = names
+            .iter()
+            .position(|k| *k == self.r.action.to_string())
+            .unwrap();
+        self.r.action = names
+            [(current as isize + direction).rem_euclid(names.len() as isize) as usize]
+            .parse()
+            .unwrap();
+        self.focus = 0;
+        self.r.options.clear();
+        self.invalidate();
+    }
+    fn focus_by(&mut self, delta: isize) {
+        if self.tab == Tab::Settings {
+            let n = form::fields(&self.r).len();
+            self.focus = (self.focus as isize + delta).rem_euclid(n as isize) as usize;
+        } else {
+            let n = self.lines().len();
+            self.scroll = self
+                .scroll
+                .saturating_add_signed(delta)
+                .min(n.saturating_sub(1));
+        }
+    }
+    fn lines(&self) -> Vec<&str> {
+        let s = if self.tab == Tab::Raw {
+            &self.view.raw
+        } else {
+            &self.view.text
+        };
+        if self.search.is_empty() {
+            s.lines().collect()
+        } else {
+            let q = self.search.to_lowercase();
+            s.lines()
+                .filter(|line| line.to_lowercase().contains(&q))
+                .collect()
+        }
+    }
+    fn input(&mut self, key: KeyEvent) -> Result<bool> {
+        if key.kind == KeyEventKind::Release {
+            return Ok(false);
+        }
+        let ctrl = key.modifiers.contains(Mod::CONTROL);
+        if ctrl && key.code == K::Char('c') {
+            return Ok(true);
+        }
+        if let Some((field, s)) = &mut self.editing {
+            match key.code {
+                K::Esc => self.editing = None,
+                K::Enter => {
+                    if *field == "search" {
+                        self.search = s.clone();
+                        self.scroll = 0
+                    } else {
+                        form::set(&mut self.r, field, s)?;
+                        self.invalidate()
+                    }
+                    self.editing = None;
+                }
+                K::Char('u') if ctrl => s.clear(),
+                K::Char(c) => s.push(c),
+                K::Backspace => {
+                    s.pop();
+                }
+                _ => {}
+            }
+            return Ok(false);
+        }
+        match key.code {
+            K::Char('q') => return Ok(true),
+            K::Esc if self.running => {
+                self.worker.cancel();
+                self.running = false;
+                self.paused = false;
+                self.status = "Cancelled".into();
+            }
+            K::Esc => {
+                self.tab = Tab::Results;
+                self.search.clear();
+                self.scroll = 0;
+            }
+            K::Char('c') => {
+                self.r.compat = match self.r.compat {
+                    Compat::Sophy => Compat::Beastx,
+                    Compat::Beastx => Compat::Beast2,
+                    Compat::Beast2
+                        if matches!(
+                            self.r.action,
+                            Action::Analyse | Action::Trace | Action::Demography | Action::Monitor
+                        ) =>
+                    {
+                        Compat::Tracer
+                    }
+                    _ => Compat::Sophy,
+                };
+                self.invalidate();
+            }
+            K::Char('b') => {
+                self.r.burnin = Some(Burnin::Percent(if self.r.burn(1) == Burnin::Percent(0) {
+                    10
+                } else {
+                    0
+                }));
+                self.invalidate()
+            }
+            K::Char('B') => self.edit("burnin"),
+            K::Char('i') => self.edit("add"),
+            K::Char('o') => self.edit("output"),
+            K::Char('d') => {
+                let n = self.r.inputs.len();
+                if n > 0 {
+                    self.r.inputs.pop();
+                    self.r.chain_burnin.remove(&n);
+                    self.invalidate();
+                }
+            }
+            K::Char('v') => self.edit("column"),
+            K::Char('/') => self.edit("search"),
+            K::Char('p') if self.r.action == Action::Monitor => {
+                self.paused = !self.paused;
+                self.status = if self.paused {
+                    "View paused · observation continues"
+                } else {
+                    "Watching"
+                }
+                .into();
+            }
+            K::Char('e') => self.export_config()?,
+            K::Char('x') => self.start(true)?,
+            K::Char('r') => self.start(false)?,
+            K::Tab | K::Char('f') => {
+                self.tab = if self.tab == Tab::Settings {
+                    Tab::Results
+                } else {
+                    Tab::Settings
+                };
+                self.scroll = 0;
+            }
+            K::Char('?') => {
+                self.tab = if self.tab == Tab::Help {
+                    Tab::Results
+                } else {
+                    Tab::Help
+                }
+            }
+            K::Char('!') => {
+                self.tab = if self.tab == Tab::Command {
+                    Tab::Results
+                } else {
+                    Tab::Command
+                }
+            }
+            K::Char('t') => {
+                self.tab = if self.tab == Tab::Raw {
+                    Tab::Results
+                } else {
+                    Tab::Raw
+                };
+                self.scroll = 0;
+            }
+            K::Char('+') => self.zoom = (self.zoom * 2).min(1024),
+            K::Char('-') => self.zoom = (self.zoom / 2).max(1),
+            K::Char('[') | K::Char(']') => {
+                let at = if key.code == K::Char('[') {
+                    self.view.offset.saturating_sub(result::PAGE)
+                } else {
+                    self.view.offset + result::PAGE
+                };
+                self.view.page(at)?;
+                self.scroll = 0;
+            }
+            K::Right if key.modifiers.contains(Mod::SHIFT) => self.horizontal += 8,
+            K::Left if key.modifiers.contains(Mod::SHIFT) => {
+                self.horizontal = self.horizontal.saturating_sub(8)
+            }
+            K::Right => self.cycle(1),
+            K::Left => self.cycle(-1),
+            K::Down | K::Char('j') => self.focus_by(1),
+            K::Up | K::Char('k') => self.focus_by(-1),
+            K::PageDown => self.focus_by(10),
+            K::PageUp => self.focus_by(-10),
+            K::Home => {
+                self.scroll = 0;
+                self.focus = 0;
+                self.horizontal = 0
+            }
+            K::Char('s') => {
+                let field = if self.r.action == Action::Annotate {
+                    "support"
+                } else if self.r.action == Action::Treetrace {
+                    "max_difference"
+                } else {
+                    "ess"
+                };
+                self.view.rows.sort_by(|a, b| {
+                    a[field]
+                        .as_f64()
+                        .unwrap_or(f64::INFINITY)
+                        .total_cmp(&b[field].as_f64().unwrap_or(f64::INFINITY))
+                });
+                if field == "max_difference" {
+                    self.view.rows.reverse()
+                }
+                self.view.table();
+                self.scroll = 0;
+            }
+            K::Char(' ') if self.tab == Tab::Results => {
+                if let Some(name) = self
+                    .view
+                    .rows
+                    .get(self.scroll.saturating_sub(1))
+                    .and_then(|v| v["column"].as_str())
+                {
+                    if !self.marked.remove(name) {
+                        self.marked.insert(name.into());
+                    }
+                    self.status = format!("{} columns marked · m to apply", self.marked.len());
+                }
+            }
+            K::Char('m') => {
+                self.r.columns = self.marked.iter().cloned().collect();
+                self.invalidate()
+            }
+            K::Enter if self.tab == Tab::Settings => {
+                let s = self.field();
+                if s.value.is_empty() {
+                    let val = if self.r.flag(s.name) { "false" } else { "true" };
+                    form::set(&mut self.r, s.name, val)?;
+                    self.invalidate()
+                } else {
+                    self.edit(s.name)
+                }
+            }
+            K::Enter => self.start(false)?,
+            _ => {}
+        }
+        Ok(false)
+    }
+}
+pub fn run(r: Request, save: Option<&str>) -> Result<()> {
+    let mut app = App::new(r, save)?;
     enable_raw_mode()?;
     let _guard = Screen;
-    execute!(std::io::stdout(), EnterAlternateScreen)?;
-    let mut t = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
-    let mut body = String::new();
+    execute!(
+        std::io::stdout(),
+        EnterAlternateScreen,
+        event::EnableBracketedPaste
+    )?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
+    if !app.r.inputs.is_empty()
+        && let Err(e) = app.start(false)
+    {
+        app.status = format!("Error · {e:#}")
+    }
+    let mut dirty = true;
     loop {
-        t.draw(|f|f.render_widget(Paragraph::new(format!("Sophy  {}  {}  {:?}\nc compat   b burn-in   Enter compute   e export   q quit\n{}",r.action,r.compat,r.burn(1),body)),f.area()))?;
-        if let Event::Key(k) = read()? {
-            match k.code {
-                KeyCode::Char('q') => return Ok(()),
-                KeyCode::Char('c') => {
-                    r.compat = match r.compat {
-                        Compat::Sophy => Compat::Beastx,
-                        Compat::Beastx => Compat::Beast2,
-                        Compat::Beast2 => Compat::Tracer,
-                        _ => Compat::Sophy,
+        match app.receive() {
+            Ok(update) => dirty |= update,
+            Err(e) => {
+                app.status = format!("Error · {e:#}");
+                dirty = true
+            }
+        }
+        if dirty {
+            terminal.draw(|f| ui::draw(f, &app))?;
+            dirty = false;
+        }
+        if event::poll(Duration::from_millis(if app.running { 16 } else { 150 }))? {
+            dirty = true;
+            match event::read()? {
+                Event::Key(key) => match app.input(key) {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(e) => app.status = format!("Error · {e:#}"),
+                },
+                Event::Paste(text) => {
+                    if let Some((_, s)) = &mut app.editing {
+                        s.push_str(text.trim_end())
                     }
-                }
-                KeyCode::Char('b') => {
-                    r.burnin = Some(Burnin::Percent(if r.burn(1) == Burnin::Percent(0) {
-                        10
-                    } else {
-                        0
-                    }))
-                }
-                KeyCode::Enter => {
-                    let mut data = vec![];
-                    body = match sophy_service::run(&r, &Context::default(), &mut data) {
-                        Ok(()) => String::from_utf8_lossy(&data).into_owned(),
-                        Err(e) => e.to_string(),
-                    }
-                }
-                KeyCode::Char('e') => {
-                    let p = save.unwrap_or("sophy.json");
-                    body = match atomic(p.as_ref(), |w| Ok(serde_json::to_writer_pretty(w, &r)?)) {
-                        Ok(()) => format!("sophy {} --config {p}", r.action),
-                        Err(e) => e.to_string(),
-                    };
                 }
                 _ => {}
             }
         }
     }
+    Ok(())
 }

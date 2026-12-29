@@ -1,11 +1,18 @@
 mod aliases;
+mod display;
 use anyhow::{Context as _, Result, ensure};
 use clap::{Arg, ArgAction, Command};
 use sophy_model::*;
-use std::{io::Write, path::PathBuf};
+use std::{
+    io::{IsTerminal, Write},
+    path::PathBuf,
+};
 fn command() -> Command {
     let mut cmd = Command::new("sophy")
-        .version(env!("CARGO_PKG_VERSION"))
+        .styles(display::styles())
+.color(if display::styled(){clap::ColorChoice::Auto}else{clap::ColorChoice::Never})
+.after_help("Quick start\n  sophy tui chain.log\n  sophy analyse --burnin-percent 10 chain.log\n  sophy annotate --topology mcc posterior.trees")
+.version(env!("CARGO_PKG_VERSION"))
         .about("Summaries of Phylogenies · trace and tree analysis")
         .subcommand(
             Command::new("completion")
@@ -19,24 +26,30 @@ fn command() -> Command {
         .subcommand_required(true);
     for name in Action::names().into_iter().chain(["tui".into()]) {
         let mut sub = Command::new(name.clone())
+            .about(display::about(&name))
+            .styles(display::styles())
             .arg(
                 Arg::new("inputs")
+                    .help("Input paths in chain order, or - for stdin")
                     .num_args(1..)
                     .value_parser(clap::value_parser!(PathBuf)),
             )
             .arg(
                 Arg::new("compat")
                     .long("compat")
+                    .help("Statistical rules, independent of input format")
                     .value_parser(Compat::names()),
             )
             .arg(
                 Arg::new("input-format")
                     .long("input-format")
+                    .help("Input dialect")
                     .value_parser(InputFormat::names()),
             )
             .arg(
                 Arg::new("format")
                     .long("format")
+                    .help("Explicit machine-readable output or original file syntax")
                     .value_parser(Format::names()),
             )
             .arg(
@@ -52,8 +65,18 @@ fn command() -> Command {
                     .action(ArgAction::SetTrue)
                     .help("Send JSON progress to stderr"),
             )
-            .arg(Arg::new("column").long("column").action(ArgAction::Append))
-            .arg(Arg::new("output").short('o').long("output"))
+            .arg(
+                Arg::new("column")
+                    .long("column")
+                    .help("Select a parameter by name (repeatable)")
+                    .action(ArgAction::Append),
+            )
+            .arg(
+                Arg::new("output")
+                    .short('o')
+                    .long("output")
+                    .help("New file, compressed if the path ends in .gz"),
+            )
             .args(
                 [
                     "config",
@@ -64,11 +87,11 @@ fn command() -> Command {
                     "temp-limit",
                     "temp-dir",
                 ]
-                .map(|x| Arg::new(x).long(x)),
+                .map(|x| Arg::new(x).long(x).help(display::help(x))),
             )
             .args(
                 ["burnin-percent", "burnin-samples", "burnin-states"]
-                    .map(|x| Arg::new(x).long(x).group("burnin")),
+                    .map(|x| Arg::new(x).long(x).help(display::help(x)).group("burnin")),
             );
         if name == "tui" {
             sub = sub.arg(
@@ -191,7 +214,20 @@ fn start() -> Result<()> {
     ctrlc::set_handler(move || token.cancel())?;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let mut source = std::io::stdin().lock();
-    let task = sophy_service::run_with_input(&r, &c, &mut source, &mut out);
+    let human = std::io::stdout().is_terminal()
+        && r.output.is_none()
+        && arg("format").is_none()
+        && arg("config").is_none()
+        && matches!(r.action, Action::Analyse | Action::Trace | Action::Annotate)
+        && !r.flag("short")
+        && !r.flag("oneline");
+    let task = if human {
+        let mut terminal = display::TerminalOutput::new(&mut out, &r);
+        sophy_service::run_with_input(&r, &c, &mut source, &mut terminal)
+            .and_then(|()| Ok(terminal.finish(&r)?))
+    } else {
+        sophy_service::run_with_input(&r, &c, &mut source, &mut out)
+    };
     if let Err(err) = task {
         if r.output.is_none() {
             eprintln!("sophy: output may be partial");
@@ -203,7 +239,7 @@ fn start() -> Result<()> {
 }
 fn main() {
     if let Err(e) = start() {
-        eprintln!("sophy: {e:#}");
+        display::report_error(&format!("{e:#}"));
         let detail = format!("{e:#}");
         let code = if detail.contains("cancelled") {
             130
