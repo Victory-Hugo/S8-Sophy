@@ -1,0 +1,342 @@
+/* Keep layout, material, transitions and the three resizable tracks in the
+   approved desktop kit. These rules cover only the interactive trace content. */
+.sp-app .ice-trace h1 {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+}
+.sp-app .ice-trace .sp-compact-param {
+  max-width: min(32vw, 210px);
+}
+.sp-app .ice-trace .sp-pick {
+  max-width: 100%;
+}
+.sp-app .ice-trace #burn-value {
+  overflow-wrap: anywhere;
+}
+.sp-app .ice-params {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  gap: 14px;
+  flex-direction: column;
+}
+.sp-app .ice-params .sp-param-list {
+  grid-auto-rows: minmax(41px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+  overscroll-behavior: contain;
+}
+.sp-app .ice-params .sp-search input {
+  padding-right: 27px;
+}
+.sp-app .ice-params input::-webkit-search-cancel-button {
+  display: none;
+}
+.sp-app .ice-params .sp-search button {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+}
+.sp-app .ice-params #filter {
+  flex: none;
+}
+.sp-app .ice-params .sp-param-value {
+  color: var(--sp-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sp-app .ice-params [aria-pressed="true"] .sp-param-value {
+  color: var(--sp-accent);
+}
+.sp-app .ice-filter {
+  display: grid;
+  gap: 5px;
+}
+.sp-app .ice-filter .sp-field {
+  font-size: 12.5px;
+  height: 32px;
+  padding: 0 8px;
+}
+.sp-app .ice-params .stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.sp-app .ice-params .page-jump input {
+  padding: 1px 4px;
+  text-align: right;
+  background: var(--sp-field);
+  border: 1px solid var(--sp-line);
+  border-radius: 6px;
+}
+.sp-app .ice-params .stepper button {
+  height: 24px;
+  width: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+}
+.sp-app .ice-params .stepper button:hover {
+  background: var(--sp-hover);
+}
+.sp-app .ice-params .ice-index-error {
+  max-height: 4.2em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.sp-app .ice-trace .sp-param-foot {
+  min-height: 35px;
+}
+.sp-app .ice-dialog {
+  position: fixed;
+  margin: auto;
+  inset: 0;
+  width: calc(100vw - 40px);
+  max-width: calc(100vw - 40px);
+  height: calc(100vh - 40px);
+  max-height: calc(100vh - 40px);
+  overflow: hidden;
+  padding: var(--sp-inset);
+  color: var(--sp-ink);
+  background: var(--sp-paper);
+  border: 1px solid var(--sp-edge);
+  border-radius: var(--sp-radius);
+}
+.sp-app .ice-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sp-app .ice-dialog[data-small="true"] {
+  width: min(410px, calc(100vw - 40px));
+  height: min(720px, calc(100vh - 40px));
+}
+.sp-app .ice-dialog::backdrop {
+  background: rgba(3, 18, 25, 0.65);
+}
+.sp-app .ice-dialog h2 {
+  overflow-wrap: anywhere;
+  max-height: 15vh;
+  overflow: auto;
+}
+.sp-app .ice-dialog:not([data-small="true"]) .sp-plot {
+  flex: 1;
+}
+.sp-app .ice-empty {
+  color: var(--sp-muted);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  text-align: center;
+  flex-direction: column;
+  white-space: pre-line;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  gap: 10px;
+}
+.sp-app .ice-empty-line {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 3px 7px;
+  background: var(--sp-paper);
+  color: var(--sp-muted);
+  font-size: 12px;
+}
+.sp-app .ice-trace-plot {
+  display: flex;
+  flex-direction: column;
+}
+.sp-app .ice-trace-scroll {
+  position: relative;
+  overflow: auto;
+  overflow-x: hidden;
+  flex: 1 1 auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+.sp-app .ice-trace-row {
+  position: absolute;
+  width: 100%;
+  contain: layout;
+}
+.sp-app .ice-trace-row + .ice-trace-row {
+  box-shadow: inset 0 1px var(--sp-line);
+}
+.sp-app .ice-trace-row svg,
+.sp-app .ice-density-plot svg {
+  display: block;
+  cursor: crosshair;
+  outline-offset: -2px;
+}
+.sp-app .ice-trace-row g[data-burn="true"] {
+  opacity: 0.54;
+}
+.sp-app .ice-chain {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  font-size: 12px;
+  max-width: 84px;
+  overflow-wrap: anywhere;
+}
+.sp-app .ice-chain strong {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.sp-app .ice-chain > span {
+  padding-left: 15px;
+}
+.sp-app .ice-chain:has(+ .ice-empty-line) {
+  gap: 0;
+}
+.sp-app .ice-grid {
+  stroke: var(--sp-line);
+  stroke-dasharray: 3 5;
+}
+.sp-app .ice-burn {
+  fill: var(--sp-ink);
+  opacity: 0.058;
+}
+.sp-app .ice-boundary {
+  stroke: var(--sp-muted);
+  stroke-width: 1.1;
+  stroke-dasharray: 3 3;
+}
+.sp-app .ice-trace-plot > svg.ice-axis {
+  position: static;
+  flex: none;
+  align-self: flex-start;
+  height: 44px;
+  font-size: 12px;
+  fill: var(--sp-muted);
+}
+.sp-app .ice-tick {
+  font-size: 11.5px;
+  fill: var(--sp-muted);
+}
+.sp-app .ice-density-plot {
+  position: absolute;
+  inset: 0;
+}
+.sp-app .ice-hpd-label {
+  fill: var(--sp-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.sp-app .ice-density-missing {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: var(--sp-paper);
+  border-radius: 8px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.sp-app .ice-point {
+  pointer-events: none;
+  position: absolute;
+  top: 3px;
+  z-index: 1;
+  border: 1px solid var(--sp-edge);
+  padding: 5px 8px;
+  border-radius: 9px;
+  box-shadow: var(--sp-shadow);
+  background: var(--sp-paper);
+  color: var(--sp-ink);
+  font-size: 12px;
+  max-width: 94%;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.sp-app .ice-trace .sp-metrics > div {
+  cursor: help;
+}
+.sp-app .ice-trace .sp-metrics dd {
+  overflow-wrap: normal;
+}
+.sp-app .ice-trace .sp-metrics dt {
+  min-width: 0;
+}
+.sp-app .ice-trace #essValue:not([data-value="Unavailable"]),
+.sp-app .ice-trace #rhatValue:not([data-value="Unavailable"]) {
+  color: var(--sp-accent);
+}
+.sp-app .ice-methods {
+  font-size: 13px;
+  padding: 4px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+.sp-app .ice-methods p + p {
+  margin-top: 5px;
+}
+.sp-app .ice-text-button {
+  flex: none;
+  color: var(--sp-accent);
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 4px 6px;
+}
+.sp-app .ice-text-button:hover {
+  background: var(--sp-hover);
+}
+.sp-app .ice-trace .sp-detail > .sp-row {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.sp-app .ice-trace .sp-table thead th {
+  z-index: 2;
+}
+.sp-app .ice-trace .sp-table tr > :first-child {
+  position: sticky;
+  left: 0;
+}
+.sp-app .ice-trace .sp-table th:first-child {
+  z-index: 3;
+}
+.sp-app .ice-trace .sp-table tbody td:first-child {
+  z-index: 1;
+  background: var(--sp-paper);
+}
+.sp-app .ice-trace .sp-table td {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 814px) {
+  .sp-app .ice-params {
+    gap: 9px;
+  }
+}
+@media (max-width: 1040px) {
+  .sp-app .ice-trace .sp-metrics dd {
+    font-size: 15px;
+  }
+}
+@media (max-width: 675px) {
+  .sp-app .ice-trace .sp-detail .sp-hint {
+    font-size: 12px;
+  }
+}
+@media (forced-colors: active) {
+  .sp-app .ice-tick,
+  .sp-app .ice-axis,
+  .sp-app .ice-hpd-label {
+    fill: CanvasText;
+  }
+  .sp-app .ice-trace svg path[stroke],
+  .sp-app .ice-boundary {
+    stroke: CanvasText;
+  }
+}
