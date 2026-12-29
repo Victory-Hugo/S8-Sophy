@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [{
-      "label":"main", "title":"Sophy", "width":1360,"height":860,
+      "label":"main", "title":"Sophy", "width":1440,"height":900,
       "minWidth":800, "minHeight":550, "center":true,"resizable":true
     }],
     "security": {

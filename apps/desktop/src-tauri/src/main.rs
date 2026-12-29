@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window has one local session or one SSH connection. The RPC dispatch
 //! itself runs off the UI thread. All science and pagination live in crates/.
+mod recents;
 mod remote;
 
 use anyhow::{Context as _, Result, ensure};
@@ -104,8 +105,13 @@ impl Engine {
 type Bridge = Arc<Mutex<Option<Engine>>>;
 
 #[tauri::command]
-async fn rpc(state: tauri::State<'_, Bridge>, request: Value) -> Result<Value, String> {
+async fn rpc(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Bridge>,
+    request: Value,
+) -> Result<Value, String> {
     let engine = state.inner().clone();
+    let profile = app.path().app_local_data_dir();
     tauri::async_runtime::spawn_blocking(move || {
         let mut guard = engine
             .lock()
@@ -113,6 +119,13 @@ async fn rpc(state: tauri::State<'_, Bridge>, request: Value) -> Result<Value, S
         let active = guard
             .as_mut()
             .ok_or_else(|| "window is closing".to_owned())?;
+        if request["op"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("recent_"))
+        {
+            let dir = profile.map_err(|e| e.to_string())?;
+            return recents::handle(&dir, &request).map_err(|e| format!("{e:#}"));
+        }
         active.dispatch(request).map_err(|e| format!("{e:#}"))
     })
     .await

@@ -1,34 +1,9 @@
-import { useEffect, useState } from "react"
-import {
-  Activity,
-  AreaChart,
-  CircleHelp,
-  BookOpen,
-  Code2,
-  Download,
-  FilePlus,
-  Save,
-  Server,
-  ChartNoAxesCombined,
-  CircleStop,
-  FileInput,
-  FilePlus2,
-  FolderOpen,
-  GitMerge,
-  LayoutDashboard,
-  LoaderCircle,
-  Moon,
-  PanelLeft,
-  PanelRight,
-  Radio,
-  RefreshCw,
-  Settings2,
-  SlidersHorizontal,
-  Sun,
-  TableProperties,
-  Waypoints,
-  type LucideIcon,
-} from "lucide-react"
+import { useState, useEffect, useRef } from "react"
+import { CircleHelp, LoaderCircle, Radio, SlidersHorizontal, CircleStop, Upload, X } from "lucide-react"
+import { Navigation, Toolbar, useAppearance, useDividers } from "./ice/Shell"
+import { TraceWorkspace } from "./ice/TraceWorkspace"
+import { Home } from "./ice/Home"
+import { Inspection } from "./ice/Inspection"
 import { Guide } from "./components/Guide"
 import { ModelDialog } from "./components/Models"
 import { t } from "./lib/i18n"
@@ -49,251 +24,10 @@ import { Inspector } from "./components/Inspector"
 import { Parameters } from "./components/Parameters"
 import { Results } from "./components/Results"
 import { chooseFiles, useDrop, usePreview, useTheme } from "./lib/hooks"
-import { addFiles, change, get, retry, stop, update, useApp } from "./lib/store"
-import { action, fileName, kind, names, needsInterval, screens, type Screen } from "./lib/workspace"
+import { addFiles, get, retry, stop, update, useApp } from "./lib/store"
+import { action, kind, names } from "./lib/workspace"
 import { bytes } from "./lib/format"
 
-const icons: Record<Screen, LucideIcon> = {
-  Dashboard: LayoutDashboard,
-  Traces: Activity,
-  Estimates: TableProperties,
-  Distributions: AreaChart,
-  Diagnostics: ChartNoAxesCombined,
-  Demography: Waypoints,
-  Trees: GitMerge,
-  Combine: FileInput,
-  Monitor: Radio,
-  Settings: Settings2,
-}
-
-function SideNav() {
-  const screen = useApp((s) => s.w.screen)
-  const expanded = useApp((s) => s.nav)
-  const host = useApp((s) => s.host)
-  return (
-    <nav aria-label={t("workspaces")} className={expanded ? "" : "compact"}>
-      <div className="brand">
-        <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden>
-          <path
-            d="M2 16h6m0-8v16M8 8h9m0-5v10m0-10h9m-9 10h9M8 24h9m0-5v10m0-10h9m-9 10h9"
-            stroke="currentColor"
-            strokeWidth="2.25"
-            strokeLinejoin="round"
-          />
-          {[3, 13, 19, 29].map((y) => (
-            <circle key={y} cx="27" cy={y} r="2.6" fill="currentColor" />
-          ))}
-        </svg>
-        <span>Sophy</span>
-      </div>
-      {screens.map((name) => {
-        const Icon = icons[name]
-        return (
-          <div key={name} className={name === "Settings" ? "bottom" : ""}>
-            {name === "Traces" && <div className="nav-caption">{t("analysis")}</div>}
-            {name === "Combine" && <div className="nav-caption">{t("tools")}</div>}
-            <button
-              aria-current={screen === name ? "page" : undefined}
-              className="nav-item"
-              title={t(name)}
-              aria-label={t(name)}
-              onClick={() => change({ screen: name })}
-            >
-              <Icon />
-              <span>{t(name)}</span>
-            </button>
-          </div>
-        )
-      })}
-      <div className="connection" title={host || t("local")}>
-        <span className="dot" />
-        <span className="truncate">{host || t("local")}</span>
-      </div>
-    </nav>
-  )
-}
-function TopBar({ dark }: { dark: boolean }) {
-  const w = useApp((s) => s.w)
-  const nav = useApp((s) => s.nav)
-  const inspector = useApp((s) => s.inspector)
-  const hasTools = !["Dashboard", "Settings"].includes(w.screen)
-  const catalog = useApp((s) => s.catalog)
-  const reading = useApp((s) => s.reading)
-  const hasFrame = useApp(
-    (s) => s.mode === "watch" && !!s.result && !!s.job && ["ready", "watching"].includes(s.job.status),
-  )
-  const ready =
-    catalog &&
-    !needsInterval(w) &&
-    (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
-    (action(w) !== "trace" || w.selected.length > 0) &&
-    (w.screen !== "Monitor" || !w.follow || (hasFrame && !reading))
-  return (
-    <header>
-      <IconButton label={t("nav")} onClick={() => update({ nav: !nav })}>
-        <PanelLeft />
-      </IconButton>
-      <span className="project-name truncate">{w.name}</span>
-      <span className="separator">/</span>
-      <h1>{t(w.screen)}</h1>
-      <div className="spacer" />
-      <IconButton label={t("open")} onClick={() => update({ modal: "open" })}>
-        <FolderOpen />
-      </IconButton>
-      <IconButton label={t("save")} onClick={() => update({ modal: "save" })}>
-        <Save />
-      </IconButton>
-      <IconButton label={t("request")} disabled={!catalog} onClick={() => update({ modal: "command" })}>
-        <Code2 />
-      </IconButton>
-      {hasTools && (
-        <IconButton label={t("reload")} onClick={retry}>
-          <RefreshCw />
-        </IconButton>
-      )}
-      <IconButton
-        label={t(dark ? "light" : "dark")}
-        onClick={() => change({ theme: dark ? "light" : "dark" })}
-      >
-        {dark ? <Sun /> : <Moon />}
-      </IconButton>
-      <Button size="sm" variant={hasTools ? "outline" : "default"} onClick={() => chooseFiles()}>
-        <FilePlus2 />
-        {t("add")}
-      </Button>
-      {hasTools && (
-        <Button size="sm" disabled={!ready} onClick={() => update({ modal: "export" })}>
-          <Download />
-          {t("export")}
-        </Button>
-      )}
-      {hasTools && (
-        <IconButton
-          label={t("inspect")}
-          aria-pressed={inspector}
-          onClick={() => update({ inspector: !inspector })}
-        >
-          <PanelRight />
-        </IconButton>
-      )}
-    </header>
-  )
-}
-function Welcome() {
-  const w = useApp((s) => s.w)
-  const host = useApp((s) => s.host)
-  const count = w.logs.length + w.trees.length
-  return (
-    <div className="welcome">
-      <div className="kicker">Sophy · Summaries of Phylogenies</div>
-      <h2>{count ? w.name : t("workspace")}</h2>
-      <p>Inspect chains, compare distributions and summarise posterior trees.</p>
-      <div className="welcome-grid">
-        <div className="drop-target">
-          <FilePlus2 size={30} strokeWidth={1.5} />
-          <strong>{host ? "Add files from the server" : "Drop logs or trees here"}</strong>
-          <span className="hint">Delimited logs, NEXUS, Newick and gzip</span>
-          <div className="row">
-            {!host && (
-              <Button size="sm" onClick={() => chooseFiles()}>
-                <FolderOpen />
-                Browse files
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant={host ? "default" : "outline"}
-              onClick={() => update({ modal: "paths", forcedKind: undefined })}
-            >
-              Enter paths
-            </Button>
-          </div>
-        </div>
-        <div className="welcome-actions">
-          <button onClick={() => update({ modal: "open" })}>
-            <FolderOpen />
-            <span>
-              <strong>Open project</strong>
-              <small>Restore files and settings</small>
-            </span>
-          </button>
-          <button onClick={() => update({ modal: "new" })}>
-            <FilePlus />
-            <span>
-              <strong>New project</strong>
-              <small>Start a separate workspace</small>
-            </span>
-          </button>
-          <button onClick={() => change({ screen: "Settings" })}>
-            <Server />
-            <span>
-              <strong>{host || "Connect via SSH"}</strong>
-              <small>Manage the compute location</small>
-            </span>
-          </button>
-        </div>
-      </div>
-      {w.screen === "Dashboard" && (
-        <div className="launch">
-          <div className="section-title">Analysis tools</div>
-          <div className="launch-grid">
-            {(
-              [
-                ["Traces", "Plot chains and inspect burn-in"],
-                ["Estimates", "Compare estimates and intervals"],
-                ["Distributions", "Explore joint and marginal densities"],
-                ["Diagnostics", "Inspect ESS, R̂ and autocorrelation"],
-                ["Demography", "Reconstruct population histories"],
-                ["Trees", "Summarise and annotate trees"],
-                ["Combine", "Preview and merge posterior files"],
-                ["Monitor", "Follow active chains"],
-              ] as const
-            ).map(([screen, text]) => {
-              const Icon = icons[screen]
-              return (
-                <button key={screen} onClick={() => change({ screen })}>
-                  <Icon />
-                  <span>
-                    <strong>{t(screen)}</strong>
-                    <small>{text}</small>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-      {count === 0 && (
-        <div className="tip">
-          <BookOpen size={16} />
-          Add one file per chain. Choose a parameter to plot it, then use the checkboxes to compare
-          parameters.
-        </div>
-      )}
-      {w.logs.length + w.trees.length > 0 && (
-        <div className="file-overview">
-          <div className="section-title">Project files</div>
-          {(["logs", "trees"] as const).map((key) =>
-            w[key].map((s, i) => (
-              <button
-                className="file-item"
-                key={key + s.path}
-                title={s.path}
-                onClick={() => change({ screen: key === "logs" ? "Traces" : "Trees" })}
-              >
-                <span>
-                  {key === "logs" ? "Chain" : "Trees"} {i + 1}
-                </span>
-                <strong className="truncate">{fileName(s.path)}</strong>
-                <span>{s.enabled ? "Included" : "Excluded"}</span>
-              </button>
-            )),
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
 function Status() {
   const { job, pending, paused, notice, catalog, error, w } = useApp()
   const following = job?.status === "watching"
@@ -365,8 +99,9 @@ function PathDialog() {
           <Button
             disabled={!text.trim()}
             onClick={() => {
-              addFiles(text.split(/\r?\n/).filter(Boolean), forced)
+              const paths = text.split(/\r?\n/).filter(Boolean)
               close()
+              addFiles(paths, forced)
             }}
           >
             Import
@@ -377,19 +112,17 @@ function PathDialog() {
   )
 }
 export function App() {
+  const root = useRef<HTMLDivElement>(null)
   const dark = useTheme()
+  const appearance = useAppearance()
   const over = useDrop()
-  const { w, inspector, rail, modal, catalog, manual } = useApp()
-  useEffect(() => {
-    const narrow = window.matchMedia("(max-width: 1130px)")
-    const resize = () => update({ nav: !narrow.matches })
-    resize()
-    narrow.addEventListener("change", resize)
-    return () => narrow.removeEventListener("change", resize)
-  }, [])
+  const { w, inspector, rail, modal, catalog, manual, publication } = useApp()
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       if (get().modal || event.altKey || document.querySelector('[role="dialog"]')) return
+      if (event.key === "Escape" && get().inspector && !document.querySelector(".sp-popup"))
+        update({ inspector: false })
+      if (event.key.toLowerCase() === "f" && get().w.screen === "Traces" && !get().publication) return
       if (
         event.key === "?" &&
         !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
@@ -423,42 +156,110 @@ export function App() {
     (action(w) === "combine" && !w.combineAll && w.combineKind === "logs")
   const loaded = w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true"
   usePreview()
-  return (
-    <div className="app">
-      <SideNav />
-      <div className="main">
-        <TopBar dark={dark} />
-        <ErrorBar />
-        <main>
-          {w.screen === "Settings" ? (
-            <Preferences />
-          ) : w.screen === "Dashboard" ? (
-            <Welcome />
-          ) : (
-            <>
-              {loaded && hasParams && (
-                <div className={rail ? "param-container" : "hidden"}>
-                  <Parameters key={w.logs.find((s) => s.enabled)?.path} />
-                </div>
-              )}
-              <div className="work">
-                {loaded && hasParams && (
-                  <IconButton
-                    label="Toggle parameters"
-                    className="toggle-params"
-                    onClick={() => update({ rail: !rail })}
-                  >
-                    <SlidersHorizontal />
-                  </IconButton>
-                )}
-                {loaded ? !manual && <Results key={w.screen} dark={dark} /> : <Welcome />}
-              </div>
-              {inspector && <Inspector />}
-            </>
-          )}
-        </main>
-        <Status />
+  const traces = w.screen === "Traces" && !publication && loaded
+  const monitor = w.screen === "Monitor" && loaded
+  const reset = useDividers(root, traces)
+  const tools = !["Settings", "Dashboard"].includes(w.screen)
+  const overlay = traces || monitor || !loaded
+  const active =
+    w.screen === "Settings" ? (
+      <div className="sp-page ice-preferences">
+        <Preferences />
       </div>
+    ) : w.screen === "Dashboard" ? (
+      <Home />
+    ) : !loaded ? (
+      <section className="sp-page">
+        <div className="sp-page-head">
+          <h1>{t(w.screen)}</h1>
+        </div>
+        <div className="sp-card empty-input">
+          <Upload size={34} />
+          <h2>Choose files to get started</h2>
+          <p className="sp-muted">
+            {w.screen === "Monitor"
+              ? "Follow changes to local or remote logs and trees."
+              : "Drop files here or choose one or more posterior chains."}
+          </p>
+          <div className="sp-row">
+            <button className="sp-btn" data-weight="primary" onClick={() => void chooseFiles()}>
+              Browse files
+            </button>
+            <button className="sp-btn" onClick={() => update({ modal: "paths", forcedKind: undefined })}>
+              Enter paths
+            </button>
+          </div>
+        </div>
+      </section>
+    ) : traces ? (
+      <TraceWorkspace dark={dark} />
+    ) : (
+      <section className="sp-page scientific">
+        <div className="sp-page-head">
+          <h1>{t(w.screen)}</h1>
+          <div className="sp-actions">
+            {hasParams && (
+              <button
+                className="sp-btn"
+                aria-label="Toggle parameters"
+                aria-pressed={rail}
+                onClick={() => update({ rail: !rail })}
+              >
+                <SlidersHorizontal className="sp-icon" />
+                Parameters
+              </button>
+            )}
+            <button className="sp-btn" onClick={() => update({ modal: "options" })}>
+              Analysis options
+            </button>
+          </div>
+        </div>
+        <div className="scientific-body">
+          {hasParams && (
+            <div className={rail ? "param-container sp-card" : "hidden"}>
+              <Parameters key={w.logs.find((s) => s.enabled)?.path} />
+            </div>
+          )}
+          <div className="work sp-card">{!manual && <Results key={w.screen} dark={dark} />}</div>
+          {!overlay && inspector && (
+            <div className="sp-card properties">
+              <Inspector />
+            </div>
+          )}
+        </div>
+      </section>
+    )
+  return (
+    <div
+      className="sp-app"
+      ref={root}
+      data-theme={w.theme}
+      data-glass={appearance.glass ? "on" : "off"}
+      data-motion={appearance.motion ? "on" : "off"}
+    >
+      <Toolbar reset={reset} appearance={appearance} />
+      <Navigation />
+      <main className="sp-work">
+        {active}
+        {overlay && tools && inspector && (
+          <div className="sp-card properties floating">
+            <div className="sp-row sp-between">
+              <strong>Analysis properties</strong>
+              <button
+                className="sp-neutral-btn"
+                aria-label="Close properties"
+                onClick={() => update({ inspector: false })}
+              >
+                <X className="sp-icon" />
+              </button>
+            </div>
+            <Inspector />
+          </div>
+        )}
+      </main>
+      <ErrorBar />
+      <Status />
+      {modal === "inspect" && <Inspection />}
       <PathDialog />
       {modal === "help" && <Guide />}
       {catalog && modal === "models" && <ModelDialog />}

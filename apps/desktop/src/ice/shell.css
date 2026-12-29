@@ -1,0 +1,465 @@
+/* Shared window chrome and the existing full analysis tools. The immutable kit
+   remains a distinct CSS layer between base elements and Tailwind controls. */
+:root {
+  --surface: #f9fcfd;
+  --paper: #f3f8f9;
+  --edge: #cedee2;
+  --faint: #dce8eb;
+  --ink: #142e35;
+  --brand: #036869;
+  --muted: #46636a;
+  --hover: #e2f1f3;
+  --tint: #d9efed;
+}
+:root.dark {
+  --surface: #142a31;
+  --paper: #102228;
+  --edge: #314a51;
+  --faint: #284148;
+  --ink: #f0f8f9;
+  --brand: #87e2dd;
+  --on-brand: #093036;
+  --muted: #b0c5c9;
+  --hover: #29454c;
+  --tint: #1d4145;
+}
+.sp-app {
+  --surface: var(--sp-paper);
+  --muted: var(--sp-muted);
+  --ink: var(--sp-ink);
+  --brand: var(--sp-accent);
+  --on-brand: var(--sp-on-accent);
+  --edge: var(--sp-line);
+}
+.sp-app[data-motion="off"] *,
+.sp-app[data-motion="off"] *::after,
+.sp-app[data-motion="off"] *::before {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}
+.sp-app .sp-rail {
+  scrollbar-width: none;
+}
+.sp-rail::-webkit-scrollbar {
+  display: none;
+}
+.sp-rail-item.group-start {
+  position: relative;
+  margin-top: 12px;
+}
+.sp-rail-item.group-start::before {
+  content: "";
+  position: absolute;
+  top: -13px;
+  height: 1px;
+  width: 32px;
+  left: calc(50% - 16px);
+  background: var(--sp-line);
+}
+.brand-zone {
+  flex: 1;
+}
+.sp-app .sp-top .toolbar-actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+.sp-app .project-picker:hover {
+  color: var(--sp-accent);
+}
+.sp-app .sp-popup {
+  border-radius: 19px;
+  background: var(--sp-paper);
+  max-height: calc(100dvh - 82px);
+  overflow: auto;
+}
+.sp-app .file-menu {
+  left: min(12vw, 160px);
+  right: auto;
+  padding: 9px;
+  width: min(280px, 88vw);
+}
+.sp-app .file-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border-radius: 11px;
+  text-align: left;
+  padding: 9px 11px;
+}
+.sp-app .file-menu button:hover {
+  background: var(--sp-hover);
+}
+.file-menu kbd {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--sp-muted);
+}
+.file-menu hr {
+  border: 0;
+  border-top: 1px solid var(--sp-line);
+  margin: 5px;
+}
+.sp-app .sp-btn:disabled {
+  opacity: 0.58;
+}
+.sp-app .sp-hero {
+  min-height: min(440px, 52vh);
+}
+.sp-app .sp-import {
+  min-height: min(382px, 42vh);
+  gap: 10px;
+}
+.sp-app .path-link {
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sp-app .sp-intro h1 {
+  font-weight: 700;
+  line-height: 1;
+}
+.sp-app .sp-home .sp-projects {
+  grid-auto-rows: auto;
+}
+.sp-app .sp-project {
+  height: clamp(145px, 22.8vh, 230px);
+}
+.sp-app .sp-project:hover {
+  border-color: var(--sp-accent);
+}
+.sp-app .open-recent {
+  text-align: left;
+  width: 100%;
+  border-radius: 6px;
+}
+.sp-app .open-recent > span {
+  text-align: left;
+}
+.sp-app .empty-projects {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  justify-content: space-between;
+  min-height: 132px;
+  flex: none;
+  flex-wrap: wrap;
+}
+.sp-app .empty-projects strong {
+  display: block;
+  font-size: 17px;
+  margin-bottom: 7px;
+}
+.sp-app .empty-projects > .sp-row {
+  flex-wrap: wrap;
+}
+.sp-app .empty-input {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  min-height: 230px;
+}
+.sp-app .empty-input > svg {
+  color: var(--sp-accent);
+}
+.sp-app .ice-preferences {
+  padding-top: 22px;
+}
+.sp-app .settings {
+  border-radius: var(--sp-radius);
+  width: 100%;
+  border: 1px solid var(--sp-edge);
+  background: var(--sp-paper);
+  box-shadow: var(--sp-shadow);
+}
+.sp-app .settings h2 {
+  font-size: 26px;
+}
+.scientific-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: var(--sp-gap);
+  min-height: 330px;
+}
+.scientific-body > .sp-card,
+.sp-app .properties {
+  padding: 0;
+}
+.sp-app .properties {
+  width: clamp(248px, 20vw, 308px);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sp-app .properties .inspector {
+  width: 100%;
+  flex: 1;
+  position: static;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  min-height: 0;
+}
+.sp-app .properties.floating {
+  position: absolute;
+  z-index: 4;
+  inset: 10px 0 0 auto;
+  background: var(--sp-paper);
+  width: min(328px, 91%);
+  box-shadow: 0 8px 28px #071c2550;
+}
+.sp-app .properties.floating > .sp-row {
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.sp-app .parameters {
+  border: 0;
+}
+.sp-app .properties .section-title,
+.sp-app .parameters .section-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+.sp-app > .alert {
+  position: absolute;
+  top: 72px;
+  right: 26px;
+  z-index: 6;
+  max-width: min(640px, calc(100% - 52px));
+  border-radius: 14px;
+  border: 1px solid var(--danger);
+  box-shadow: var(--sp-shadow);
+  min-height: 42px;
+}
+.sp-app > footer {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--sp-rail) + 44px);
+  right: 24px;
+  height: 23px;
+  gap: 13px;
+  padding: 0;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  background: transparent;
+  border: 0;
+}
+.sp-app > footer [data-slot="button"] {
+  font-size: 11px;
+  height: 21px;
+}
+.sp-app > footer [data-slot="button"]:hover {
+  background: var(--hover);
+}
+.sp-app > footer > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-app > footer:not(:has(button:not([aria-label]))) {
+  opacity: 0.9;
+}
+.sp-app .drop-overlay {
+  border-radius: 26px;
+  background: var(--sp-paper);
+  opacity: 0.97;
+}
+.inspection {
+  overflow: hidden;
+}
+.review-files {
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  overflow: auto;
+  max-height: 42dvh;
+}
+.review-file {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.review-file + .review-file {
+  border-top: 1px solid var(--edge);
+}
+.review-file strong {
+  max-width: 48%;
+  min-width: 0;
+}
+.review-file .row > svg {
+  color: var(--brand);
+  flex: none;
+}
+.review-file .row {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.review-file .row select {
+  width: auto;
+  min-width: 78px;
+}
+.review-file [role="alert"] {
+  color: var(--danger);
+}
+.review-sets,
+.review-file details,
+.inspection-note {
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-sets {
+  max-height: 15vh;
+  overflow: auto;
+}
+.review-sets summary,
+.review-file summary {
+  color: var(--brand);
+  cursor: pointer;
+}
+.inspection-note {
+  color: var(--warn);
+}
+@media (max-height: 814px) {
+  .sp-app .sp-rail {
+    gap: 6px;
+  }
+  .sp-app .sp-rail-item.group-start {
+    margin-top: 6px;
+  }
+  .sp-rail-item.group-start::before {
+    top: -7px;
+  }
+  .sp-app .sp-hero {
+    min-height: 300px;
+  }
+  .sp-app .sp-import {
+    min-height: 285px;
+    gap: 7px;
+  }
+  .sp-app > footer {
+    height: 19px;
+  }
+  .sp-app > .alert {
+    top: 58px;
+  }
+}
+@media (max-height: 680px) {
+  .sp-app .sp-rail-item {
+    width: 37px;
+    height: 37px;
+    flex-basis: 37px;
+  }
+  .sp-app .sp-rail-item .sp-icon {
+    height: 19px;
+    width: 19px;
+  }
+  .sp-app .sp-hero {
+    min-height: 302px;
+  }
+  .sp-app .sp-import {
+    min-height: 232px;
+    padding: 16px;
+  }
+}
+@media (max-width: 1040px) {
+  .scientific-body > .properties {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 3;
+    background: var(--sp-paper);
+  }
+  .scientific-body > .param-container {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 2;
+    background: var(--sp-paper);
+    width: min(260px, 94%);
+  }
+  .sp-app .empty-projects {
+    gap: 16px;
+  }
+  .sp-app .sp-hero {
+    padding: 34px;
+    gap: 20px;
+  }
+  .sp-app .sp-import {
+    min-height: 262px;
+    padding: 16px;
+  }
+  .sp-app .file-menu {
+    left: 20px;
+  }
+}
+@media (max-width: 815px) {
+  .sp-app .sp-top {
+    gap: 6px;
+  }
+  .sp-app .sp-top .toolbar-actions {
+    gap: 6px;
+  }
+  .sp-app .project-picker {
+    display: flex;
+    min-width: 36px;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    justify-content: center;
+  }
+  .sp-app .project-picker > span,
+  .sp-app .project-picker > svg:last-child {
+    display: none;
+  }
+  .sp-app .settings {
+    padding: 15px;
+  }
+  .sp-app .setting {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .sp-app > footer {
+    left: 86px;
+    right: 12px;
+  }
+  .sp-app > footer > .spacer ~ span {
+    display: none;
+  }
+  .sp-app .sp-home .sp-hero {
+    padding: 22px;
+  }
+}
+@media (max-width: 674px) {
+  .sp-app .sp-top .sp-pick span,
+  .sp-app .sp-top .sp-pick .sp-caret,
+  .sp-app .sp-top .sp-wide {
+    display: none;
+  }
+  .sp-app .sp-top .sp-pick,
+  .sp-app .sp-top .sp-btn {
+    width: 36px;
+    padding: 0;
+  }
+  .sp-app .sp-hero {
+    min-height: auto;
+  }
+  .sp-app .sp-intro .sp-btn {
+    margin-top: 4px;
+  }
+  .sp-app .sp-recent-title {
+    flex-wrap: wrap;
+  }
+  .sp-app > footer {
+    height: 16px;
+  }
+  .sp-app .sp-rail {
+    gap: 6px;
+  }
+}

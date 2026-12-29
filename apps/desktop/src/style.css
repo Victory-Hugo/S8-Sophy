@@ -1,4 +1,6 @@
+@layer theme,base,kit,components,utilities;
 @import "tailwindcss" source(none);
+@import "./ui/sophy.css" layer(kit);
 @source "./**/*.tsx";
 @custom-variant dark (&:is(.dark *));
 
@@ -40,7 +42,7 @@
   --nav-ink: #d6dfea;
   --mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   font-family:
-    "Inter",
+    "Sophy Inter",
     "Segoe UI",
     -apple-system,
     BlinkMacSystemFont,
@@ -96,7 +98,7 @@ textarea:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -1px;
 }
-button[aria-pressed="true"] {
+button[data-slot="button"][aria-pressed="true"] {
   color: var(--brand);
   background: var(--tint);
 }
@@ -108,17 +110,8 @@ button[data-slot="button"] {
 button svg {
   flex-shrink: 0;
 }
-h1 {
-  font-size: 15px;
-  font-weight: 650;
-}
-h2 {
-  font-size: 24px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
 input[data-slot="input"],
-select,
+select:not(.sp-pick select),
 textarea {
   background: var(--surface);
   color: var(--ink);
@@ -138,7 +131,7 @@ textarea {
   padding: 9px;
   resize: vertical;
 }
-select {
+select:not(.sp-pick select) {
   padding-right: 3px;
 }
 input[type="checkbox"],
@@ -168,109 +161,7 @@ progress {
 ::-webkit-scrollbar-thumb:hover {
   background-color: var(--muted);
 }
-.app {
-  display: flex;
-  width: 100vw;
-  height: 100vh;
-}
-nav {
-  width: 169px;
-  flex: none;
-  background: var(--nav);
-  color: var(--nav-ink);
-  padding: 0 9px;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 10px;
-  height: 67px;
-  flex: none;
-  font-weight: 650;
-  font-size: 22px;
-  letter-spacing: -0.03em;
-  color: #f6f9ff;
-}
-.brand svg {
-  color: #62ddc7;
-}
-.nav-caption,
-.kicker {
-  text-transform: uppercase;
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.105em;
-}
-.nav-caption {
-  color: var(--nav-muted);
-  margin: 21px 10px 7px;
-}
-.nav-item {
-  display: flex;
-  align-items: center;
-  padding: 0 11px;
-  height: 36px;
-  gap: 10px;
-  width: 100%;
-  border-radius: 5px;
-  margin: 2px 0;
-  font-size: 13px;
-  font-weight: 500;
-}
-.nav-item svg {
-  width: 17px;
-  height: 17px;
-  stroke-width: 1.7;
-}
-.nav-item:hover {
-  background: #ffffff0f;
-}
-.nav-item[aria-current="page"] {
-  background: #234a52;
-  color: #aff6e7;
-}
-.nav-item[aria-current="page"] svg {
-  color: #72e6cd;
-}
-.bottom {
-  margin-top: auto;
-  padding-top: 15px;
-}
-.connection {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 13px 12px;
-  margin-top: 7px;
-  font-size: 12px;
-  color: var(--nav-muted);
-  border-top: 1px solid #ffffff1c;
-  flex: none;
-}
-.dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #62ddc7;
-  flex: none;
-}
-nav.compact {
-  width: 57px;
-}
-nav.compact span:not(.dot),
-nav.compact .nav-caption {
-  display: none;
-}
-nav.compact .brand {
-  padding: 0 6px;
-}
-nav.compact .connection {
-  justify-content: center;
-}
+
 .main,
 .analysis,
 .parameters,
@@ -292,7 +183,6 @@ nav.compact .connection {
 .work {
   overflow: hidden;
 }
-header,
 footer,
 .tools,
 .row,
@@ -307,7 +197,18 @@ footer,
   gap: 8px;
   min-width: 0;
 }
-header,
+footer,
+.tools {
+  flex: none;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 footer,
 .tools {
   flex: none;
@@ -335,13 +236,6 @@ footer {
   background: var(--paper);
   gap: 14px;
   overflow: hidden;
-}
-main {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  position: relative;
 }
 .inspector {
   width: clamp(235px, 20vw, 308px);
@@ -492,7 +386,7 @@ main {
 }
 .param-row:hover,
 .file-item:hover,
-tbody tr:hover {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) tbody tr:hover {
   background: var(--hover);
 }
 .param-row[data-selected="true"] {
@@ -569,7 +463,8 @@ tbody tr:hover {
   width: 32px;
   padding: 3px 7px;
 }
-td:is([data-field="clade"], [data-field="children"], [data-field="taxon"], [data-field="label"]) {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more)
+  td:is([data-field="clade"], [data-field="children"], [data-field="taxon"], [data-field="label"]) {
   max-width: min(320px, 28vw);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -631,7 +526,7 @@ td:is([data-field="clade"], [data-field="children"], [data-field="taxon"], [data
   overflow: auto;
   flex: 1;
 }
-table {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) table {
   width: 100%;
   font-size: 12px;
   white-space: nowrap;
@@ -639,12 +534,12 @@ table {
   border-collapse: separate;
   border-spacing: 0;
 }
-th,
-td {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) th,
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) td {
   padding: 8px 12px;
   border-bottom: 1px solid var(--faint);
 }
-th {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) th {
   position: sticky;
   top: 0;
   background: var(--paper);
@@ -653,9 +548,9 @@ th {
   color: var(--muted);
   border-block: 1px solid var(--edge);
 }
-th:first-child,
-td:first-child,
-td[data-field="column"] {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) th:first-child,
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) td:first-child,
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) td[data-field="column"] {
   text-align: left;
 }
 .warnings,
@@ -1034,9 +929,6 @@ select.view {
   .separator {
     display: none;
   }
-  header {
-    gap: 5px;
-  }
 }
 .table-area {
   display: flex;
@@ -1051,22 +943,22 @@ select.view {
   font-size: 11px;
   color: var(--muted);
 }
-th button {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) th button {
   display: inline-flex;
   gap: 4px;
   align-items: center;
 }
-th button svg {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) th button svg {
   color: var(--brand);
   height: 12px;
   width: 12px;
 }
-td {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) td {
   max-width: 240px;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-td:last-child button {
+:where(.scientific, [data-slot="dialog-content"], .monitor-more) td:last-child button {
   display: flex;
   color: var(--muted);
 }

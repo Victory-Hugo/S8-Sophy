@@ -1,3 +1,4 @@
+import { rememberProject } from "../lib/recents"
 import { useRef, useState } from "react"
 import { FolderOpen, Globe2, HardDrive, LoaderCircle, Save, Server, Unplug } from "lucide-react"
 import { Button } from "./ui/button"
@@ -35,11 +36,13 @@ export function ProjectDialog() {
         const workspace = { ...w, name }
         const { nav, rail, inspector, publication } = get()
         await engine.save(path, { host, workspace, layout: { nav, rail, inspector, publication } })
+        await rememberProject({ path })
         update({ w: workspace, notice: "Project saved", modal: null })
       } else {
         const restored = create
           ? { w: { ...initial, name, theme: w.theme, resources: w.resources }, layout: undefined }
           : openProject(await engine.open(path), catalog, host)
+        if (!create) await rememberProject({ path })
         stop()
         update((s) => ({
           w: restored.w,
