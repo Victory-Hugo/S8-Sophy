@@ -1,0 +1,192 @@
+use serde_json::Value;
+use sophy_model::{Burnin, Compat, Context, Format, Request};
+use std::fs::{read_to_string, write};
+fn run(r: &Request) -> anyhow::Result<Vec<u8>> {
+    let mut data = vec![];
+    sophy_trace::run(r, &Context::default(), &mut data)?;
+    Ok(data)
+}
+fn rows(r: &Request) -> Value {
+    serde_json::from_slice(&run(r).unwrap()).unwrap()
+}
+fn request(name: &str) -> Request {
+    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/inputs")
+        .join(name);
+    Request {
+        inputs: vec![input],
+        ..Request::default()
+    }
+}
+#[test]
+fn precise_states_steps_and_unequal_chains() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = ["first.log", "second.log"]
+        .map(|n| dir.path().join(n))
+        .into_iter()
+        .collect();
+    for (k, p) in paths.iter().enumerate() {
+        let mut log = String::from(if k == 0 {
+            "state\talpha\tbeta\n"
+        } else {
+            "state\tbeta\talpha\n"
+        });
+        for i in 0..14 + k {
+            let (a, b) = if k == 0 { (i, i + 100) } else { (i + 100, i) };
+            log.push_str(&format!(
+                "{}\t{a}\t{b}\n",
+                9007199254740993u64 + i as u64 * 1000
+            ));
+        }
+        write(p, log).unwrap();
+    }
+    let mut r = Request {
+        inputs: paths,
+        burnin: Some(Burnin::Samples(1)),
+        ..Request::default()
+    };
+    let data = rows(&r);
+    assert_eq!(data[0]["first_state"], 9007199254741993u64);
+    assert_eq!(data[2]["column"], "alpha");
+    assert_eq!(data[2]["mean"], 7.5);
+    assert!(data[0]["diagnostics"]["rhat"].is_null());
+    r.options.insert("common-prefix".into(), "true".into());
+    r.options.insert("combined".into(), "true".into());
+    r.options.insert("diagnostic-step".into(), "3000".into());
+    r.options
+        .insert("runtime-seconds".into(), "3600,120".into());
+    r.options.insert(
+        "runtime-source".into(),
+        "scheduler active interval (pauses excluded)".into(),
+    );
+    let data = rows(&r);
+    assert_eq!(data[0]["diagnostics"]["discarded"][1], 1);
+    assert_eq!(
+        data[0]["diagnostics"]["state_ranges"][1][1],
+        9007199254753993u64
+    );
+    assert!(data[0]["diagnostics"]["rhat"].is_number());
+    assert_eq!(data[4]["count"], 27);
+    assert_eq!(
+        data[0]["diagnostic_series"][0]["state"],
+        9007199254741993u64
+    );
+    assert!(
+        (data[0]["ess_per_hour"].as_f64().unwrap() - data[0]["ess"].as_f64().unwrap()).abs()
+            < 1e-13
+    );
+}
+#[test]
+fn profile_burnin() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("nonzero.log");
+    let mut input = "state\talpha\n".to_owned();
+    for i in 0..15 {
+        input.push_str(&format!("{}\t{i}.0\n", 5000 + 1000 * i))
+    }
+    write(&p, input).unwrap();
+    let mut r = Request {
+        inputs: vec![p],
+        compat: Compat::Beastx,
+        ..Request::default()
+    };
+    assert_eq!(rows(&r)[0]["first_state"], 6000);
+    r.burnin = Some(Burnin::States(2500));
+    assert_eq!(rows(&r)[0]["first_state"], 7000);
+    r.compat = Compat::Sophy;
+    assert_eq!(rows(&r)[0]["first_state"], 5000);
+    r.compat = Compat::Beast2;
+    r.burnin = Some(Burnin::Percent(10));
+    assert_eq!(rows(&r)[0]["first_state"], 6000);
+    r.burnin = Some(Burnin::Percent(100));
+    assert!(run(&r).is_err());
+    r.compat = Compat::Beastx;
+    r.burnin = None;
+    r.options.insert("short".into(), "true".into());
+    assert_eq!(rows(&r)[0]["first_state"], 5000);
+}
+#[test]
+fn filter_categories_time_and_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("traces.log");
+    write(
+        &p,
+        "Sample\tx\tcategory\ttime\nmustfail\t1.0\tA B\t2024-03-01\n",
+    )
+    .unwrap();
+    let mut r = Request {
+        inputs: vec![p.clone()],
+        burnin: Some(Burnin::Samples(1)),
+        ..Request::default()
+    };
+    assert!(run(&r).is_err());
+    write(&p,"Sample\tx\tcategory\ttime\n0\t200\tA B\t2024-02-28\n1\t3.00\tA B\t2024-02-29\n2\t\tC\t2024-03-01\n3\t1.0\tC\t2024-03-02\n4\t2\tA B\t2024-03-03\n").unwrap();
+    r.options
+        .insert("types".into(), "time=time,category=categorical".into());
+    let base = rows(&r);
+    assert_eq!(base[0]["missing"], 1);
+    assert_eq!(base[0]["mean"], 2.);
+    assert_eq!(base[1]["mode"], "A B");
+    assert_eq!(base[1]["mode_frequency"], 2);
+    assert_eq!(base[2]["min"], 2024. + 59. / 366.);
+    r.options
+        .insert("filter".into(), "x=2..3;category=A B|C".into());
+    r.options.insert("display-burnin".into(), "true".into());
+    let path = dir.path().join("filtered.tsv");
+    r.options
+        .insert("selected-trace".into(), path.to_string_lossy().into_owned());
+    let filtered = rows(&r);
+    assert_eq!(filtered[0]["mean"], 2.5);
+    assert_eq!(filtered[1]["mode_probability"], 1.);
+    let out = read_to_string(&path).unwrap();
+    assert!(out.contains("1\t1\t1\t3.00\tA B\t2024-02-29"));
+    assert_eq!(out.lines().count(), 3);
+    assert!(run(&r).is_err());
+}
+#[test]
+fn mixed_levels_keep_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("levels.log");
+    write(&p, "state\tcategory\n0\t001\n1\t1\n2\tA\n3\t001\n").unwrap();
+    let r = Request {
+        inputs: vec![p],
+        ..Request::default()
+    };
+    let data = rows(&r);
+    assert_eq!(data[0]["unique"], 3);
+    assert_eq!(data[0]["mode"], "001");
+}
+#[test]
+fn native_headers() {
+    let mut r = request("stats4.log");
+    r.format = Format::Native;
+    r.compat = Compat::Beastx;
+    r.burnin = Some(Burnin::Samples(0));
+    let native = String::from_utf8(run(&r).unwrap()).unwrap();
+    assert!(native.contains("x\t26.5\t49.0068\t2\t1\t100\t4\t1\t2\t*"));
+    for key in ["short", "hpd", "std-err", "ess"] {
+        r.options.insert(key.into(), "true".into());
+    }
+    let native = String::from_utf8(run(&r).unwrap()).unwrap();
+    assert!(native.contains("x stdErr\tx hpdLower\tx hpdUpper\tx ESS\tminESS\tchainLength"));
+    r.options.clear();
+    r.compat = Compat::Beast2;
+    let native = String::from_utf8(run(&r).unwrap()).unwrap();
+    assert!(native.contains("geometric-mean"));
+    r.options.insert("oneline".into(), "true".into());
+    let native = String::from_utf8(run(&r).unwrap()).unwrap();
+    assert!(native.starts_with("sample\tfilename\tx.mean\tx.stderr\tx.stddev"));
+}
+#[test]
+fn rejects_missing_and_conflicts() {
+    let mut r = request("burn15.log");
+    r.options.insert("marginal".into(), "absent".into());
+    assert!(run(&r).is_err());
+    r.options.clear();
+    r.memory_limit = 80;
+    assert!(run(&r).is_err());
+    r.memory_limit = 1 << 25;
+    r.options.insert("oneline".into(), "true".into());
+    r.options.insert("short".into(), "true".into());
+    assert!(run(&r).is_err());
+}

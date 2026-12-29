@@ -1,49 +1,211 @@
+//! Reproducible analysis of posterior parameter traces, independent of any UI.
+mod data;
 mod diagnostic;
+mod export;
 mod fft;
+mod report;
 mod stats;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 pub use diagnostic::{Diagnostics, diagnostics};
 use sophy_model::*;
 pub use stats::{Lag, Marginal, Summary, bootstrap_indices, marginal, summarize};
 use std::io::Write;
-pub const SPECS: &[Spec] = &[];
-pub fn run(r: &Request, c: &Context, w: &mut dyn Write) -> Result<()> {
-    let mut out = vec![];
-    for (i, p) in r.inputs.iter().enumerate() {
-        let t = sophy_io::load(p, c)?;
-        for (j, name) in t.names.iter().enumerate().skip(1) {
-            if !r.columns.is_empty() && !r.columns.contains(name) {
-                continue;
-            }
-            let mut x = vec![];
-            for row in &t.rows {
-                if r.keep(i + 1, row.index, t.rows.len(), row.state) {
-                    let v = row.values[j]
-                        .parse::<f64>()
-                        .with_context(|| format!("non-numeric column {name}"))?;
-                    ensure!(v.is_finite(), "nonfinite");
-                    x.push(v);
-                }
-            }
-            let n = x.len();
-            ensure!(n > 0, "empty selection");
-            x.sort_unstable_by(f64::total_cmp);
-            let fx = r.compat == Compat::Beast2;
-            let median = x[if fx { n / 2 } else { (n - 1) / 2 }];
-            let width = if fx {
-                95 * (n - 1) / 100 + 1
-            } else {
-                (95 * n + 50) / 100
-            };
-            let window = x
-                .windows(width)
-                .min_by(|a, b| (a[width - 1] - a[0]).total_cmp(&(b[width - 1] - b[0])))
-                .unwrap();
-            let interval = [window[0], window[width - 1]];
-            out.push(serde_json::json!({"chain":i+1,"column":name,"count":n,"median":median,"hpd95":interval}));
+
+pub const SPECS: &[Spec] = &[
+    Spec::new(
+        "recursive",
+        "",
+        "Discover .log, .txt and gzip logs recursively in lexical order",
+    ),
+    Spec::new(
+        "independent",
+        "",
+        "Separate reports for inputs with different parameter sets",
+    ),
+    Spec::new(
+        "combined",
+        "",
+        "Add a traditional concatenated estimate (requires matching steps)",
+    ),
+    Spec::new(
+        "common-prefix",
+        "",
+        "Use equal length prefixes for modern diagnostics; report discarded counts",
+    ),
+    Spec::new(
+        "diagnostic-step",
+        "STATES",
+        "ESS and split R-hat by original state, positive interval",
+    ),
+    Spec::new(
+        "until-state",
+        "STATE",
+        "Include draws up to and including this original state",
+    ),
+    Spec::new(
+        "runtime-seconds",
+        "SECONDS,..",
+        "Measured active duration of the selected draws, per chain",
+    ),
+    Spec::new(
+        "runtime-source",
+        "TEXT",
+        "How the active duration and any restarts were measured",
+    ),
+    Spec::new(
+        "types",
+        "NAME=TYPE,..",
+        "Override auto types with real, integer, categorical, boolean or time",
+    ),
+    Spec::new(
+        "filter",
+        "RULES",
+        "Intersect conditions: x=1..3;group=red|green (inclusive)",
+    ),
+    Spec::new(
+        "missing",
+        "POLICY",
+        "Missing cells: drop per column (default) or error",
+    ),
+    Spec::new(
+        "tag",
+        "NAME,..",
+        "BEAST 2 parameter names, alias for repeated --column",
+    ),
+    Spec::new(
+        "fields",
+        "FIELD,..",
+        "TSV fields in order; nested names e.g. diagnostics.rhat",
+    ),
+    Spec::new(
+        "short",
+        "",
+        "BEAST X wide short report for native/TSV output",
+    ),
+    Spec::new(
+        "std-err",
+        "",
+        "Include Monte Carlo standard errors in the X short report",
+    ),
+    Spec::new("ess", "", "Add per-parameter ESS to the X short report"),
+    Spec::new("hpd", "", "Add 95% HPD endpoints to the X short report"),
+    Spec::new(
+        "marginal",
+        "NAME",
+        "AICM of a named log likelihood, with 1000 bootstrap replicates",
+    ),
+    Spec::new("seed", "U64", "SplitMix64 bootstrap seed, default 20261229"),
+    Spec::new(
+        "oneline",
+        "",
+        "BEAST 2 wide one-line report for native/TSV output",
+    ),
+    Spec::new("prefix", "TEXT", "BEAST 2 full native output row prefix"),
+    Spec::new("quiet", "", "Suppress status updates"),
+    Spec::new(
+        "raw-trace",
+        "PATH",
+        "Export selected columns, including discarded rows, as lexical TSV",
+    ),
+    Spec::new(
+        "selected-trace",
+        "PATH",
+        "Export post-filter rows with original indices and states",
+    ),
+    Spec::new(
+        "display-burnin",
+        "",
+        "Show discarded prefix only on the trace plot",
+    ),
+    Spec::new("panel", "NAME", "Estimates or acf"),
+    Spec::new(
+        "lags",
+        "N",
+        "Highest displayed autocovariance lag, default 1999",
+    ),
+];
+
+fn validate(r: &Request) -> Result<()> {
+    ensure!(
+        r.thin > 0 && r.threads > 0,
+        "thin and threads must be positive"
+    );
+    ensure!(
+        matches!(r.opt("missing"), None | Some("drop" | "error")),
+        "missing policy must be drop or error"
+    );
+    ensure!(
+        !r.flag("short") || !r.flag("oneline"),
+        "choose short or oneline"
+    );
+    ensure!(
+        !r.flag("short") || r.compat != Compat::Beast2,
+        "BEAST 2 uses --oneline instead of short"
+    );
+    ensure!(
+        !r.flag("oneline") || r.compat != Compat::Beastx,
+        "BEAST X uses --short instead of oneline"
+    );
+    ensure!(
+        !r.flag("independent")
+            || (!r.flag("combined")
+                && !r.flag("common-prefix")
+                && !r.flag("short")
+                && !r.flag("oneline")
+                && r.opt("raw-trace").is_none()
+                && r.opt("selected-trace").is_none()
+                && r.opt("diagnostic-step").is_none()),
+        "independent reports cannot combine or align unmatched columns"
+    );
+    ensure!(
+        !r.flag("combined")
+            || (!r.flag("short") && !r.flag("oneline") && r.format != Format::Native),
+        "combined estimates require JSON or long TSV"
+    );
+    ensure!(
+        r.opt("runtime-source").is_some() == r.opt("runtime-seconds").is_some(),
+        "specify both runtime-seconds and runtime-source"
+    );
+    ensure!(
+        matches!(r.opt("panel"), None | Some("estimates" | "acf")),
+        "unknown panel"
+    );
+    let mut outputs = std::collections::HashSet::new();
+    if let Some(o) = &r.output {
+        outputs.insert(o.as_path());
+    }
+    for name in ["raw-trace", "selected-trace", "pdf", "svg", "panel-data"] {
+        if let Some(p) = r.opt(name) {
+            let p = std::path::Path::new(p);
+            ensure!(
+                outputs.insert(p) && !p.try_exists()?,
+                "duplicate or existing export path for {name}"
+            );
         }
     }
-    ensure!(!out.is_empty(), "no matching parameters");
-    serde_json::to_writer_pretty(w, &out)?;
     Ok(())
+}
+
+pub fn run(r: &Request, ctx: &Context, w: &mut dyn Write) -> Result<()> {
+    validate(r)?;
+    ctx.check()?;
+    let frames = data::load(r, ctx)?;
+    if let Some(col) = r.opt("marginal") {
+        for f in &frames {
+            ensure!(
+                !f.column(col)?.categorical(),
+                "marginal requires a numeric column"
+            )
+        }
+    }
+    if let Some(elapsed) = r.opt("runtime-seconds") {
+        ensure!(
+            elapsed.split(',').count() == frames.len(),
+            "one elapsed time per chain required"
+        );
+    }
+    let rows = report::summaries(r, ctx, &frames)?;
+    ctx.check()?;
+    export::traces(r, ctx, &frames)?;
+    export::write(r, &frames, &rows, w)
 }
