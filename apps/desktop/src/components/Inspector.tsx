@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, FolderOpen, ListPlus, Plus, SlidersHorizontal, Tras
 import { open } from "@tauri-apps/plugin-dialog"
 import { t } from "@/lib/i18n"
 import { Shortcuts } from "./Options"
+import { burnValue, orderedSources } from "./ToolModel"
 import { Input } from "./ui/input"
 import { Field, IconButton } from "./Common"
 import { addFiles, change, editSource, failure, get, setOption, update, useApp } from "@/lib/store"
@@ -10,60 +11,72 @@ import { action, fileName, kind, names, type Kind } from "@/lib/workspace"
 import { chooseFiles } from "@/lib/hooks"
 import type { Burnin, Compat, InputFormat } from "@/lib/engine"
 
-function Burn({
+export function Burn({
   value,
   set,
   chain,
+  compact,
+  inherited,
 }: {
   value: Burnin | null
   set: (burn: Burnin | null) => void
   chain?: boolean
+  compact?: boolean
+  inherited?: Burnin | null
 }) {
   const [stateText, setStateText] = useState<string>()
-  const [unit, n] = value ? Object.entries(value)[0] : ["", 0]
-  const update = (key: string, val: number | string) => {
-    if (key === "states") {
-      if (/^-?\d+$/.test(String(val))) set({ states: String(val) })
-      return
+  const [unit] = value ? Object.keys(value) : [""]
+  const effective = value ?? inherited
+  const [entry, n] = effective ? Object.entries(effective)[0] : ["percent", 0]
+  const update = (key: string, val: string) => {
+    if (!key) set(null)
+    else {
+      const burn = burnValue(key, val)
+      if (burn) set(burn)
     }
-    val = Number(val)
-    if (!Number.isSafeInteger(val) || val < 0 || (key === "percent" && val > 100)) return
-    set(key ? ({ [key]: val } as Burnin) : null)
   }
   return (
     <div className="burn">
       <div className="row">
         <select
-          aria-label="Burn-in unit"
+          aria-label={chain && compact ? "Chain burn-in unit" : "Burn-in unit"}
           value={unit}
           onChange={(e) => {
             setStateText(undefined)
-            update(e.target.value, e.target.value === "percent" ? 10 : 0)
+            update(e.target.value, e.target.value === "percent" ? "10" : "0")
           }}
         >
-          <option value="">{chain ? "Inherit global" : "Engine default"}</option>
-          <option value="percent">Percent</option>
-          <option value="samples">Samples</option>
-          <option value="states">State</option>
+          <option value="">
+            {chain
+              ? compact && inherited
+                ? "Default · " + (entry === "percent" ? "%" : entry)
+                : "Inherit global"
+              : "Engine default"}
+          </option>
+          <option value="percent">{compact ? (chain ? "%" : "Percentage of file") : "Percent"}</option>
+          <option value="samples">{compact && !chain ? "Trees / samples" : "Samples"}</option>
+          <option value="states">{compact ? (chain ? "States" : "MCMC states") : "State"}</option>
         </select>
-        {unit && (
+        {(unit || (compact && chain && inherited)) && (
           <Input
-            type={unit === "states" ? "text" : "number"}
+            type={entry === "states" ? "text" : "number"}
             className="number"
             aria-label={chain ? "Chain burn-in" : "Burn-in"}
             data-testid={chain ? "chain-burn-in" : "burn-in"}
-            value={unit === "states" ? (stateText ?? n) : n}
-            min={unit === "states" ? undefined : 0}
-            max={unit === "percent" ? 100 : undefined}
+            value={stateText ?? n}
+            min={entry === "states" ? undefined : 0}
+            max={entry === "percent" ? 100 : undefined}
             onBlur={() => setStateText(undefined)}
             onChange={(e) => {
-              if (unit === "states" && /^-?\d*$/.test(e.target.value)) setStateText(e.target.value)
-              update(unit, e.target.value)
+              const text = e.target.value
+              if (text === "" || (entry === "states" && text === "-")) setStateText(text)
+              else setStateText(undefined)
+              update(entry, text)
             }}
           />
         )}
       </div>
-      {unit === "percent" && (
+      {!compact && unit === "percent" && (
         <div className="range">
           <input
             type="range"
@@ -72,13 +85,23 @@ function Burn({
             max="100"
             step="1"
             value={n}
-            onChange={(e) => update(unit, +e.target.value)}
+            onChange={(e) => update(unit, e.target.value)}
           />
           <span>{n}%</span>
         </div>
       )}
     </div>
   )
+}
+
+export async function chooseDirectory(group: Kind, folder: string) {
+  try {
+    const path = await open({ directory: true, multiple: false, title: "Choose a log or chain directory" })
+    if (!path || get().host || get().modal) return
+    addFiles([path], group, folder)
+  } catch (err) {
+    failure(err)
+  }
 }
 
 export function Sources({ group }: { group: Kind }) {
@@ -88,22 +111,8 @@ export function Sources({ group }: { group: Kind }) {
   const a = action(w)
   const folder =
     a === "combine" ? "discover" : ["trace", "analyse", "demography"].includes(a) ? "recursive" : ""
-  async function directory() {
-    try {
-      const path = await open({ directory: true, multiple: false, title: "Choose a log or chain directory" })
-      if (!path || get().host || get().modal) return
-      addFiles([path], group, folder)
-    } catch (err) {
-      failure(err)
-    }
-  }
   function move(i: number, delta: number) {
-    const next = items.map((s, i) => ({ ...s, slot: s.slot ?? i + 1 }))
-    const j = i + delta
-    const old = next[i]
-    next[i] = next[j]
-    next[j] = old
-    change({ [group]: next })
+    change({ [group]: orderedSources(items, i, delta) })
   }
   const [edit, setEdit] = useState("")
   return (
@@ -112,7 +121,7 @@ export function Sources({ group }: { group: Kind }) {
         {t(group === "logs" ? "chains" : "treeFiles")}
         <div className="spacer" />
         {folder && !host && (
-          <IconButton label="Add directory" size="icon-xs" onClick={directory}>
+          <IconButton label="Add directory" size="icon-xs" onClick={() => chooseDirectory(group, folder)}>
             <FolderOpen />
           </IconButton>
         )}
@@ -204,10 +213,90 @@ export function Sources({ group }: { group: Kind }) {
     </section>
   )
 }
-export function Inspector() {
+export function Thinning({ disabled = false }: { disabled?: boolean }) {
+  const thin = useApp((s) => s.w.thin)
+  return (
+    <Field label={t("thin")}>
+      <Input
+        type="number"
+        aria-label={t("thin")}
+        min="1"
+        value={thin}
+        disabled={disabled}
+        onChange={(e) =>
+          Number.isSafeInteger(+e.target.value) && change({ thin: Math.max(1, +e.target.value) })
+        }
+      />
+    </Field>
+  )
+}
+
+export function MethodSettings() {
   const w = useApp((s) => s.w)
   const a = action(w)
   const options = w.options[a] ?? {}
+  return (
+    <section className="section">
+      <div className="section-title">Analysis</div>
+      <Field label={t("method")}>
+        <select
+          aria-label="Compatibility"
+          value={w.compat}
+          onChange={(e) => change({ compat: e.target.value as Compat })}
+        >
+          {Object.entries(names).map(([value, label]) => (
+            <option
+              value={value}
+              key={value}
+              disabled={
+                a === "demography"
+                  ? !["sophy", "tracer"].includes(value)
+                  : ["annotate", "treetrace", "combine"].includes(a) && value === "tracer"
+              }
+            >
+              {label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Input">
+        <select
+          aria-label="Input format"
+          value={w.format}
+          onChange={(e) => change({ format: e.target.value as InputFormat })}
+        >
+          <option value="auto">Auto-detect</option>
+          <option value="delphy">Delphy</option>
+          <option value="beastx">BEAST X</option>
+          <option value="beast2">BEAST 2</option>
+        </select>
+      </Field>
+      {["trace", "analyse"].includes(a) && (
+        <>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={options["common-prefix"] === "true"}
+              onChange={(e) => setOption("common-prefix", e.target.checked ? "true" : "")}
+            />
+            Use equal chain prefixes
+          </label>
+          <label className="stack">
+            Posterior filter
+            <Input
+              value={options.filter ?? ""}
+              placeholder="column=min..max"
+              onChange={(e) => setOption("filter", e.target.value)}
+            />
+          </label>
+        </>
+      )}
+    </section>
+  )
+}
+export function Inspector() {
+  const w = useApp((s) => s.w)
+  const a = action(w)
   return (
     <aside className="inspector" aria-label="Analysis properties" data-testid="inspector">
       {(a === "monitor" || a === "combine") && (
@@ -227,74 +316,9 @@ export function Inspector() {
       <section className="section">
         <div className="section-title">{t("burn")}</div>
         <Burn value={w.burnin} set={(burnin) => change({ burnin })} />
-        <Field label={t("thin")}>
-          <Input
-            type="number"
-            aria-label={t("thin")}
-            min="1"
-            value={w.thin}
-            onChange={(e) =>
-              Number.isSafeInteger(+e.target.value) && change({ thin: Math.max(1, +e.target.value) })
-            }
-          />
-        </Field>
+        <Thinning />
       </section>
-      <section className="section">
-        <div className="section-title">Analysis</div>
-        <Field label={t("method")}>
-          <select
-            aria-label="Compatibility"
-            value={w.compat}
-            onChange={(e) => change({ compat: e.target.value as Compat })}
-          >
-            {Object.entries(names).map(([value, label]) => (
-              <option
-                value={value}
-                key={value}
-                disabled={
-                  a === "demography"
-                    ? !["sophy", "tracer"].includes(value)
-                    : ["annotate", "treetrace", "combine"].includes(a) && value === "tracer"
-                }
-              >
-                {label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Input">
-          <select
-            aria-label="Input format"
-            value={w.format}
-            onChange={(e) => change({ format: e.target.value as InputFormat })}
-          >
-            <option value="auto">Auto-detect</option>
-            <option value="delphy">Delphy</option>
-            <option value="beastx">BEAST X</option>
-            <option value="beast2">BEAST 2</option>
-          </select>
-        </Field>
-        {["trace", "analyse"].includes(a) && (
-          <>
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={options["common-prefix"] === "true"}
-                onChange={(e) => setOption("common-prefix", e.target.checked ? "true" : "")}
-              />
-              Use equal chain prefixes
-            </label>
-            <label className="stack">
-              Posterior filter
-              <Input
-                value={options.filter ?? ""}
-                placeholder="column=min..max"
-                onChange={(e) => setOption("filter", e.target.value)}
-              />
-            </label>
-          </>
-        )}
-      </section>
+      <MethodSettings />
       <Shortcuts />
     </aside>
   )
