@@ -29,12 +29,14 @@ def build_ids(args):
 
 
 def snapshot_sources(root, group):
-    selected = [p for p, _ in io_audit.pairs(io_audit.SOURCE) if group in str(p).lower()]
+    key = {'mtdna': 'MT', 'chry': 'Y'}[group]
+    selected = io_audit.reference_pairs(io_audit.SOURCE, group=key, logs_only=True)
     assert len(selected) >= 2
     paths, inputs = [], []
-    for i, path in enumerate(selected[:2]):
+    for i, (path, _, ref) in enumerate(selected[:2]):
         dest = root / f'chain-{i+1}.log'
         meta = io_audit.snapshot(path, dest)
+        io_audit.check_reference(ref, meta)
         with dest.open('rb') as f:
             f.seek(-1, 2)
             assert f.read(1) == b'\n', 'incomplete log line'

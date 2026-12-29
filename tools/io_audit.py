@@ -54,6 +54,56 @@ def pairs(root):
         yield log, tree
 
 
+# New sampling runs may appear next to the version originally validated.
+# Locate every member by content in manifest order, never by "first N".
+REFERENCE = Path(__file__).resolve().parents[1]/'specs/reference-outputs.tsv'
+
+
+def reference_rows():
+    with REFERENCE.open() as stream:
+        rows = list(csv.DictReader(stream, delimiter='\t'))
+    require([r['id'] for r in rows] ==
+            [f'MT{i:02d}' for i in range(1, 5)] + [f'Y{i:02d}' for i in range(1, 8)],
+            'reference membership changed')
+    require(len({r['log_sha'] for r in rows}) == len(rows), 'ambiguous reference logs')
+    return rows
+
+
+def digest_file(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        while chunk := stream.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def reference_pairs(root, *, group=None, logs_only=False):
+    rows = [r for r in reference_rows() if group is None or r['id'].startswith(group)]
+    want = {int(r['log_bytes']) for r in rows}
+    by_hash = {r['log_sha']: r for r in rows}
+    found = {}
+    for log, tree in pairs(root):
+        if log.stat().st_size not in want:
+            continue
+        entry = by_hash.get(digest_file(log))
+        if entry is None:
+            continue
+        if not logs_only and (tree.stat().st_size != int(entry['tree_bytes']) or
+                              digest_file(tree) != entry['tree_sha']):
+            continue
+        found.setdefault(entry['id'], (log, tree, entry))
+    require(rows and len(found) == len(rows), 'missing or changed reference output pair')
+    return [found[r['id']] for r in rows]
+
+
+def check_reference(row, log, tree=None):
+    require(log['sha256'] == row['log_sha'] and log['bytes'] == int(row['log_bytes']),
+            'reference log changed during capture')
+    if tree is not None:
+        require(tree['sha256'] == row['tree_sha'] and tree['bytes'] == int(row['tree_bytes']),
+                'reference trees changed during capture')
+
+
 def snapshot(path, dest):
     with path.open("rb") as source:
         before = os.fstat(source.fileno())
@@ -242,6 +292,7 @@ class Check:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--reference", action="store_true",help="Validate the complete frozen log and tree set")
     p.add_argument("--root", type=Path, default=SOURCE)
     p.add_argument("--exe", type=Path, default=Path("target/release/sophy"))
     p.add_argument("--monitor", type=Path, help="Defaults to the same Sophy executable.")
@@ -251,7 +302,8 @@ def main():
     args = p.parse_args()
     args.monitor = args.monitor or args.exe
     require(PROJECT in args.out.resolve().parents, "the report must stay in the project")
-    inputs = list(pairs(args.root))
+    inputs = (reference_pairs(args.root) if args.reference else
+              [(p, t, None) for p, t in pairs(args.root)])
     require(inputs and args.exe.is_file() and args.reader.is_file() and args.monitor.is_file(), "missing audit dependency")
     args.out.mkdir(parents=True, exist_ok=False)
     scratch = PROJECT/"scratch"
@@ -263,13 +315,19 @@ def main():
                "monitor_sha256": sha(args.monitor.read_bytes()), "driver_sha256": sha(Path(__file__).read_bytes()),
                "oracle_sha256": sha(Path(__file__).with_name("io_oracle.py").read_bytes()),
                "command": ["python3","tools/io_audit.py"], "files": {}, "failed": []}
+    if args.reference:
+        summary['reference_sha256'] = digest_file(REFERENCE)
+        summary['command'].append('--reference')
     totals = Counter()
-    for i, paths in enumerate(inputs, 1):
+    for i, (log, tree, ref) in enumerate(inputs, 1):
         key = f"D{i:03}"
         result = {"id": key, "verified": False}
         try:
             with tempfile.TemporaryDirectory(dir=scratch, prefix="io-private-") as temp:
-                driver.check(paths, Path(temp), result)
+                driver.check((log, tree), Path(temp), result)
+                if ref is not None:
+                    check_reference(ref, result['log'], result['tree'])
+                    result['reference_id'] = ref['id']
             totals.update(log_rows=result["log"]["rows"], trees=result["tree"]["rows"],
                 nodes=result["tree"]["verified_nodes"], annotated_edges=result["tree"]["annotation_or_segments"],
                 open_blocks=int(result["tree"]["open_trees"]), matched=result["pairing"]["matched"],

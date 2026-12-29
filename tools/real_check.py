@@ -81,8 +81,11 @@ class Check:
             tp=self.root/(name+'.trees')
             # Anchor the statistics, monitor and independent checks to the same bytes,
             # including when either source continues growing after the snapshot.
-            io_audit.snapshot(p,lp)
-            io_audit.snapshot(t,tp)
+            log_info=io_audit.snapshot(p,lp)
+            tree_info=io_audit.snapshot(t,tp)
+            if getattr(self.args,'reference',False):
+                ref=next(r for r in io_audit.reference_rows() if r['id']==name)
+                io_audit.check_reference(ref,log_info,tree_info)
             raw=lp.read_bytes();binary=tp.read_bytes()
             assert raw.endswith(b'\n')
             assert binary.rstrip().endswith(b';')
@@ -144,7 +147,10 @@ class Check:
         out.update(on_target=len(target),readback=True,verified=True)
     def run(self):
         groups=defaultdict(list)
-        for _,t in io_audit.pairs(self.args.root):
+        if self.args.reference:
+            for _,t,ref in io_audit.reference_pairs(self.args.root):
+                groups['MT' if ref['id'].startswith('MT') else 'Y'].append(t)
+        for _,t in (() if self.args.reference else io_audit.pairs(self.args.root)):
             words=str(t).lower()
             if 'chry' in words:groups['Y'].append(t)
             elif 'mtdna' in words:groups['MT'].append(t)
@@ -162,6 +168,7 @@ class Check:
         return int(failed)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
+    parser.add_argument('--reference',action='store_true')
     parser.add_argument('--root',type=Path,default=io_audit.SOURCE)
     parser.add_argument('--exe',type=Path,default=Path('target/release/sophy'))
     parser.add_argument('--out',type=Path,default=Path('reports')/f'real-{int(time.time())}.json')

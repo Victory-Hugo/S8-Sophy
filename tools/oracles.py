@@ -77,8 +77,8 @@ def main():
     run('inventory','python3','tools/io_inventory.py','--evidence',d/'io','--out',d/'inventory.json')
     run('decimal','python3','tools/io_decimal.py','--exe',a.exe,'--out',d/'decimal')
     run('reader','cargo','build','--release','--offline','--locked','-p','sophy-io','--example','audit_inputs')
-    run('audit','python3','tools/io_audit.py','--exe',a.exe,'--out',d/'io-audit')
-    run('real','python3','tools/real_check.py','--exe',a.exe,'--out',d/'real.json')
+    run('audit','python3','tools/io_audit.py','--reference','--exe',a.exe,'--out',d/'io-audit')
+    run('real','python3','tools/real_check.py','--reference','--exe',a.exe,'--out',d/'real.json')
     run('pty','/usr/bin/python3','-X','faulthandler','tools/pty_matrix.py','--fixtures',
         '--trace',d/'trace-replay','--tree',d/'tree-ref','--ess',d/'ess-ref','--io',d/'io',
         '--exe',a.exe,'--core',a.core,'--out',d/'pty')

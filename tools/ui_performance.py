@@ -44,11 +44,13 @@ def describe(values):
 
 def prepare(root, axis, burn):
     files, original, headers, payload_hashes = [], [], [], []
-    source = [p for p, _ in io_audit.pairs(io_audit.SOURCE) if 'chry' in str(p).lower()]
+    source = io_audit.reference_pairs(io_audit.SOURCE, group='Y', logs_only=True)
     assert len(source) == 7
-    for i, path in enumerate(source):
+    for i, (path, _, ref) in enumerate(source):
         snapshot = root / f'chain-{i+1}.log'
-        original.append(io_audit.snapshot(path, snapshot)['sha256'])
+        captured = io_audit.snapshot(path, snapshot)
+        io_audit.check_reference(ref, captured)
+        original.append(captured['sha256'])
         rows, states, digest = [], [], hashlib.sha256()
         with snapshot.open('rb') as stream:
             for line in stream:
