@@ -102,7 +102,44 @@ enum Kind {
     Date,
     Array,
 }
+/// The combiner only needs a type tag when it copies an untouched number.
+/// Certify fixed-point decimal tokens directly and leave every other spelling
+/// (whitespace, scientific notation, missing values) to the full classifier.
+#[inline]
+fn fixed_decimal(value: &[u8]) -> bool {
+    let bytes = match value {
+        [b'-' | b'+', digits @ ..] => digits,
+        _ => value,
+    };
+    let mut n = 0;
+    while n < bytes.len() && bytes[n].is_ascii_digit() {
+        n += 1;
+    }
+    if n == bytes.len() {
+        return n > 0;
+    }
+    if bytes[n] != b'.' || bytes.len() < 2 {
+        return false;
+    }
+    let (chunks, tail) = bytes[n + 1..].as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
+        // A byte < '0' sets its high bit on subtraction. A byte > '9'
+        // sets it in the sum or the difference. All-ASCII digits generate
+        // no cross-byte carries and cannot set a high bit.
+        if (word.wrapping_sub(0x3030_3030_3030_3030) | word.wrapping_add(0x4646_4646_4646_4646))
+            & 0x8080_8080_8080_8080
+            != 0
+        {
+            return false;
+        }
+    }
+    tail.iter().all(u8::is_ascii_digit)
+}
 fn classify(value: &str) -> Result<Kind> {
+    if fixed_decimal(value.as_bytes()) {
+        return Ok(Kind::Number);
+    }
     let value = value.trim();
     if value.is_empty() || matches!(value, "NA" | "N/A" | "null" | "?" | ".") {
         return Ok(Kind::Unknown);
@@ -375,4 +412,49 @@ pub(super) fn write(
         Ok(())
     })?;
     decoder.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fixed_numbers_match_bytewise_classification() {
+        fn scalar(v: &[u8]) -> bool {
+            let v = match v {
+                [b'+' | b'-', rest @ ..] => rest,
+                _ => v,
+            };
+            let mut dots = 0;
+            for &byte in v {
+                if byte == b'.' {
+                    dots += 1;
+                } else if !byte.is_ascii_digit() {
+                    return false;
+                }
+            }
+            dots <= 1 && v.len() > dots
+        }
+        for v in [
+            "-0.1", "+2", "3.", ".4", ".", "-", "+", ".e5", "-1.2.3", "NaN", "∞", "425e-21",
+        ] {
+            assert_eq!(fixed_decimal(v.as_bytes()), scalar(v.as_bytes()));
+        }
+        for len in 0..=40 {
+            let mut v = vec![b'9'; len + 2];
+            v[..2].copy_from_slice(b"1.");
+            assert!(fixed_decimal(&v));
+            for n in 2..v.len() {
+                for byte in 0..=255u8 {
+                    v[n] = byte;
+                    assert_eq!(fixed_decimal(&v), scalar(&v));
+                }
+                v[n] = b'9';
+            }
+        }
+        let mut v = *b"-1.0000000000000000";
+        for x in 0..=u16::MAX {
+            v[10..12].copy_from_slice(&x.to_le_bytes());
+            assert_eq!(fixed_decimal(&v), scalar(&v));
+        }
+    }
 }
