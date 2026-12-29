@@ -2,11 +2,11 @@
 //! the session, which cancels and joins the active computation.
 use anyhow::Result;
 use serde_json::{Value, json};
-use sophy_service::session::{REQUEST_BYTES, RESPONSE_BYTES, Session};
+use sophy_service::session::{REQUEST_BYTES, RESPONSE_BYTES};
 use std::io::{BufRead, Read, Write};
 
 pub(crate) fn serve(mut source: impl BufRead, mut sink: impl Write) -> Result<()> {
-    let mut worker = Session::new()?;
+    let mut worker = sophy_service::channels::Channels::new()?;
     let mut line = Vec::new();
     loop {
         line.clear();

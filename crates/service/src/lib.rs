@@ -1,5 +1,6 @@
 //! The only orchestration layer. All interactivity, terminal I/O and argument parsing
 //! live outside this crate. Callers may supply a streaming source and output sink.
+pub mod channels;
 pub mod jobs;
 pub mod monitor;
 pub mod session;
