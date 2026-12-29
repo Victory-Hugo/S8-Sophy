@@ -536,13 +536,17 @@ impl Session {
             }
         };
         preserve_integers(&mut value);
+        let payload_bytes = serde_json::to_vec(&value)?.len();
         ensure!(
-            serde_json::to_vec(&value)?.len() <= RESPONSE_BYTES - 64,
+            payload_bytes <= RESPONSE_BYTES - 64,
             "page exceeds transfer limit, select fewer parameters or export to a file"
         );
         // A rejected, over-limit response never reached the client. Preserve
         // the previously displayed generation until a page passes all checks.
         if reading_page && let Some(Product::Live(frame)) = &self.product {
+            // Size of this serialized page before the transport envelope and
+            // this short accounting field. Keep the number out of exports.
+            value["payload_bytes"] = Value::from(payload_bytes);
             self.displayed = frame.replay(&self.task).ok().map(|r| (frame.generation, r));
         }
         Ok(value)

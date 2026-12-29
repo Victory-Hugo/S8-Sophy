@@ -30,6 +30,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { action, kind, names, needsInterval, type Theme, type Screen } from "../lib/workspace"
+import { useFollowers, showWatchExport, focusWatch } from "../lib/followers"
+import { isRow, rows } from "../lib/engine"
 import { chooseFiles } from "../lib/hooks"
 import { change, get, retry, update, useApp, type Modal } from "../lib/store"
 import { t } from "../lib/i18n"
@@ -86,6 +88,7 @@ export function Brand() {
 export function navigate(screen: Screen) {
   const { w } = get()
   if (screen === w.screen) return
+  focusWatch()
   update({
     inspector: !["Dashboard", "Traces", "Monitor", "Settings"].includes(screen) && window.innerWidth >= 1040,
   })
@@ -185,16 +188,24 @@ export function Toolbar({ reset, appearance }: TopProps) {
   const tools = !home && w.screen !== "Settings"
   const live = w.screen === "Monitor" && w.follow
   const trace = w.screen === "Traces" && !publication
-  const ready =
-    !!catalog &&
-    !manual &&
-    !error &&
-    !reading &&
-    !needsInterval(w) &&
-    (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
-    (action(w) !== "trace" || w.selected.length > 0) &&
-    (!trace || (!pending && job?.status === "ready" && !!result)) &&
-    (!live || (mode === "watch" && !!result && !!job && ["ready", "watching"].includes(job.status)))
+  const hasSources = w[w.monitorKind].some((s) => s.enabled)
+  const follower = useFollowers((s) =>
+    s.focus ? s.items[s.focus] : !hasSources ? (s.items[2] ?? s.items[3]) : undefined,
+  )
+  const pinned = w.screen === "Monitor" ? follower : undefined
+  const available = (frame: unknown) => isRow(frame) && !rows(frame.chains).some((c) => c.error)
+  const ready = pinned
+    ? !pinned.error && !pinned.reading && !pinned.exporting && available(pinned.frame)
+    : !!catalog &&
+      !manual &&
+      !error &&
+      !reading &&
+      !needsInterval(w) &&
+      (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
+      (action(w) !== "trace" || w.selected.length > 0) &&
+      (!trace || (!pending && job?.status === "ready" && !!result)) &&
+      (!live ||
+        (mode === "watch" && available(result?.data) && !!job && ["ready", "watching"].includes(job.status)))
   function dismiss() {
     setMenu(null)
     focus.current?.focus()
@@ -310,7 +321,7 @@ export function Toolbar({ reset, appearance }: TopProps) {
             disabled={!ready}
             aria-label={t("export")}
             title={ready ? "Export results" : "Wait for a complete result"}
-            onClick={() => show("export")}
+            onClick={() => (pinned ? showWatchExport(pinned.channel) : show("export"))}
           >
             <Download className="sp-icon" />
             <span className="sp-wide">Export</span>

@@ -1,3 +1,4 @@
+import { retireWatches, focusWatch } from "./followers"
 import { retireColumnReads } from "./columns"
 import { create } from "zustand"
 import { engine, type Catalog, type Job, type Mode, type Page, type Row, type Task } from "./engine"
@@ -23,6 +24,7 @@ interface State {
   w: Workspace
   inspector: boolean
   plotWidth: number
+  relocating?: string
   review?: { paths: string[]; kind?: Kind; directory?: string }
   snapshotKey?: string
   publication: boolean
@@ -39,6 +41,7 @@ interface State {
   paused: boolean
   job?: Job
   result?: Page
+  received?: number
   page: number
   reload: number
 }
@@ -117,6 +120,7 @@ export function confirmFiles(entries: { path: string; kind?: Kind }[]) {
   const screen = stay ? w.screen : log ? "Traces" : "Trees"
   const first = (s: Source[]) => s.find((v) => v.enabled)?.path
   const directory = get().review?.directory
+  focusWatch()
   change({
     options: directory ? amendOption(w, action(w), directory, "true") : w.options,
     logs,
@@ -176,7 +180,7 @@ export function stop(clear = true) {
 }
 export async function retireSession() {
   stop()
-  await retireColumnReads()
+  await Promise.all([retireColumnReads(), retireWatches()])
   await serial
   await engine.idle()
 }
@@ -199,7 +203,7 @@ export async function readPage(index: number, id = get().job?.id) {
       }
       result.pages = 1
     }
-    if (request === pageToken && id === get().job?.id) update({ result, page: index })
+    if (request === pageToken && id === get().job?.id) update({ result, page: index, received: Date.now() })
   } catch (e) {
     if (request === pageToken) failure(e)
   } finally {

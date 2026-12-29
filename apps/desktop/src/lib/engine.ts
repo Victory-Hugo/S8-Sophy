@@ -62,6 +62,7 @@ export interface Job {
   error: string | null
 }
 export interface Page {
+  payload_bytes?: number
   slices?: { name: string; offset: number; total: number }[]
   data: unknown
   text: string | null

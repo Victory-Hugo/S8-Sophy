@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react"
 import { CircleHelp, LoaderCircle, Radio, SlidersHorizontal, CircleStop, Upload, X } from "lucide-react"
 import { Navigation, Toolbar, useAppearance, useDividers } from "./ice/Shell"
 import { TraceWorkspace } from "./ice/TraceWorkspace"
+import { Live } from "./ice/Live"
 import { Home } from "./ice/Home"
 import { Inspection } from "./ice/Inspection"
 import { Guide } from "./components/Guide"
@@ -29,7 +30,7 @@ import { action, kind, names } from "./lib/workspace"
 import { bytes } from "./lib/format"
 
 function Status() {
-  const { job, pending, paused, notice, catalog, error, w } = useApp()
+  const { job, pending, paused, notice, catalog, error, w, mode } = useApp()
   const following = job?.status === "watching"
   const p = following ? null : job?.progress
   return (
@@ -45,10 +46,12 @@ function Status() {
               {p.total ? " / " + p.total : ""}
             </span>
           )}
-          <Button size="xs" variant="ghost" onClick={() => stop(false)}>
-            <CircleStop />
-            {t("cancel")}
-          </Button>
+          {mode !== "watch" && (
+            <Button size="xs" variant="ghost" onClick={() => stop(false)}>
+              <CircleStop />
+              {t("cancel")}
+            </Button>
+          )}
         </>
       ) : (
         <span>{error ? t("failed") : notice || t(job ? "complete" : catalog ? "ready" : "connecting")}</span>
@@ -157,7 +160,11 @@ export function App() {
   const loaded = w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true"
   usePreview()
   const traces = w.screen === "Traces" && !publication && loaded
-  const monitor = w.screen === "Monitor" && loaded
+  const [showDetails, setDetails] = useState(false)
+  useEffect(() => {
+    setDetails(false)
+  }, [w.screen])
+  const monitor = w.screen === "Monitor"
   const reset = useDividers(root, traces)
   const tools = !["Settings", "Dashboard"].includes(w.screen)
   const overlay = traces || monitor || !loaded
@@ -168,6 +175,8 @@ export function App() {
       </div>
     ) : w.screen === "Dashboard" ? (
       <Home />
+    ) : monitor && (!showDetails || !loaded) ? (
+      <Live details={() => setDetails(true)} />
     ) : !loaded ? (
       <section className="sp-page">
         <div className="sp-page-head">
@@ -198,6 +207,11 @@ export function App() {
         <div className="sp-page-head">
           <h1>{t(w.screen)}</h1>
           <div className="sp-actions">
+            {monitor && (
+              <button className="sp-btn" onClick={() => setDetails(false)}>
+                Live overview
+              </button>
+            )}
             {hasParams && (
               <button
                 className="sp-btn"
