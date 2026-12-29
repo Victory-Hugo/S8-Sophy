@@ -1,12 +1,14 @@
 //! Transport-independent v1 queries for a local window or a remote worker.
-//! A session owns one latest-request worker. No command can run shell text,
+//! Analysis and metadata use independent workers. No command can run shell text,
 //! and no public operation returns an input file or an unbounded result set.
+mod metadata;
 use crate::{
     AUX_OUTPUTS,
     jobs::{Product, Worker},
     specs, validate,
 };
 use anyhow::{Context as _, Result, bail, ensure};
+use metadata::{Metadata, Scan};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sophy_model::{Action, Format, Progress, Request};
@@ -52,6 +54,21 @@ enum Query {
         #[serde(default)]
         search: String,
     },
+    ColumnsStart {
+        task: Value,
+        #[serde(default)]
+        offset: usize,
+        limit: Option<usize>,
+        #[serde(default)]
+        search: String,
+        timeout_ms: Option<u64>,
+    },
+    ColumnsPoll {
+        id: u64,
+    },
+    ColumnsCancel {
+        id: u64,
+    },
     Start {
         task: Value,
         mode: Mode,
@@ -95,34 +112,46 @@ fn decode_task(mut task: Value) -> Result<Request> {
     Request::decode_config(task)
 }
 
-/// Read only the first log header using the computation decoder, including
-/// multi-member gzip and quoted column names. Never stream a log to a client.
-fn columns(r: &Request, offset: usize, limit: usize, search: &str) -> Result<Value> {
+fn column_limit(limit: Option<usize>) -> Result<usize> {
+    let limit = limit.unwrap_or(100);
     ensure!(
         (1..=1000).contains(&limit),
         "column page limit must be 1..=1000"
     );
+    Ok(limit)
+}
+
+/// Read only the first log header using the computation decoder, including
+/// multi-member gzip and quoted column names. Never stream a log to a client.
+fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) -> Result<Value> {
     ensure!(r.version == 1, "unknown task version");
-    // Use the same ordered expansion and version-specific extensions as the
-    // worker. The first directory can be empty while a later one has logs.
-    let expanded;
+    scan.update("discover logs", 0, None)?;
+    let mut steps = 0u64;
+    let visit = || {
+        steps += 1;
+        if steps.is_multiple_of(64) {
+            scan.update("discover logs", steps, None)
+        } else {
+            scan.check()
+        }
+    };
+    // A directory can be empty while a later one has logs. The expansion
+    // checks all inputs using the analysis order without retaining every path.
     let path = match r.inputs.first().context("choose a log first")? {
         _ if r.action == Action::Combine => {
             ensure!(!r.flag("trees"), "tree inputs have no log header");
-            expanded = sophy_io::combine_inputs(r)?;
-            expanded.first().context("no matching input files")?
+            sophy_io::first_combine_input(r, visit)?
         }
-        first if first.is_dir() => {
-            expanded = sophy_trace::input_paths(r)?;
-            expanded.first().context("no log files found")?
-        }
-        first => first,
+        first if first.is_dir() => sophy_trace::first_input_path(r, visit)?,
+        first => first.clone(),
     };
+    scan.update("read log header", 0, None)?;
     ensure!(path.is_file(), "choose a regular log file");
-    let mut input = sophy_model::reader(path)?;
+    let mut input = sophy_model::reader(&path)?;
     let bound = r.memory_limit.min(4 << 20);
     let mut decoder = sophy_io::LogDecoder::with_limit(bound);
     while decoder.names().is_empty() {
+        scan.check()?;
         let block = input.fill_buf()?;
         ensure!(!block.is_empty(), "no complete log header");
         let n = block
@@ -135,11 +164,19 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str) -> Result<Val
         );
         decoder.push(&block[..n], |_, _| Ok(()))?;
         input.consume(n);
+        let bytes = decoder.offset() + decoder.pending_bytes() as u64;
+        if bytes / 65536 != (bytes - n as u64) / 65536 {
+            scan.update("read log header", bytes, None)?;
+        }
     }
+    let count = decoder.names().len().saturating_sub(1) as u64;
     let pattern = search.to_lowercase();
     let mut names = Vec::new();
     let mut total = 0;
-    for name in decoder.names().iter().skip(1) {
+    for (i, name) in decoder.names().iter().skip(1).enumerate() {
+        if i.is_multiple_of(256) {
+            scan.update("filter columns", i as u64, Some(count))?;
+        }
         if pattern.is_empty() || name.to_lowercase().contains(&pattern) {
             if total >= offset && names.len() < limit {
                 names.push(name);
@@ -147,10 +184,12 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str) -> Result<Val
             total += 1;
         }
     }
+    scan.update("filter columns", count, Some(count))?;
     Ok(json!({"names":names,"total":total,"offset":offset,"delphy":decoder.is_delphy()}))
 }
 
 pub struct Session {
+    metadata: Metadata,
     worker: Worker,
     id: u64,
     task: Request,
@@ -167,6 +206,7 @@ pub struct Session {
 impl Session {
     pub fn new() -> Result<Self> {
         Ok(Self {
+            metadata: Metadata::default(),
             worker: Worker::spawn()?,
             id: 0,
             task: Request::default(),
@@ -363,7 +403,29 @@ impl Session {
                 offset,
                 limit,
                 search,
-            } => columns(&decode_task(task)?, offset, limit.unwrap_or(100), &search)?,
+            } => columns(
+                &decode_task(task)?,
+                offset,
+                column_limit(limit)?,
+                &search,
+                &Scan::default(),
+            )?,
+            Query::ColumnsStart {
+                task,
+                offset,
+                limit,
+                search,
+                timeout_ms,
+            } => {
+                let task = decode_task(task)?;
+                let limit = column_limit(limit)?;
+                self.metadata.start(timeout_ms, move |scan| {
+                    columns(&task, offset, limit, &search, scan)
+                })?
+            }
+            Query::ColumnsPoll { id } => self.metadata.poll(id)?,
+            Query::ColumnsCancel { id } => self.metadata.cancel(id)?,
+
             Query::Render { task } => self.start(decode_task(task)?, Mode::Render)?,
             Query::Start { task, mode } => self.start(decode_task(task)?, mode)?,
             Query::Poll { id } => self.poll(id)?,
