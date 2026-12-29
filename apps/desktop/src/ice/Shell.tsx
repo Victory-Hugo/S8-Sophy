@@ -252,6 +252,7 @@ export function toolbarState({
     !needsInterval(w) &&
     (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
     (action(w) !== "trace" || w.selected.length > 0) &&
+    !(action(w) === "annotate" && w.options.annotate?.topology === "target" && !w.options.annotate.target) &&
     (!trace || w.tracerTab !== "joint" || w.selected.length > 1) &&
     (!trace || estimates || (!pending && job?.status === "ready" && !!result)) &&
     (!live ||

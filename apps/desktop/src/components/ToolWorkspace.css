@@ -1,0 +1,343 @@
+/* The primary tool stays beside its preview. On narrow windows each part
+   keeps its own minimum usable height within the scrolling workspace. */
+.sp-app .tool-page {
+  --tool-space: 13px;
+  font-size: 13px;
+  container-type: inline-size;
+}
+.sp-app .tool-page .sp-page-head {
+  min-height: 64px;
+  padding-block: 10px;
+}
+.sp-app .tool-page h1 {
+  font-size: clamp(24px, 2.1vw, 30px);
+}
+.sp-app .tool-page h2 {
+  font-size: 14px;
+  letter-spacing: -0.018em;
+}
+.sp-app .tool-page .sp-page-head .view {
+  width: auto;
+  max-width: 100%;
+}
+.sp-app .tool-page .sp-page-head .sp-actions {
+  gap: 7px;
+}
+.sp-app .tool-page .sp-btn,
+.sp-app .tool-page .sp-icon-btn {
+  gap: 6px;
+  min-height: 32px;
+  font-size: 13px;
+  padding-inline: 12px;
+  border-radius: 9px;
+  box-shadow: none;
+  transition: none;
+}
+.sp-app .tool-page .sp-icon-btn {
+  width: 30px;
+  padding: 0;
+}
+.sp-app .tool-body {
+  display: grid;
+  grid-template-columns: minmax(425px, min(42%, 600px)) minmax(0, 1fr);
+  gap: var(--sp-gap);
+  flex: 1;
+  min-height: 508px;
+  min-width: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.sp-app .tool-body[data-loaded="false"] {
+  grid-template-columns: minmax(0, 816px);
+  justify-content: center;
+  max-height: 760px;
+}
+.sp-app .tool-body > .sp-card {
+  min-width: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-radius: min(17px, var(--sp-radius));
+  box-shadow: inset 0 1px var(--sp-shine);
+}
+.sp-app .tool-body > .work {
+  padding: 0;
+}
+.sp-app .tool-body .work .tools {
+  height: auto;
+  min-height: 42px;
+  padding: 5px 11px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--sp-line);
+}
+.sp-app .tool-body .work .explainer {
+  flex-wrap: wrap;
+}
+.sp-app .tool-body .tool-editor {
+  padding: var(--tool-space);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tool-space);
+  overflow: auto;
+}
+.sp-app .tool-page .tool-fields {
+  display: grid;
+  flex: none;
+  gap: 8px;
+}
+.sp-app .tool-page .tool-field,
+.sp-app .tool-page .tool-flags {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.sp-app .tool-page .tool-field > span:first-child {
+  flex: 0 0 min(35%, 167px);
+  line-height: 1.25;
+  font-weight: 550;
+}
+.sp-app .tool-page .tool-field > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.sp-app .tool-page .tool-editor select,
+.sp-app .tool-page .tool-editor input[data-slot="input"] {
+  min-width: 0;
+  font-size: 13px;
+  height: 31px;
+  border-color: var(--sp-line);
+  border-radius: 7px;
+  background: var(--sp-field);
+  box-shadow: none;
+  transition: none;
+}
+.sp-app .tool-editor .tool-field fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.sp-app .tool-editor input[data-slot="input"][aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.sp-app .tool-editor .burn .row,
+.sp-app .tool-editor .tool-resample {
+  gap: 5px;
+}
+.sp-app .tool-editor .burn .number,
+.sp-app .tool-editor .tool-resample input {
+  width: min(36%, 112px);
+  flex-shrink: 0;
+  text-align: right;
+}
+.sp-app .tool-editor .tool-resample > select {
+  flex: 1;
+}
+.sp-app .tool-editor .tool-field[data-option="limit-frequency"] input {
+  max-width: 122px;
+}
+.sp-app .tool-page .tool-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 152px;
+  min-width: 0;
+  flex: 1 1 174px;
+}
+.sp-app .tool-inputs .sp-muted {
+  font-size: 12px;
+}
+.sp-app .tool-file-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 80px;
+  overflow: auto;
+  border: 1px solid var(--sp-line);
+  border-radius: 10px;
+  background: var(--sp-field);
+}
+.sp-app .tool-file-list table {
+  table-layout: fixed;
+  flex: none;
+  color: var(--sp-ink);
+  font-size: 12.5px;
+}
+.sp-app .tool-file-list :is(th, td) {
+  padding: 4px 8px;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--sp-line);
+}
+.sp-app .tool-file-list th {
+  z-index: 1;
+  color: var(--sp-muted);
+  background: var(--sp-paper);
+  font-size: 12px;
+}
+.sp-app .tool-file-list th:last-child {
+  width: min(52%, 230px);
+}
+.sp-app .tool-file-list tbody tr[data-selected="true"] {
+  background: var(--sp-selected);
+  color: var(--sp-accent);
+}
+.sp-app .tool-file-list tbody tr:not([data-selected="true"]):hover {
+  background: var(--sp-hover);
+}
+.sp-app .tool-file-list .tool-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sp-app .tool-file-list .tool-file button {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding-block: 4px;
+}
+.sp-app .tool-file-list .tool-file span {
+  display: block;
+  direction: rtl;
+  text-align: left;
+}
+.sp-app .tool-file-list [data-enabled="false"] .tool-file span {
+  text-decoration: line-through;
+  color: var(--sp-muted);
+}
+.sp-app .tool-file-list .tool-file small {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--sp-muted);
+}
+.sp-app .tool-editor .tool-file-list select,
+.sp-app .tool-editor .tool-file-list input[data-slot="input"] {
+  height: 26px;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+.sp-app .tool-file-list .tool-drop {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 8px;
+  color: var(--sp-muted);
+}
+.sp-app .tool-file-list .tool-drop:is(:hover, :focus-visible) {
+  color: var(--sp-accent);
+  background: var(--sp-selected);
+  outline-offset: -3px;
+}
+.sp-app .tool-editor .tool-file-actions,
+.sp-app .tool-editor .tool-output {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.sp-app .tool-editor .tool-file-actions button {
+  min-height: 29px;
+  border-radius: 8px;
+}
+.sp-app .tool-editor .tool-file-actions .sp-icon-btn {
+  width: 29px;
+}
+.sp-app .tool-editor .tool-file-actions .sp-btn {
+  padding-inline: 9px;
+}
+.sp-app .tool-editor .tool-file-actions .sp-icon {
+  width: 16px;
+  height: 16px;
+}
+.sp-app .tool-editor .tool-file-actions button:disabled {
+  opacity: 0.45;
+}
+.sp-app .tool-editor > .param-container {
+  flex: 1.5 1 198px;
+  min-height: 164px;
+  width: auto;
+  border-top: 1px solid var(--sp-line);
+}
+.sp-app .tool-editor .tool-output {
+  margin-top: auto;
+  padding-top: var(--tool-space);
+  border-top: 1px solid var(--sp-line);
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sp-app .tool-editor .tool-output .tool-field {
+  flex: 1 1 222px;
+}
+.sp-app .tool-editor .tool-output .tool-field > span:first-child {
+  flex: none;
+}
+.sp-app .tool-editor .tool-output .sp-btn {
+  min-width: 78px;
+}
+.sp-app .tool-page .properties.floating.tool-advanced {
+  top: 64px;
+  border-radius: 15px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.sp-app .tool-advanced .section .hint {
+  margin-top: 6px;
+}
+@container (max-width: 815px) {
+  .sp-app .tool-body[data-loaded="true"] {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+  }
+  .sp-app .tool-body[data-loaded="true"] .tool-editor {
+    flex: 0 0 auto;
+    min-height: 396px;
+  }
+  .sp-app .tool-body[data-loaded="true"] .work {
+    min-height: 460px;
+  }
+  .sp-app .tool-body .tool-inputs {
+    flex-basis: 180px;
+  }
+  .sp-app .tool-body .param-container {
+    max-height: 260px;
+  }
+}
+@container (max-width: 439px) {
+  .sp-app .tool-page .sp-page-head {
+    gap: 8px;
+  }
+  .sp-app .tool-page .tool-editor {
+    --tool-space: 9px;
+  }
+  .sp-app .tool-page .tool-field {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .sp-app .tool-page .tool-field > span:first-child {
+    flex-basis: 100%;
+  }
+  .sp-app .tool-page .tool-file-list table {
+    min-width: 324px;
+  }
+  .sp-app .tool-page .tool-file-actions .spacer {
+    display: none;
+  }
+  .sp-app .tool-page .tool-flags {
+    flex-wrap: wrap;
+  }
+}
+@media (max-height: 730px) {
+  .sp-app .tool-page {
+    --tool-space: 9px;
+  }
+  .sp-app .tool-page .tool-fields {
+    gap: 6px;
+  }
+  .sp-app .tool-body .tool-inputs {
+    flex-basis: 158px;
+  }
+}

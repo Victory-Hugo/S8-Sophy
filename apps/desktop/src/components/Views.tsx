@@ -4,7 +4,7 @@ import { IconButton } from "./Common"
 import { Button } from "./ui/button"
 import { change, update, useApp } from "@/lib/store"
 import { plots } from "@/lib/options"
-import { action, type Kind, type TreeAction } from "@/lib/workspace"
+import { action } from "@/lib/workspace"
 
 // Untrusted annotation text in a scientific figure must never enter the DOM
 // as markup. The browser treats an image source as a script-free document.
@@ -43,8 +43,9 @@ export function Figure({ svg }: { svg: string }) {
   )
 }
 export function PlotMode() {
-  const { w, publication } = useApp()
-  if (!["trace", "demography", "analyse"].includes(action(w))) return null
+  const active = useApp((s) => ["trace", "demography", "analyse"].includes(action(s.w)))
+  const publication = useApp((s) => s.publication)
+  if (!active) return null
   return (
     <IconButton
       label={publication ? "Interactive result" : "Publication preview"}
@@ -56,7 +57,10 @@ export function PlotMode() {
   )
 }
 export function ViewSelect() {
-  const { w, paused, job, reading } = useApp()
+  const w = useApp((s) => s.w)
+  const paused = useApp((s) => s.paused)
+  const watching = useApp((s) => s.job?.status === "watching")
+  const reading = useApp((s) => s.reading)
   switch (w.screen) {
     case "Demography":
       return (
@@ -69,29 +73,16 @@ export function ViewSelect() {
       )
     case "Trees":
       return (
-        <select
-          className="view"
-          aria-label="Tree analysis"
-          value={w.treeAction}
-          onChange={(e) => change({ treeAction: e.target.value as TreeAction })}
-        >
-          <option value="annotate">Tree annotation</option>
-          <option value="treetrace">Topology diagnostics</option>
-        </select>
+        <strong className="truncate">
+          {w.options[w.treeAction]?.services === "true"
+            ? "Services"
+            : w.treeAction === "annotate"
+              ? "Tree summary"
+              : "Topology diagnostics"}
+        </strong>
       )
     case "Combine":
-      return (
-        <select
-          className="view"
-          data-option="trees"
-          aria-label="Combine type"
-          value={w.combineKind}
-          onChange={(e) => change({ combineKind: e.target.value as Kind })}
-        >
-          <option value="logs">Log files</option>
-          <option value="trees">Tree files</option>
-        </select>
-      )
+      return <strong className="truncate">Selection preview</strong>
     case "Distributions":
       return (
         <select
@@ -153,7 +144,7 @@ export function ViewSelect() {
             <Button
               size="xs"
               variant="outline"
-              disabled={reading || job?.status !== "watching"}
+              disabled={reading || !watching}
               onClick={() => update({ paused: !paused })}
             >
               {paused ? (
