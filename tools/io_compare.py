@@ -51,6 +51,7 @@ def fixtures(folder):
     for i in range(4):
         text+=f"tree STATE_{i*1000} [&lnP=-0.{i+1}] = [&R] (1[&rate=2]:1.000E-3,2:0.001)[&root=3];\n"
     (folder/"source.trees").write_text(text+"End;\n")
+    (folder/"one.trees").write_text("\n".join(text.splitlines()[:4])+"\nEnd;\n")
     for i,n in enumerate([15,100]):
         d=folder/"particles"/f"particle{i}"
         d.mkdir(parents=True)
@@ -180,7 +181,7 @@ def run_case(case,exe,inputs,folder,releases,record):
         if case.expect=="conflict":
             require(ref.returncode!=0 or b"Exception" in text or b"Error:" in text,"original did not flag bad arguments")
         if case.expect=="empty" and reference.exists() and reference.stat().st_size:
-            require(not read_log(reference.read_bytes()),"reference unexpectedly retained input")
+            require(not (read_trees if tree else read_log)(reference.read_bytes()),"reference unexpectedly retained input")
         if case.expect=="missing-particle":
             require(b"particle" in text.lower() and b"Exception" in text,"missing particle not reported")
         record.update(checked="recorded original outcome and verified Sophy rejection without committed data or mapping")
@@ -198,6 +199,21 @@ def run_case(case,exe,inputs,folder,releases,record):
     if case.expect=="translate-defect":
         record["reference_anomaly"]="Original raw line combiner reused the first translation on the second shard. Sophy matched each source tree."
     else:require(left==right,"correct retained semantics but native byte stream differs")
+    if not case.gui:
+        aliases=["combine","--compat","beastx" if case.source=="X" else "beast2"]
+        if case.source=="X":
+            aliases+=[*shlex.split(case.upstream),*[rel(inputs/name) for name in case.inputs]]
+        elif case.expect=="particle":
+            aliases+=[*shlex.split(case.upstream),"-dir",rel(inputs/"particles"),"-log","chain.log"]
+        else:
+            aliases+=shlex.split(case.upstream)
+            if case.expect=="single-log-flag":aliases+=["-log",*[rel(inputs/name) for name in case.inputs]]
+            else:
+                for name in case.inputs:aliases+=["-log",rel(inputs/name)]
+        alias_path=folder/("aliases"+extension)
+        alias,record["compatibility_aliases"]=execute([rel(exe),*aliases,"-o",rel(alias_path)],folder,"aliases",releases.env)
+        require(alias.returncode==0 and alias_path.is_file() and alias_path.read_bytes()==right,"CLI compatibility spelling mismatch")
+        record["alias_sha256"]=sha(alias_path.read_bytes())
     readback=folder/("reread"+extension)
     read_cmd=releases.cli(case.source)
     if case.source=="FX":read_cmd+=["-log",rel(candidate),"-b","0","-o",rel(readback)]

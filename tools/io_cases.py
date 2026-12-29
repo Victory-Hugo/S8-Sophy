@@ -105,4 +105,13 @@ for mode,options in [
     ("plain","--decimal --fx-gui-renumber"),
 ]:
     case("FX","dialog-"+mode,"","--chain-burnin 1:percent:10 --chain-burnin 2:percent:20 "+options,BOTH,gui=mode)
+case("FX","particles-ignored","-n 2","--particles 2")
+for m in ("X","FX"):
+    case(m,"over100","-burninPercent 101" if m=="X" else "-b 101","--burnin-percent 101",expect="conflict")
+    case(m,"unknown","-notAnOption","--notAnOption",expect="conflict")
+    case(m,"burn-zero","-burnin 0" if m=="X" else "-b 0","--burnin-percent 0",BOTH)
+    case(m,"zero-interval","-resample 0","--resample 0",expect="incompatible")
+    case(m,"tree-single","-trees" if m=="X" else "","--trees",("one.trees",))
+    case(m,"tree-empty","-trees -burninPercent 100" if m=="X" else "-b 100",
+         "--trees --burnin-percent 100",TREES,expect="empty")
 assert len({c.code for c in CASES})==len(CASES)
