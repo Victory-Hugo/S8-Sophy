@@ -1,6 +1,7 @@
 use anyhow::{Result, ensure};
 use sophy_model::*;
 use std::{io::Write, path::Path};
+pub mod delphy;
 mod log;
 pub mod newick;
 pub use log::{LogDecoder, LogRecord, Row, Table, load, parse_state, visit_log};
