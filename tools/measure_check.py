@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -12,7 +13,30 @@ import measure
 from scale_cases import checked
 
 
+def check_exit_race():
+    done=threading.Event()
+    def denied(file):
+        return PermissionError(13,'Permission denied',str(file))
+    with subprocess.Popen([sys.executable,'-I','-B','-c','input()'],stdin=subprocess.PIPE) as child:
+        process=Path('/proc')/str(child.pid)
+        try:
+            done.set()
+            assert not measure.reaped_descriptor(denied(process/'fd'),process,done,0)
+            done.clear()
+        finally:
+            child.communicate(b'\n',timeout=10)
+        assert child.returncode==0
+    assert not measure.reaped_descriptor(denied(process/'fd'),process,done,0)
+    done.set()
+    for file in (process/'fd',process/'fd/4'):
+        assert measure.reaped_descriptor(denied(file),process,done,0)
+    for file in (process/'status',process/'fd/other',process/'fd/4/x',Path('/proc/self/fd/4'),
+                 Path('scratch/spill')):
+        assert not measure.reaped_descriptor(denied(file),process,done,0)
+
+
 def check(base):
+    check_exit_race()
     workspace=base/'spill'
     workspace.mkdir()
     nested=workspace/'part'
@@ -53,7 +77,8 @@ def check(base):
     with patch.object(Path,'resolve',traced_resolve):
         receipt=measure.run(command,base/'verified',temp=workspace,timeout=10)
     assert resolutions==[True]
-    assert receipt['exit']==0 and not receipt['timeout'] and not receipt['observer_errors']
+    assert receipt['exit']==0 and not receipt['timeout'] and not receipt['observer_errors'], {
+        k:receipt.get(k) for k in ('exit','timeout','observer_errors','observer_stack','temporary_scans')}
     assert receipt['temporary_scans']>=2 and receipt['temporary_peak_bytes']==4208
     assert receipt['sampled_rss_kib']>0 and receipt['rss_kib']>0 and receipt['fd_peak']>=4
     assert json.loads((base/'verified.json').read_bytes())==receipt
@@ -71,8 +96,18 @@ def check(base):
     assert failure['exit']==0 and not failure['timeout'] and failure['observer_errors']
     assert failure['observer_stack'][-1][1]=='fail_scan'
     assert all('/' not in frame[0] for frame in failure['observer_stack'])
+
+    def deny_live(_,files):
+        if files:
+            raise PermissionError(13,'Permission denied',str(files[0]))
+        return 0
+    with patch.object(measure,'temporary_bytes',deny_live):
+        denial=measure.run(command,base/'denied',temp=workspace,timeout=10)
+    assert denial['exit']==0 and not denial['timeout'] and 'reaped_fd_lookup' not in denial
+    assert denial['observer_stack'][-1][1]=='deny_live' and denial['observer_errors']
     return dict(python=receipt['observer_python'],scans=receipt['temporary_scans'],
                 resolutions=len(resolutions),bytes=receipt['temporary_peak_bytes'],
+                live_denial=denial['observer_errors'][0],
                 rejected_error=failure['observer_errors'][0],stack=failure['observer_stack'])
 
 

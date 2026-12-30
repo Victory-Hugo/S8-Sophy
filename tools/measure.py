@@ -153,6 +153,32 @@ def temporary_bytes(root, descriptors):
     return sum(sizes.values())
 
 
+def reaped_descriptor(error, target, finished, interval):
+    """Recognize a /proc fd lookup racing with exit, never a live denial.
+
+    Linux can revoke access to fd just before removing a dying process's
+    /proc entry. Require loss of the address space, wait4 of GNU time
+    (which reaps the target), and disappearance of this exact PID.
+    """
+    if target is None or not error.filename:
+        return False
+    path=Path(error.filename)
+    if path!=target/'fd' and not (path.parent==target/'fd' and path.name.isdecimal()):
+        return False
+    try:
+        if '\nVmSize:' in (target/'status').read_text():
+            return False
+    except (FileNotFoundError,ProcessLookupError):
+        pass
+    if not finished.wait(interval):
+        return False
+    try:
+        target.stat()
+    except (FileNotFoundError,ProcessLookupError):
+        return True
+    return False
+
+
 def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600, stdin=sp.DEVNULL):
     """Measure one child; keep command and logs even if it fails or times out."""
     if cache=='warm':
@@ -185,6 +211,11 @@ def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600
     def observe(proc):
         clock=Path('/proc')/str(proc.pid)
         p=None
+        def record_temp(files):
+            if temporary is not None:
+                size=temporary_bytes(temporary,files)
+                peaks['temporary_scans']+=1
+                peaks['temporary_peak_bytes']=max(peaks['temporary_peak_bytes'],size)
         try:
             while not finished.is_set():
                 if (time.monotonic_ns()-start)/1e9 > timeout and not timed_out:
@@ -212,12 +243,20 @@ def run(argv, base, *, paths=(), cache='warm', env=None, temp=None, timeout=3600
                     if child_path.exists():
                         children.update(child_path.read_text().split())
                 except (FileNotFoundError,ProcessLookupError):
-                    pass
-                else:
-                    if temporary is not None:
-                        size=temporary_bytes(temporary,files)
-                        peaks['temporary_scans']+=1
-                        peaks['temporary_peak_bytes']=max(peaks['temporary_peak_bytes'],size)
+                    files=None
+                except PermissionError as exc:
+                    if not reaped_descriptor(exc,p,finished,info['sample_seconds']):
+                        raise
+                    info['reaped_fd_lookup']='list'
+                    files=[]
+                if files is not None:
+                    try:
+                        record_temp(files)
+                    except PermissionError as exc:
+                        if not reaped_descriptor(exc,p,finished,info['sample_seconds']):
+                            raise
+                        info['reaped_fd_lookup']='link'
+                        record_temp([])
                 finished.wait(info['sample_seconds'])
         except Exception as exc:
             observer_fail.append(relative(repr(exc)))
