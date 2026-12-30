@@ -140,6 +140,8 @@ def main():
     try:
         check(__debug__, 'use Python without -O for video timing validation')
         exe = args.bin/'sophy-desktop.exe'
+        if not exe.exists():
+            exe = args.bin/'Sophy-GUI.exe'
         result['desktop_sha256'] = sha(exe)
         with tempfile.TemporaryDirectory(prefix='first-frame-', dir=args.out) as folder:
             tmp = Path(folder)

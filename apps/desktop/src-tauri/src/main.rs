@@ -149,6 +149,34 @@ fn frontend_ready(signal: tauri::State<'_, mpsc::SyncSender<()>>) {
     let _ = signal.try_send(());
 }
 
+// A portable update may replace an EXE at the same path. Ask Explorer to
+// refresh just that item, without clearing the user's system icon cache.
+#[cfg(windows)]
+fn refresh_file_icon() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::Shell::{
+        SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW, SHChangeNotify,
+    };
+
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let path: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+    // SHCNF_PATHW is limited to MAX_PATH, including the terminator.
+    if path.len() <= 260 {
+        // SAFETY: path is a live NUL-terminated UTF-16 buffer. UPDATEITEM
+        // uses one path and requires a null second item.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_UPDATEITEM,
+                SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                Some(path.as_ptr().cast()),
+                None,
+            )
+        }
+    }
+}
+
 fn main() -> Result<()> {
     #[cfg(target_os = "linux")]
     renderer::configure();
@@ -170,6 +198,8 @@ fn main() -> Result<()> {
                     if let Err(error) = main.show() {
                         eprintln!("Could not show Sophy window: {error}");
                     }
+                    #[cfg(windows)]
+                    refresh_file_icon();
                 })?;
             Ok(())
         })

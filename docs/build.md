@@ -98,6 +98,16 @@ bash tools/guard.sh 1450 env OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 动效测试只录制专用 WebView2 会话。正常模式、应用内关闭动效、模拟系统减少动态效果分别生成 `on.mp4`、`off.mp4` 和 `system.mp4`。逐帧指标见 `motion.json`。使用新输出目录和 `--replay reports/private/win-frames` 替代 `--bin bin --raw reports/private/win-frames` 可离线复核像素和视频时间戳。原始帧留在本机，证据包保留摘要、清单、关键帧及原速录屏。详见[点击动效复测](validation-history.md#按钮与下拉菜单)。
 
+## 检查 Windows 桌面图标
+
+在项目根目录的 Windows PowerShell 中运行以下命令。按实际位置指定启动文件，并使用新的输出目录。
+
+```powershell
+.\tools\windows_shell_icon.ps1 -Exe .\bin\sophy-desktop.exe -OutDir .\reports\file-icon
+```
+
+脚本分别通过 Windows Shell 和可执行文件图标提取接口读取图像，再用同一接口读取项目中的 `icon.ico`，逐张核对 PNG 哈希。输出包含资源管理器的大图标和小图标、9 张不同尺寸的 EXE 图标及 `summary.json`。本地安装脚本还提供 `bin\Sophy-GUI.exe`，可直接替换上述文件名进行验证。测试不会清理系统图标缓存。
+
 ## 固定拓扑的长链
 
 完整验收中的 `fixed-many` 检查 25,001 个叶节点、10,000 棵后验树及其变动的高度、枝长和速率。去除前 1,000 棵后，程序使用 256 MiB 工作预算和 32 GiB 临时文件上限。工作预算与进程 RSS 分开记录。核验程序按时间块生成独立参考值，写入分区文件，再逐组核对全部节点和全部样本。保留空间应覆盖输入、临时文件和系统余量，使用新的输出目录。

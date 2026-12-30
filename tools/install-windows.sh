@@ -23,10 +23,20 @@ for path in "$loader" "$cli" "$desktop";do
   install -m755 "$path" "$tmp/$file"
   cmp "$path" "$tmp/$file"
 done
+# Keep the established launcher path for automation. A new Explorer name
+# also works on desktops which still cache the previous tree icon by path.
+alias_path=$output/Sophy-GUI.exe
+[[ ! -L "$alias_path" && ! -d "$alias_path" ]] || exit 2
+if [[ -e "$alias_path" ]] && ! cmp -s "$alias_path" "$output/sophy-desktop.exe"; then
+  echo "Refusing to replace an unrelated Sophy-GUI.exe" >&2
+  exit 2
+fi
+ln "$tmp/sophy-desktop.exe" "$tmp/Sophy-GUI.exe" ||
+  install -m755 "$tmp/sophy-desktop.exe" "$tmp/Sophy-GUI.exe"
 if [[ -e "$output/WebView2Loader.dll" ]];then
   cmp "$output/WebView2Loader.dll" "$tmp/WebView2Loader.dll"
 else
   mv -n "$tmp/WebView2Loader.dll" "$output/"
 fi
-for file in sophy.exe sophy-desktop.exe; do mv -f "$tmp/$file" "$output/"; done
-sha256sum "$output"/{sophy.exe,sophy-desktop.exe,WebView2Loader.dll}
+for file in sophy.exe sophy-desktop.exe Sophy-GUI.exe; do mv -f "$tmp/$file" "$output/"; done
+sha256sum "$output"/{sophy.exe,sophy-desktop.exe,Sophy-GUI.exe,WebView2Loader.dll}

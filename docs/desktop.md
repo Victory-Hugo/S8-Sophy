@@ -2,6 +2,8 @@
 
 在 Linux 项目根目录运行 `./bin/sophy-desktop`，在 Windows 运行 `bin\sophy-desktop.exe`。界面默认使用英语。桌面端和 CLI、TUI 调用同一套 Rust 计算库。下文沿用窗口中的英文标签，便于查找。
 
+Windows 便携预览包请完整解压到新目录，双击 **Sophy-GUI.exe**。此文件和完整包中的 `sophy-desktop.exe` 是同一桌面程序，均需保留同目录的 `WebView2Loader.dll`。如果桌面快捷方式仍显示旧的带圆点树形图标，请检查它指向的文件。新版图标为墨色底上的斜向冰蓝树枝。程序显示窗口后会通知资源管理器刷新当前文件。
+
 ## 首页与工具栏
 
 点击左上角的 **Sophy** 返回首页。左侧每个图标对应一个工具。悬停或用键盘聚焦图标可查看名称和用途，点击侧栏顶部的展开按钮可常显名称。窄窗口中选择工具后，展开的侧栏会自动收起。**Settings** 固定在底部。
@@ -161,6 +163,10 @@
 | Find Conditional Posterior Distributions | 选择列，填写数值范围或勾选分类值，点击 **Apply Filter Changes** |
 
 重建和时间分析都支持手动输入列名，也可以点选日志列。对于带数字后缀的序列，请核对列名前缀。每个使用树的分析都需要按启用的日志顺序指定一一配对的后验树文件。
+
+**SkyGrid Reconstruction** 适用于使用 SkyGrid 模型的日志。打开后，常见列名会显示为 `skygrid.logPopSize`、`skygrid.cutOff` 和 `rootHeight`。带 **Auto** 的值来自第一份启用日志的表头，计算时按链独立匹配。手动改写列名或从右侧选列，会为所有链指定该绑定。表头未识别出对应列时，请核对日志和模型，再指定列名。
+
+新建 SkyGrid 分析沿用 Tracer 的 **Upper 95% HPD**，分箱数为 100，**Age of youngest tip** 为 0.0，时间从现在向过去显示。勾选 **Use manual range for bins** 后填写最小和最大时间，取消勾选后这些值不参与重建。重新编辑已保存的 SkyGrid 分析时保留原设置。这里的最大时间和结果图的 **Median** 中心线是两项独立设置。
 
 **时间分析** 同时保留一个共享时间轴。创建前，三个 **Add** 项为灰色。可以重复添加同一模型并使用不同的列。在 **Manage curves** 编辑、移动或删除单条曲线。所有曲线共享输入、时间轴和样本筛选，所有 Skyline 曲线共享配对树。用 **Time axis** 修改范围。切回 Tracer 后，通过 **Analysis → Open · 标题** 返回。要更换日志组，请先保存当前时间分析，再用 **Close Temporal Analysis** 关闭并新建。保存项目时请停留在时间分析页，以便下次直接恢复该页和列绑定。
 
