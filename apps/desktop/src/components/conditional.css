@@ -1,0 +1,88 @@
+.condition-dialog {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.condition-panels {
+  display: grid;
+  grid-template-columns: minmax(164px, 0.8fr) minmax(0, 1.3fr);
+  height: clamp(250px, 54dvh, 425px);
+  border-block: 1px solid var(--edge);
+}
+.condition-traces,
+.condition-details {
+  min-width: 0;
+  min-height: 0;
+  padding-block: 12px;
+  font-size: 12px;
+}
+.condition-traces {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 14px;
+  border-right: 1px solid var(--edge);
+}
+.condition-traces .param-list {
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.condition-traces .param-list > button,
+.condition-list .row > button:first-child {
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 4px;
+  font-family: var(--mono);
+}
+.condition-traces .param-list > button:hover,
+.condition-list .row > button:first-child:hover {
+  background: var(--hover);
+}
+.condition-panels button[aria-pressed="true"] {
+  color: var(--brand);
+  background: var(--tint);
+}
+.condition-details {
+  padding-left: 14px;
+  overflow: auto;
+}
+.condition-details > * + * {
+  margin-top: 8px;
+}
+.condition-details .section-title {
+  flex-wrap: wrap;
+}
+.condition-details .row > .stack {
+  flex: 1;
+}
+.condition-labels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  max-height: 100px;
+  overflow: auto;
+  gap: 4px;
+}
+.condition-details .condition-list {
+  border-top: 1px solid var(--edge);
+  margin-top: 16px;
+  padding-top: 8px;
+}
+@media (max-width: 639px) {
+  .condition-panels {
+    grid-template-columns: 1fr;
+    grid-template-rows: 175px minmax(210px, auto);
+    height: auto;
+  }
+  .condition-traces {
+    border: 0;
+    border-bottom: 1px solid var(--edge);
+    padding-right: 0;
+  }
+  .condition-details {
+    padding-left: 0;
+  }
+}
