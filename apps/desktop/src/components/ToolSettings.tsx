@@ -1,8 +1,10 @@
 import { useRef, useState, type ReactNode } from "react"
 import { Settings2, X } from "lucide-react"
+import { exportPaths, initialFormat } from "@/lib/exportPaths"
+import { useTask } from "@/lib/hooks"
 import { quick } from "@/lib/options"
 import { change, get, update, useApp } from "@/lib/store"
-import { action, type Kind, type Workspace } from "@/lib/workspace"
+import { action, type Kind } from "@/lib/workspace"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import { Entry, PathField } from "./Options"
@@ -420,18 +422,14 @@ export function Advanced() {
   )
 }
 
-function suggested(w: Workspace) {
-  if (w.screen === "Combine") return w.combineKind === "logs" ? "merged.log" : "merged.trees"
-  if (w.screen === "Trees") return "annotated.tree"
-  const o = w.options.analyse ?? {}
-  return o.combined === "true" || o.fields ? "analysis.tsv" : "analysis.txt"
-}
-
 export function ToolOutput({ loaded }: { loaded: boolean }) {
   const w = useApp((s) => s.w)
+  const task = useTask()
   const blocked = useApp((s) => !s.catalog || !!s.manual || s.reading || !!s.error)
   const o = w.options[action(w)] ?? {}
   const review = action(w) === "treetrace" || o.services === "true"
+  const suggested =
+    !review && task?.inputs.length ? exportPaths(task, initialFormat(task)).defaults.primary : ""
   const missingTarget =
     action(w) === "annotate" && !review && treeChoices(w).topology === "target" && !o.target
   return (
@@ -439,8 +437,8 @@ export function ToolOutput({ loaded }: { loaded: boolean }) {
       {!review && (
         <ToolPath
           label="Output file"
-          value={w.toolOutput ?? ""}
-          suggested={suggested(w)}
+          value={w.toolOutput || suggested}
+          suggested={suggested || "New output path"}
           set={(toolOutput) => change({ toolOutput })}
         />
       )}

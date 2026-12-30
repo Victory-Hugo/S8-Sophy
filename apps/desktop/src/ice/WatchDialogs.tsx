@@ -13,6 +13,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "../components/ui/dialog"
+import { exportPaths } from "../lib/exportPaths"
 import { get, stop, update, useApp, failure } from "../lib/store"
 import {
   beginWatch,
@@ -159,7 +160,8 @@ export function AddWatch({ close }: { close: () => void }) {
 }
 
 export function SaveWatch({ item }: { item: Watch }) {
-  const [path, edit] = useState("")
+  const suggested = exportPaths(item.task, "json").defaults.primary
+  const [path, edit] = useState(suggested)
   const [error, explain] = useState("")
   const progress = item.exportJob?.progress
   const close = () => {
@@ -199,7 +201,7 @@ export function SaveWatch({ item }: { item: Watch }) {
             />
           </div>
         ) : (
-          <PathField label="Primary output" value={path} set={edit} suggested="monitor.json" output />
+          <PathField label="Primary output" value={path} set={edit} suggested={suggested} output />
         )}
         {error && (
           <div className="alert" role="alert">

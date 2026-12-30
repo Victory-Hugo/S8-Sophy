@@ -12,30 +12,19 @@ import { Button } from "./ui/button"
 import { readRequest, taskJson } from "@/lib/request"
 import { Field, Pager } from "./Common"
 import { DialogError, PathField } from "./Options"
-import { isRow, type Options, type Task } from "@/lib/engine"
-import { outputSpecs, setField, title } from "@/lib/options"
+import { isRow, type Task } from "@/lib/engine"
+import { chooseOutput, exportPaths, initialFormat, selectedOutputs } from "@/lib/exportPaths"
+import { outputSpecs, title } from "@/lib/options"
 import { get, retry, run, stop, update, useApp } from "@/lib/store"
 import { useTask } from "@/lib/hooks"
 
-const extensions: Options = {
-  pdf: "pdf",
-  svg: "svg",
-  "tree-summary": "json",
-  "tree-output": "tree",
-  "snapshot-config": "json",
-}
-function suggested(t: Task, format: Task["format"], preview: boolean) {
-  if (t.action === "combine" && !preview) return t.options.trees ? "merged.trees" : "merged.log"
-  const ext = format === "native" ? (t.action === "annotate" ? "tree" : "txt") : format
-  return t.action + "." + ext
-}
 function close() {
   update({ modal: null })
 }
 
 export function ExportDialog() {
   const task = useTask()!
-  const { catalog, host, pending, job, mode, result, error } = useApp()
+  const { catalog, host, pending, job, mode, result, error, w } = useApp()
   const [frame] = useState(() =>
     mode === "watch" && job && isRow(result?.data) && typeof result.data.generation === "number"
       ? { id: job.id, generation: result.data.generation }
@@ -44,21 +33,9 @@ export function ExportDialog() {
   const [pinned] = useState(() =>
     task.options.workspace === "true" && job?.status === "ready" && !get().publication ? job.id : undefined,
   )
-  const initialOutput = ["combine", "annotate", "analyse"].includes(task.action)
-    ? get().w.toolOutput
-    : undefined
-  const [format, setFormat] = useState<Task["format"]>(
-    task.action === "combine"
-      ? "native"
-      : !initialOutput
-        ? "json"
-        : task.action === "analyse" && (task.options.combined === "true" || task.options.fields)
-          ? "tsv"
-          : "native",
-  )
-  const [output, setOutput] = useState(initialOutput ?? "")
+  const initialOutput = ["combine", "annotate", "analyse"].includes(task.action) ? w.toolOutput : undefined
+  const [format, setFormat] = useState(() => initialFormat(task, initialOutput))
   const [preview, setPreview] = useState(false)
-  const [paths, setPaths] = useState<Options>({})
   const [started, setStarted] = useState(false)
   const exporting = pending && mode === "export"
   const written = started && mode === "export" && job?.status === "written"
@@ -66,9 +43,40 @@ export function ExportDialog() {
   const combine = task.action === "combine"
   const monitor = task.action === "monitor"
   const current = !!frame && monitor
+  const tab = w.screen === "Traces" ? (w.tracerTab ?? "estimates") : undefined
+  const { defaults, hint } = exportPaths(task, format, current ? [] : specs, preview, tab)
+  const [choices, setChoices] = useState(() =>
+    chooseOutput({ checked: {}, edits: {} }, "primary", initialOutput || current),
+  )
+  const { output, paths } = selectedOutputs(defaults, choices)
   const progress = job?.progress
   const invalid =
     ((current || pinned != null) && started) || (!output && (current || Object.keys(paths).length === 0))
+  function outputField(name: string, label: string, help?: string) {
+    function choose(value: string | boolean) {
+      setChoices((state) => chooseOutput(state, name, value))
+    }
+    return (
+      <div key={name} className="field" data-option={name === "primary" ? undefined : name} title={help}>
+        <label className="row">
+          <input
+            type="checkbox"
+            aria-label={"Write " + label}
+            checked={!!choices.checked[name]}
+            onChange={(event) => choose(event.target.checked)}
+          />
+          {current ? "Snapshot" : label}
+        </label>
+        <PathField
+          label={label}
+          output
+          suggested={defaults[name]}
+          value={choices.edits[name] ?? defaults[name]}
+          set={choose}
+        />
+      </div>
+    )
+  }
   function submit() {
     const tx: Task = { ...task, format, output: output || null, options: { ...task.options, ...paths } }
     if (combine && preview) tx.options.preview = "true"
@@ -119,6 +127,7 @@ export function ExportDialog() {
           </div>
         ) : (
           <div className="output-list">
+            <p className="hint">{hint} Only checked files are written. Editing a path checks it.</p>
             {pinned != null && (
               <p className="hint">
                 {started
@@ -166,34 +175,12 @@ export function ExportDialog() {
                 </select>
               </Field>
             )}
-            <div className="field">
-              <span>{current ? "Snapshot" : "Primary output"}</span>
-              <PathField
-                label="Primary output"
-                output
-                suggested={suggested(task, format, preview)}
-                value={output}
-                set={setOutput}
-              />
-            </div>
+            {outputField("primary", "Primary output")}
             {specs.length > 0 && !current && (
               <>
                 <div className="section-title">Additional outputs</div>
-                {specs.map((s) => (
-                  <div key={s.name} className="field" data-option={s.name} title={s.help}>
-                    <span>{title(s.name)}</span>
-                    <PathField
-                      label={title(s.name)}
-                      output
-                      value={paths[s.name] ?? ""}
-                      suggested={s.name + "." + (extensions[s.name] || "tsv")}
-                      set={(v) => setPaths((d) => setField(d, s.name, v))}
-                    />
-                  </div>
-                ))}
-                <p className="hint">
-                  Choose any one or more paths. Leave other fields empty. Append .gz for compressed output.
-                </p>
+                {specs.map((s) => outputField(s.name, title(s.name), s.help))}
+                <p className="hint">Append .gz for compressed output.</p>
               </>
             )}
           </div>
