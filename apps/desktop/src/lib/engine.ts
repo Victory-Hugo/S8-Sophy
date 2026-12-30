@@ -1,5 +1,9 @@
 // All computation runs in Rust. This file is the single IPC boundary.
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+
+export function showMainWindow() {
+  if (isTauri()) return invoke<void>("frontend_ready")
+}
 
 export const actions = [
   "analyse",

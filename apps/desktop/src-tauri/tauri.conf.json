@@ -12,7 +12,8 @@
   "app": {
     "windows": [{
       "label":"main", "title":"Sophy", "width":1440,"height":900,
-      "minWidth":800, "minHeight":550, "center":true,"resizable":true
+      "minWidth":800, "minHeight":550, "center":true,"resizable":true,
+      "visible":false, "backgroundColor":"#0d1d23"
     }],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'none'"

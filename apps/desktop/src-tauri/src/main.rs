@@ -17,7 +17,8 @@ use std::{
     fs::File,
     io::Read,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
 };
 use tauri::Manager;
 
@@ -140,14 +141,40 @@ async fn rpc(
     .map_err(|e| e.to_string())?
 }
 
+// PageLoadEvent::Finished can precede React's first frame by several hundred
+// milliseconds. Keep the window hidden until its contents are ready. This
+// signal must not queue behind a scientific task or a network file lookup.
+#[tauri::command]
+fn frontend_ready(signal: tauri::State<'_, mpsc::SyncSender<()>>) {
+    let _ = signal.try_send(());
+}
+
 fn main() -> Result<()> {
     #[cfg(target_os = "linux")]
     renderer::configure();
     let bridge: Bridge = Arc::new(Mutex::new(Some(Engine::local()?)));
+    let (signal, ready) = mpsc::sync_channel::<()>(1);
     let app = tauri::Builder::default()
         .manage(bridge)
+        .manage(signal)
+        .setup(move |app| {
+            let main = app
+                .get_webview_window("main")
+                .context("missing main window")?;
+            std::thread::Builder::new()
+                .name("sophy-launch".into())
+                .spawn(move || {
+                    // Fail open even if the frontend fails to initialise. Once
+                    // shown, never raise the window on a late signal or reload.
+                    let _ = ready.recv_timeout(Duration::from_secs(5));
+                    if let Err(error) = main.show() {
+                        eprintln!("Could not show Sophy window: {error}");
+                    }
+                })?;
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![rpc])
+        .invoke_handler(tauri::generate_handler![rpc, frontend_ready])
         .build(tauri::generate_context!())?;
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {

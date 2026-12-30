@@ -1,0 +1,70 @@
+/* The first WebView compositor frame can still be the document that
+   preceded React. Replacing #root removes this surface in the same commit. */
+#sophy-launch {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 15px;
+  font:
+    26px/1.2 system-ui,
+    sans-serif;
+  letter-spacing: -0.03em;
+  color: #e9fbfa;
+  background: radial-gradient(ellipse at 50% 45%, #153942, #0d222a 46%, #0d1d23 85%);
+}
+#sophy-launch > div {
+  height: 3px;
+  width: 134px;
+  border-radius: 3px;
+  background: #31525b;
+  overflow: hidden;
+  margin-top: 7px;
+}
+#sophy-launch > div::after {
+  content: "";
+  display: block;
+  width: 49%;
+  height: 100%;
+  border-radius: inherit;
+  background: #87e2dd;
+  margin: auto;
+}
+#sophy-launch a {
+  position: absolute;
+  bottom: 12%;
+  justify-self: center;
+  color: #87e2dd;
+  font-size: 14px;
+  letter-spacing: 0;
+  visibility: hidden;
+  animation: sophy-recovery 0s 5s forwards;
+}
+@keyframes sophy-recovery {
+  to {
+    visibility: visible;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #sophy-launch:not(.still) img {
+    animation: sophy-arrive 520ms cubic-bezier(0.2, 0.68, 0.25, 1) both;
+  }
+  #sophy-launch:not(.still) > div::after {
+    animation: sophy-loading 1s ease-in-out infinite;
+  }
+}
+@keyframes sophy-arrive {
+  from {
+    transform: scale(0.62);
+    opacity: 0.6;
+  }
+}
+@keyframes sophy-loading {
+  from {
+    transform: translateX(-155%);
+  }
+  to {
+    transform: translateX(155%);
+  }
+}

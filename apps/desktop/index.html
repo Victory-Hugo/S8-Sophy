@@ -4,10 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <link rel="preload" href="/src/ui/assets/ink-glacier.png" as="image" />
+    <link rel="stylesheet" href="/src/ice/launch.css" />
     <title>Sophy · Posterior analysis</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <section id="sophy-launch" aria-label="Opening Sophy" role="status">
+        <img src="/src/ui/assets/sophy.svg" width="78" height="78" alt="" />
+        <strong>Sophy</strong>
+        <div aria-hidden="true"></div>
+        <a href="./">Reload Sophy</a>
+      </section>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

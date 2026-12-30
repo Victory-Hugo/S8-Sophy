@@ -28,7 +28,7 @@ import { Inspector } from "./components/Inspector"
 import { Parameters } from "./components/Parameters"
 import { Results } from "./components/Results"
 import { ToolWorkspace, ToolAnalyzer } from "./components/ToolWorkspace"
-import { chooseFiles, useDrop, usePreview, useTheme } from "./lib/hooks"
+import { chooseFiles, useDrop, useLaunch, usePreview, useTheme } from "./lib/hooks"
 import { addFiles, get, retry, stop, update, useApp, useToolView } from "./lib/store"
 import { chainVariables } from "./lib/palette"
 import { action, kind, names } from "./lib/workspace"
@@ -157,6 +157,7 @@ function chrome({ w, inspector, rail, modal, catalog, manual, publication }: Ret
   }
 }
 export function App() {
+  useLaunch()
   const root = useRef<HTMLDivElement>(null)
   const dark = useTheme()
   const appearance = useAppearance()

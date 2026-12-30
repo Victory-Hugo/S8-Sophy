@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { getCurrentWebview } from "@tauri-apps/api/webview"
 import { open } from "@tauri-apps/plugin-dialog"
 import type { ColumnJob, Task } from "./engine"
+import { showMainWindow } from "./engine"
 import { readColumns } from "./columns"
 import {
   addFiles,
@@ -17,6 +18,27 @@ import {
   useApp,
 } from "./store"
 import { action, columnTask, makeTask, needsInterval, tracerTask, type Kind } from "./workspace"
+
+// The dashboard can be used as soon as React commits. Never await the
+// engine, recent files, a remote volume or the end of an animation here.
+export function useLaunch() {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(reveal)
+    })
+    // Some hidden WebViews pause requestAnimationFrame until shown.
+    const fallback = window.setTimeout(reveal, 96)
+    function cancel() {
+      clearTimeout(fallback)
+      cancelAnimationFrame(frame)
+    }
+    function reveal() {
+      cancel()
+      void showMainWindow()?.catch(failure)
+    }
+    return cancel
+  }, [])
+}
 
 export async function chooseFiles(kind?: Kind) {
   if (get().modal) return

@@ -12,6 +12,7 @@ import { preference } from "./ice/Shell"
 
 document.documentElement.lang = locale
 const savedTheme = preference("theme")
+if (preference("motion") === "off") document.getElementById("sophy-launch")?.classList.add("still")
 if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") change({ theme: savedTheme })
 document.documentElement.classList.toggle(
   "dark",
