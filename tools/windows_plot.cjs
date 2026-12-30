@@ -182,6 +182,11 @@ module.exports = async ({ page, dir, review, btn, nav, tab, screenshot, meta, cl
   assert.equal(ref[0].retained, 8827)
   await tab("trace")
   await page.locator("#trace[data-tab=trace][data-ready=true]").waitFor()
+  // Finish the initial layout before deliberately injecting a second
+  // resize. The toolbar is genuinely disabled while the first preview
+  // width is being queried. The press must begin on an enabled button.
+  await screenshot("trace-lanes")
+  await ready()
   const lanes = await exported("lanes", 3, true)
   assert.ok(lanes.includes("frequencies3"))
   await tab("marginal")
