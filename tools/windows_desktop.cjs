@@ -26,7 +26,8 @@ const t0 = Date.now()
 const data = path.join(profile,'webdata')
 // Only the test coordinator supplies a fourth argument. Its sandbox contains
 // a newly generated key and pinned host for one Linux loopback session.
-const real = process.argv[4]==='--real' ? path.resolve(process.argv[5]) : null
+const analysis = process.argv[4]==='--analysis'
+const real = analysis || process.argv[4]==='--real' ? path.resolve(process.argv[5]) : null
 const remote = !real && process.argv[4] ? path.resolve(process.argv[4]) : null
 const sshConfig=path.join(profile,'ssh.config')
 let child, browser, page
@@ -112,7 +113,8 @@ async function run() {
     if(await page.locator('#detail').getAttribute('aria-expanded')==='false')await page.locator('#detail').click()
   }
   if(real){
-    await require('./windows_review.cjs')({page,dir:real,review,btn,nav,tab,screenshot,meta,cli,detail})
+    const test = analysis ? require('./windows_analysis.cjs') : require('./windows_review.cjs')
+    await test({page,dir:real,review,btn,nav,tab,screenshot,meta,cli,detail})
     meta.status='PASS'
     return
   }
@@ -346,7 +348,7 @@ async function cleanup() {
 
 run().catch(async e=>{
   process.exitCode=1
-  console.error(e.name, String(e.message).split('\n')[0].slice(0,140), e.stack?.match(/windows_(?:desktop|review)[.]cjs:[0-9]+:[0-9]+/)?.[0])
+  console.error(e.name, String(e.message).split('\n')[0].slice(0,140), e.stack?.match(/windows_(?:desktop|review|analysis)[.]cjs:[0-9]+:[0-9]+/)?.[0])
   if(page)console.error('Windows stage',await page.evaluate(()=>[document.querySelector('nav [aria-current]')?.getAttribute('aria-label'),document.querySelector('[role=dialog]')?.querySelector('h2')?.textContent,[...document.querySelectorAll('button')].filter(b=>!b.disabled).length]).catch(()=>null))
   if (page) await screenshot('failure').catch(()=>{})
 }).finally(cleanup)

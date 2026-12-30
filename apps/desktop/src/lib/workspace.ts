@@ -7,6 +7,7 @@ export const screens = [
   "Distributions",
   "Diagnostics",
   "Demography",
+  "Temporal",
   "Trees",
   "Combine",
   "Monitor",
@@ -100,6 +101,7 @@ export function action(w: Workspace): Action {
     case "Monitor":
       return "monitor"
     case "Demography":
+    case "Temporal":
       return "demography"
     case "Traces":
     case "Diagnostics":

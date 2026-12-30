@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview"
 import { open } from "@tauri-apps/plugin-dialog"
 import type { ColumnJob, Task } from "./engine"
 import { showMainWindow } from "./engine"
+import { emptyTemporal } from "./analysis"
 import { readColumns } from "./columns"
 import {
   addFiles,
@@ -34,7 +35,36 @@ export function useLaunch() {
     }
     function reveal() {
       cancel()
-      void showMainWindow()?.catch(failure)
+      const intro = document.getElementById("sophy-launch")
+      const shown = showMainWindow()
+      void shown?.catch(failure)
+      if (!intro) return
+      intro.setAttribute("inert", "")
+      if (
+        !shown ||
+        intro.classList.contains("still") ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        intro.remove()
+        return
+      }
+      // WebView2 can spend a few hundred ms creating the first visible
+      // surface. Advance only on delivered frames so that time cannot
+      // consume the entire transition before the first frame is seen.
+      const mark = intro.querySelector("img")
+      let previous = 0
+      let elapsed = 0
+      function fade(now: number) {
+        if (!intro?.isConnected) return
+        if (previous) elapsed += Math.min(now - previous, 34)
+        previous = now
+        if (elapsed >= 250) return intro.remove()
+        const progress = elapsed / 250
+        intro.style.opacity = String(1 - progress)
+        if (mark) mark.style.scale = String(1 + 0.18 * progress)
+        frame = requestAnimationFrame(fade)
+      }
+      frame = requestAnimationFrame(fade)
     }
     return cancel
   }, [])
@@ -112,6 +142,7 @@ export function usePreview() {
   const ready =
     task &&
     !needsInterval(w) &&
+    !emptyTemporal(w) &&
     !["Dashboard", "Settings"].includes(w.screen) &&
     (task.inputs.length || task.options.services === "true") &&
     (action(w) !== "trace" || w.selected.length) &&

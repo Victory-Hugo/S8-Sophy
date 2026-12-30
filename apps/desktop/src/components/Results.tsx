@@ -269,6 +269,7 @@ export function Results({ dark }: { dark: boolean }) {
       case "Combine":
         return <MergeReport report={first} />
       case "Demography":
+      case "Temporal":
         return <History data={data} {...args} />
       case "Trees":
         return w.treeAction === "treetrace" ? (
@@ -286,6 +287,7 @@ export function Results({ dark }: { dark: boolean }) {
     (Array.isArray(first?.preview) ||
       w.screen === "Monitor" ||
       w.screen === "Demography" ||
+      w.screen === "Temporal" ||
       first?.distance_trace ||
       first?.metric)
   return (

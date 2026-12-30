@@ -48,6 +48,8 @@ import { isRow, rows } from "../lib/engine"
 import { chooseFiles } from "../lib/hooks"
 import { change, get, retry, update, useApp, type Modal } from "../lib/store"
 import { t } from "../lib/i18n"
+import { emptyTemporal } from "../lib/analysis"
+import { AnalysisMenu } from "./AnalysisMenu"
 import type { SophyPanelController } from "../ui/panels.js"
 import "../ui/panels.js"
 import "./ToolNavigation.css"
@@ -62,6 +64,7 @@ export const icons: Record<Screen, LucideIcon> = {
   Distributions: AreaChart,
   Diagnostics: ChartNoAxesCombined,
   Demography: Waypoints,
+  Temporal: Waypoints,
   Settings: SlidersHorizontal,
 }
 const tools = ["Combine", "Traces", "Trees", "Estimates", "Monitor", "Demography"] as const
@@ -74,6 +77,7 @@ export const toolNames: Record<Screen, string> = {
   Estimates: "LogAnalyzer",
   Monitor: "Live Monitor",
   Demography: t("Demography"),
+  Temporal: t("Temporal"),
   Settings: t("Settings"),
   Distributions: "Tracer · Distributions",
   Diagnostics: "Tracer · Diagnostics",
@@ -111,7 +115,8 @@ export function navigate(screen: Screen) {
 }
 export const Navigation = memo(function Navigation() {
   const current = useApp((s) => s.w.screen)
-  const active = current === "Diagnostics" || current === "Distributions" ? "Traces" : current
+  const active =
+    current === "Diagnostics" || current === "Distributions" || current === "Temporal" ? "Traces" : current
   const [expanded, setExpanded] = useState(() => preference("tool-names") === "on")
   const Toggle = expanded ? PanelLeftClose : PanelLeftOpen
   const label = expanded ? "Collapse sidebar" : "Expand sidebar"
@@ -250,6 +255,7 @@ export function toolbarState({
     !error &&
     !reading &&
     !needsInterval(w) &&
+    !emptyTemporal(w) &&
     (w[kind(w)].some((s) => s.enabled) || w.options[action(w)]?.services === "true") &&
     (action(w) !== "trace" || w.selected.length > 0) &&
     !(action(w) === "annotate" && w.options.annotate?.topology === "target" && !w.options.annotate.target) &&
@@ -358,6 +364,9 @@ export const Toolbar = memo(function Toolbar({ reset, appearance }: TopProps) {
           )}
           <ChevronDown className="sp-icon" />
         </button>
+        {["Traces", "Distributions", "Diagnostics", "Demography", "Temporal"].includes(screen) && (
+          <AnalysisMenu onOpen={() => setMenu(null)} />
+        )}
         {host && (
           <span className="sp-pill sp-ellipsis" title={host}>
             SSH

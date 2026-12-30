@@ -7,6 +7,7 @@ const english = {
   Distributions: "Distributions",
   Diagnostics: "Diagnostics",
   Demography: "Demography",
+  Temporal: "Temporal Analysis",
   Trees: "Trees",
   Combine: "Combine",
   Monitor: "Monitor",

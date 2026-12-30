@@ -27,7 +27,7 @@ import {
 } from "@/lib/history"
 import type { Options } from "@/lib/engine"
 
-function ColumnPicker({ active, choose }: { active: string; choose: (name: string) => void }) {
+export function ColumnPicker({ active, choose }: { active: string; choose: (name: string) => void }) {
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
   const query = useColumns(search, offset, false)
@@ -181,7 +181,12 @@ export function ModelDialog() {
         )}
         <DialogFooter>
           <label className="row mr-auto">
-            <input type="checkbox" checked={temporal} onChange={(e) => setTemporal(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={temporal}
+              disabled={w.screen === "Temporal"}
+              onChange={(e) => setTemporal(e.target.checked)}
+            />
             Temporal overlay on a shared time grid
           </label>
           <Button variant="outline" onClick={close}>

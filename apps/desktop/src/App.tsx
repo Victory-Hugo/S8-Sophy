@@ -10,6 +10,8 @@ import { Home } from "./ice/Home"
 import { Inspection } from "./ice/Inspection"
 import { Guide } from "./components/Guide"
 import { ModelDialog } from "./components/Models"
+import { AnalysisDialogs, TemporalActions, TemporalStart } from "./components/AnalysisDialogs"
+import { emptyTemporal, temporalTitle } from "./lib/analysis"
 import { t } from "./lib/i18n"
 import { Button } from "./components/ui/button"
 import { Preferences, ProjectDialog } from "./components/Projects"
@@ -154,6 +156,8 @@ function chrome({ w, inspector, rail, modal, catalog, manual, publication }: Ret
     manual,
     publication,
     firstLog: w.logs.find((s) => s.enabled)?.path,
+    timeTitle: w.screen === "Temporal" ? temporalTitle(w) : "",
+    noCurves: emptyTemporal(w),
   }
 }
 export function App() {
@@ -163,8 +167,21 @@ export function App() {
   const appearance = useAppearance()
   useControlFeedback(appearance.motion)
   const over = useDrop()
-  const { screen, theme, loaded, hasParams, inspector, rail, modal, catalog, manual, publication, firstLog } =
-    useApp(useShallow(chrome))
+  const {
+    screen,
+    theme,
+    loaded,
+    hasParams,
+    inspector,
+    rail,
+    modal,
+    catalog,
+    manual,
+    publication,
+    firstLog,
+    timeTitle,
+    noCurves,
+  } = useApp(useShallow(chrome))
   const w = { screen, theme }
   const scroll = useViewScroll(screen)
   useEffect(() => {
@@ -249,8 +266,11 @@ export function App() {
     ) : (
       <section className="sp-page scientific">
         <div className="sp-page-head">
-          <h1>{t(w.screen)}</h1>
+          <h1 className="sp-ellipsis" title={timeTitle || undefined}>
+            {timeTitle || t(w.screen)}
+          </h1>
           <div className="sp-actions">
+            {screen === "Temporal" && <TemporalActions />}
             {monitor && (
               <button className="sp-btn" onClick={() => setDetails(false)}>
                 Live overview
@@ -278,7 +298,9 @@ export function App() {
               <Parameters key={firstLog} />
             </div>
           )}
-          <div className="work sp-card">{!manual && <Results key={w.screen} dark={dark} />}</div>
+          <div className="work sp-card">
+            {!manual && (noCurves ? <TemporalStart /> : <Results key={w.screen} dark={dark} />)}
+          </div>
           {!overlay && inspector && (
             <div className="sp-card properties">
               <Inspector />
@@ -324,6 +346,7 @@ export function App() {
       <PathDialog />
       {modal === "help" && <Guide />}
       {catalog && modal === "models" && <ModelDialog />}
+      {catalog && modal && <AnalysisDialogs modal={modal} />}
       {catalog && modal === "options" && <OptionDialog />}
       {catalog && modal === "export" && <ExportDialog />}
       {catalog && modal === "command" && <CommandDialog />}

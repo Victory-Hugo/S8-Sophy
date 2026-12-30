@@ -1,5 +1,6 @@
 import { retireWatches, focusWatch } from "./followers"
 import { retireColumnReads } from "./columns"
+import type { AnalysisCommand } from "./analysis"
 import { create } from "zustand"
 import { engine, type Catalog, type Job, type Mode, type Page, type Row, type Task } from "./engine"
 import {
@@ -27,6 +28,9 @@ export type Modal =
   | "new"
   | "connection"
   | "models"
+  | AnalysisCommand
+  | "editTemporal"
+  | "closeTemporal"
   | null
 interface State {
   tools: ToolStates
@@ -168,7 +172,7 @@ export function confirmFiles(entries: { path: string; kind?: Kind }[]) {
   if (modal === "connection" || !entries.some((e) => e.path)) return
   const log = entries.some(({ path, kind }) => path && (kind ?? guessKind(path)) === "logs")
   const stay =
-    ["Combine", "Monitor", "Demography"].includes(current.screen) ||
+    ["Combine", "Monitor", "Demography", "Temporal"].includes(current.screen) ||
     (log && ["Traces", "Estimates", "Distributions", "Diagnostics"].includes(current.screen))
   const screen = stay ? current.screen : log ? "Traces" : "Trees"
   // Home can be reached from any tool. A new import belongs to the target's

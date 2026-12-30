@@ -132,6 +132,7 @@ export function quickSpecs(w: Workspace): string[] {
         ? ["lags", "runtime-seconds", "runtime-source"]
         : ["metric", "diagnostic-step", "runtime-seconds", "runtime-source"]
     case "Demography":
+    case "Temporal":
       return [
         "model",
         "overlay",

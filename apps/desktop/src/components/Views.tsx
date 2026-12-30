@@ -64,12 +64,17 @@ export function ViewSelect() {
   const reading = useApp((s) => s.reading)
   switch (w.screen) {
     case "Demography":
+    case "Temporal":
       return (
         <>
           <Button size="xs" variant="outline" onClick={() => update({ modal: "models" })}>
             <Waypoints /> Choose models
           </Button>
-          <strong className="truncate">{w.options.demography?.model || "constant"}</strong>
+          <strong className="truncate">
+            {w.screen === "Temporal"
+              ? w.options.demography?.overlay?.split(",").join(" · ")
+              : w.options.demography?.model || "constant"}
+          </strong>
         </>
       )
     case "Trees":
