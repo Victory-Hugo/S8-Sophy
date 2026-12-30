@@ -15,8 +15,9 @@ import { DialogError, PathField } from "./Options"
 import { isRow, type Task } from "@/lib/engine"
 import { chooseOutput, exportPaths, initialFormat, selectedOutputs } from "@/lib/exportPaths"
 import { outputSpecs, title } from "@/lib/options"
-import { get, retry, run, stop, update, useApp } from "@/lib/store"
+import { get, retry, run, showPreview, stop, update, useApp } from "@/lib/store"
 import { useTask } from "@/lib/hooks"
+import { figureForExport } from "@/lib/figureView"
 
 function close() {
   update({ modal: null })
@@ -25,6 +26,8 @@ function close() {
 export function ExportDialog() {
   const task = useTask()!
   const { catalog, host, pending, job, mode, result, error, w } = useApp()
+  const [view] = useState(() => figureForExport(w, task, get().publication))
+  const [source] = useState(() => ({ key: get().previewKey, stable: get().snapshotKey }))
   const [frame] = useState(() =>
     mode === "watch" && job && isRow(result?.data) && typeof result.data.generation === "number"
       ? { id: job.id, generation: result.data.generation }
@@ -49,9 +52,12 @@ export function ExportDialog() {
     chooseOutput({ checked: {}, edits: {} }, "primary", initialOutput || current),
   )
   const { output, paths } = selectedOutputs(defaults, choices)
+  const figure = !!(paths.svg || paths.pdf)
   const progress = job?.progress
   const invalid =
-    ((current || pinned != null) && started) || (!output && (current || Object.keys(paths).length === 0))
+    (figure && view.empty) ||
+    ((current || pinned != null) && started) ||
+    (!output && (current || Object.keys(paths).length === 0))
   function outputField(name: string, label: string, help?: string) {
     function choose(value: string | boolean) {
       setChoices((state) => chooseOutput(state, name, value))
@@ -78,19 +84,32 @@ export function ExportDialog() {
     )
   }
   function submit() {
-    const tx: Task = { ...task, format, output: output || null, options: { ...task.options, ...paths } }
+    const extras = figure ? { ...view.options, ...paths } : paths
+    const tx: Task = { ...task, format, output: output || null, options: { ...task.options, ...extras } }
     if (combine && preview) tx.options.preview = "true"
     if (monitor && !current && tx.options.snapshots) tx.options.follow = "true"
     setStarted(true)
     if (current) {
       run(tx, "export", { ...frame, output })
-    } else if (pinned != null) run(tx, "export", { id: pinned, extras: paths })
+    } else if (pinned != null) run(tx, "export", { id: pinned, extras })
     else run(tx, "export")
   }
   function finish() {
     if (exporting) return
     close()
-    if (started && (pinned != null || monitor || !get().result || (get().result?.pages ?? 0) > 1)) retry()
+    if (!started) return
+    // Export jobs have status "written", not a readable page. Restore the
+    // cached display so another export or style edit can start immediately.
+    if (
+      pinned == null &&
+      !monitor &&
+      source.key &&
+      source.stable &&
+      get().result?.pages === 1 &&
+      showPreview(source.key, source.stable)
+    ) {
+      if (written) update({ notice: "Export complete" })
+    } else retry()
   }
   return (
     <Dialog
@@ -128,6 +147,12 @@ export function ExportDialog() {
         ) : (
           <div className="output-list">
             <p className="hint">{hint} Only checked files are written. Editing a path checks it.</p>
+            {figure && view.empty && (
+              <p role="alert">Show at least one series in the legend to export a figure.</p>
+            )}
+            {figure && view.options["plot-layout"] === "parameter" && (
+              <p className="hint">Separate scales · one square plot per parameter.</p>
+            )}
             {pinned != null && (
               <p className="hint">
                 {started

@@ -134,7 +134,8 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
     "Bind cutoff":"skygrid.cutOff",
     "Bind root-height":"rootHeight",
     "Maximum time from root height":"upper",
-    "Number of bins":"100","Time direction":"","Age of youngest tip":"0.0"
+    "Reconstruction method":"tracer","Time grid":"SkyGrid knots from log",
+    "Time direction":"","Age of youngest tip":"0.0"
   }
   for(const theme of ["dark","light"]) {
     await fields("Appearance").selectOption(theme)
@@ -147,7 +148,10 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
     if(theme==="dark") await btn("Cancel")
   }
   await btn("Reconstruct")
-  const [result]=await verify("real_skygrid_default",real,["skygrid"],["--model","skygrid"])
+  const [result]=await verify("real_skygrid_default",real,["skygrid"],["--compat","tracer","--model","skygrid"])
+  assert.equal(result.compat,"tracer")
+  assert.equal(result.preview[0].axis.log,true)
+  assert.ok(await fields("Solid interval").isChecked())
   assert.equal(result.grid.max_height,result.root.hpd95[1])
   assert.notEqual(result.grid.max_height,result.root.median)
   assert.equal(result.grid.bins,100)
@@ -155,6 +159,16 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
   await screenshot("skygrid-default-result")
   await choose("skygrid")
   await waitHints()
+  await fields("Reconstruction method").selectOption("sophy")
+  assert.equal(await fields("Number of bins").inputValue(),"100")
+  await btn("Reconstruct")
+  const [native]=await verify("real_skygrid_equal_bins",real,["skygrid"],["--model","skygrid"])
+  assert.equal(native.points.length,100)
+  assert.ok(await fields("95% interval").isChecked())
+  assert.equal(native.grid.max_height,native.root.hpd95[1])
+  await choose("skygrid")
+  await waitHints()
+  assert.equal(await fields("Reconstruction method").inputValue(),"sophy")
   await manual.check()
   assert.ok(await min.isEnabled() && await max.isEnabled() && await reconstruct.isDisabled())
   await min.fill("0")

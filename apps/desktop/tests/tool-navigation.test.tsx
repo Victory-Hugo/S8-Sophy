@@ -66,5 +66,9 @@ describe("Tool navigation", () => {
     }
     expect(toolbarState({ ...finished, w: { ...w, tracerTab: "joint", selected: ["a"] } }).ready).toBe(false)
     expect(toolbarState({ ...finished, w: { ...w, tracerTab: "joint" } }).ready).toBe(true)
+    const history = { ...finished, w: { ...w, screen: "Demography" as const } }
+    expect(toolbarState(history).ready).toBe(true)
+    expect(toolbarState({ ...history, pending: true }).ready).toBe(false)
+    expect(toolbarState({ ...history, result: undefined }).ready).toBe(false)
   })
 })

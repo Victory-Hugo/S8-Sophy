@@ -1,6 +1,14 @@
 import { rows, type Row } from "./engine"
 
 import type { Paint } from "./palette"
+export type HistoryAxis = {
+  x: [number, number]
+  y: [number, number]
+  log: boolean
+  positive: boolean
+  band_alpha: number
+}
+export type BandPoint = [time: number, lower: number, upper: number]
 export interface Series {
   paint?: Paint
   name: string
@@ -15,6 +23,12 @@ export interface Series {
   traceIndex?: number
   chainContrast?: boolean
   unit?: string
+  history?: HistoryAxis
+  guides?: [number, string][]
+  band?: BandPoint[][]
+  showInterval?: boolean
+  hpd?: boolean
+  center?: string
 }
 export function layers(data: Row[], by?: string, mark = "line"): Series[] {
   const row = data[0]

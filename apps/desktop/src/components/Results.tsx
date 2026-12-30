@@ -236,7 +236,8 @@ export function Results({ dark }: { dark: boolean }) {
   const [reset, setReset] = useState(0)
   const data = useMemo(() => rows(result?.data), [result])
   const first = data[0]
-  const args = { dark, id: String(job?.id) + "/" + page, reset }
+  const received = useApp((s) => s.received)
+  const args = { dark, id: String(received) + "/" + page, reset }
   const original = (
     <pre className="source-code">{result?.text ?? (raw ? JSON.stringify(result?.data, null, 2) : "")}</pre>
   )

@@ -509,6 +509,9 @@ footer {
   border-top: 1px solid var(--edge);
   font-size: 12px;
 }
+.metrics > label.row {
+  white-space: nowrap;
+}
 .metrics b {
   color: var(--ink);
   margin-left: 4px;

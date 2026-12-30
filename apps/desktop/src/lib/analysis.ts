@@ -74,14 +74,25 @@ export function sourceOptions(w: Workspace) {
   return result
 }
 
-export function historyTarget(w: Workspace, options: Options, newTitle?: string): Partial<Workspace> {
+export function skygridMethod(w: Workspace) {
+  // Editing an existing curve must not change the project's statistical profile.
+  return w.screen === "Demography" && w.options.demography?.model === "skygrid" && w.compat !== "tracer"
+    ? "sophy"
+    : "tracer"
+}
+export function historyTarget(
+  w: Workspace,
+  options: Options,
+  newTitle?: string,
+  method?: "sophy" | "tracer",
+): Partial<Workspace> {
   const temporal = options.model === "temporal"
   const layout = newTitle == null ? {} : { toolLayout: { "Temporal.title": newTitle } }
   return {
     screen: temporal ? "Temporal" : "Demography",
     logs: w.logs,
     trees: w.trees,
-    compat: w.compat === "tracer" ? "tracer" : "sophy",
+    compat: method ?? (w.compat === "tracer" ? "tracer" : "sophy"),
     burnin: w.burnin,
     format: w.format,
     thin: w.thin,

@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog"
 import type { ColumnJob, Task } from "./engine"
 import { showMainWindow } from "./engine"
 import { emptyTemporal } from "./analysis"
+import { figureDefaults } from "./figureView"
 import { readColumns } from "./columns"
 import {
   addFiles,
@@ -125,7 +126,10 @@ export function useTask() {
   return useMemo(() => {
     if (!catalog) return
     const task = makeTask(w, catalog)
-    return w.screen === "Traces" ? tracerTask(w, task, plotWidth, publication) : task
+    if (w.screen !== "Traces") return task
+    const active = tracerTask(w, task, plotWidth, publication)
+    if (publication) Object.assign(active.options, figureDefaults(w, active))
+    return active
   }, [w, catalog, plotWidth, publication])
 }
 export function usePreview() {

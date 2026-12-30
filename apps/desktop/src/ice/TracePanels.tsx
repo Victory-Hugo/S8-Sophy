@@ -5,6 +5,7 @@ import { CustomChart, LineChart, ScatterChart, type CustomSeriesOption } from "e
 import { CanvasRenderer } from "echarts/renderers"
 import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components"
 import { change, setOption, useApp } from "@/lib/store"
+import { plottedLayers, registerFigure, visibleRanges } from "@/lib/figureView"
 import { palette, figureStyle, lineType } from "@/lib/palette"
 import { extent, valueAxis } from "./traceAxis"
 import { TraceName } from "./TraceGrid"
@@ -577,6 +578,30 @@ export function TracePanels({
   const split = canSplit && separate
   const current = visible[matrixLayer] ?? first
   const canvasLayers = useMemo(() => (bubble ? [current] : visible), [bubble, current, visible])
+  useLayoutEffect(() => {
+    if (!first) return
+    const key = joint ? "joint" : "marginal"
+    return registerFigure(key, () => {
+      const lines = matrix ? [current] : canvasLayers
+      const window = intervals || matrix ? undefined : chartWindows.get(key)
+      const panes = lines.map((layer, i) => ({
+        index: layer.plotIndex ?? i + 1,
+        caption: layer.caption,
+        pane: split ? layer.column : "",
+      }))
+      const numeric = !intervals && !matrix && !frequencies && !bubble
+      const count = new Set(panes.map((l) => l.pane)).size
+      const view = plottedLayers(
+        panes,
+        window?.selected,
+        numeric ? visibleRanges(chart.current, count) : undefined,
+        numeric ? visibleRanges(chart.current, count, "yAxis") : undefined,
+      )
+      if (!joint) view.options["plot-layout"] = split ? "parameter" : "overlay"
+      if (matrix || intervals) view.options.legend = "none"
+      return view
+    })
+  }, [joint, first, current, canvasLayers, matrix, intervals, split, frequencies, bubble])
   return (
     <article className="sp-card sp-chart tracer-panel" data-panel={first?.kind}>
       <div className="sp-row sp-between sp-chart-head">

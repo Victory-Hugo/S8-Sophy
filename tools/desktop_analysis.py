@@ -59,7 +59,8 @@ def exercise(app, root, cli, record):
     defaults = {
         'Bind skygrid-populations': 'skygrid.logPopSize', 'Bind cutoff': 'skygrid.cutOff',
         'Bind root-height': 'rootHeight', 'Maximum time from root height': 'upper',
-        'Number of bins': '100', 'Time direction': '', 'Age of youngest tip': '0.0',
+        'Reconstruction method': 'tracer', 'Time grid': 'SkyGrid knots from log',
+        'Time direction': '', 'Age of youngest tip': '0.0',
     }
     for key, value in defaults.items():
         assert app.eval('document.querySelector(arguments[0]).value', f'[aria-label="{key}"]') == value, key
@@ -77,10 +78,11 @@ def exercise(app, root, cli, record):
     app.wait('document.querySelector(".source-code")')
     actual, = json.loads(app.eval('document.querySelector(".source-code").textContent'))
     expected, = json.loads(sp.check_output([str(cli), 'demography', '--model', 'skygrid',
-        '--burnin-percent', '10', '--max-height', 'upper', str(log)]))
+        '--compat', 'tracer', '--burnin-percent', '10', '--max-height', 'upper', str(log)]))
     for key in ('grid', 'root', 'mapping', 'points', 'retained', 'removed'):
         assert actual[key] == expected[key], key
     assert actual['grid']['max_height'] == actual['root']['hpd95'][1] != actual['root']['median']
+    assert actual['compat'] == 'tracer' and actual['preview'][0]['axis']['log']
     record.update(skygrid_defaults=defaults, skygrid_upper_matches_cli=True,
                   skygrid_points=len(actual['points']))
     app.click('button[aria-label="Inspect original result"]')

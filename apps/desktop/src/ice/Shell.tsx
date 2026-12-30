@@ -248,6 +248,8 @@ export function toolbarState({
 }: ReturnType<typeof get>) {
   const live = w.screen === "Monitor" && w.follow
   const trace = w.screen === "Traces" && !publication
+  const history = action(w) === "demography" && !publication
+  const displayed = !pending && job?.status === "ready" && !!result
   const estimates = trace && (w.tracerTab ?? "estimates") === "estimates" && w.selected.length > 1
   const ready =
     !!catalog &&
@@ -260,7 +262,8 @@ export function toolbarState({
     (action(w) !== "trace" || w.selected.length > 0) &&
     !(action(w) === "annotate" && w.options.annotate?.topology === "target" && !w.options.annotate.target) &&
     (!trace || w.tracerTab !== "joint" || w.selected.length > 1) &&
-    (!trace || estimates || (!pending && job?.status === "ready" && !!result)) &&
+    (!trace || estimates || displayed) &&
+    (!history || displayed) &&
     (!live ||
       (mode === "watch" && available(result?.data) && !!job && ["ready", "watching"].includes(job.status)))
   const project = w.name === "Untitled project" && !w.logs.length && !w.trees.length ? "Workspace" : w.name
@@ -425,6 +428,7 @@ export const Toolbar = memo(function Toolbar({ reset, appearance }: TopProps) {
           <button
             className="sp-btn"
             disabled={!ready}
+            data-export-launcher
             aria-label={t("export")}
             title={ready ? "Export results" : "Wait for a complete result"}
             onClick={() => (pinned ? showWatchExport(pinned.channel) : show("export"))}

@@ -10,6 +10,7 @@ import {
   historyTarget,
   modelFor,
   modelNames,
+  skygridMethod,
   sourceOptions,
   temporalTitle,
   withGrid,
@@ -95,10 +96,10 @@ function Frame({
   )
 }
 
-function sourceCaption(w: Workspace) {
+function sourceCaption(w: Workspace, method = w.compat) {
   const logs = w.logs.filter((s) => s.enabled)
   const files = logs.length === 1 ? fileName(logs[0].path) : logs.length + " chains · separate curves"
-  const profile = w.compat === "tracer" ? "Tracer 1.7.2" : "Sophy"
+  const profile = method === "tracer" ? "Tracer 1.7.2" : "Sophy"
   return [files, profile, sourceOptions(w).filter && "Filtered posterior"].filter(Boolean).join(" · ")
 }
 
@@ -108,12 +109,14 @@ function GridEditor({
   required = false,
   manual,
   setManual,
+  knots = false,
 }: {
   grid: GridFields
   set: (next: GridFields) => void
   required?: boolean
   manual?: boolean
   setManual?: (manual: boolean) => void
+  knots?: boolean
 }) {
   function entry(key: keyof GridFields, name: string, placeholder: string) {
     const disabled = manual === false && (key === "min" || key === "max")
@@ -132,17 +135,24 @@ function GridEditor({
   }
   return (
     <div className="time-grid-editor">
-      <label className="stack">
-        Number of bins
-        <Input
-          aria-label="Number of bins"
-          type="number"
-          value={grid.bins}
-          min={2}
-          max={2000}
-          onChange={(e) => set({ ...grid, bins: e.target.value })}
-        />
-      </label>
+      {knots ? (
+        <label className="stack">
+          Time grid
+          <Input aria-label="Time grid" readOnly value="SkyGrid knots from log" />
+        </label>
+      ) : (
+        <label className="stack">
+          Number of bins
+          <Input
+            aria-label="Number of bins"
+            type="number"
+            value={grid.bins}
+            min={2}
+            max={2000}
+            onChange={(e) => set({ ...grid, bins: e.target.value })}
+          />
+        </label>
+      )}
       <label className="stack">
         Time direction
         <select
@@ -251,6 +261,8 @@ function ReconstructionDialog({
   const catalog = useApp((s) => s.catalog)!
   const append = addsCurve(command)
   const skygrid = command === "skygrid"
+  const [method, setMethod] = useState<"sophy" | "tracer">(() => skygridMethod(w))
+  const knots = skygrid && method === "tracer"
   const demographic = command === "demographic" || command === "appendDemographic"
   const previous =
     managed ?? (append || w.screen === "Demography" ? w.options.demography : undefined) ?? sourceOptions(w)
@@ -272,7 +284,7 @@ function ReconstructionDialog({
   )
   const [grid, setGrid] = useState(() => gridFields(draft, skygrid))
   const [manual, setManual] = useState(() => !!draft["time-range"])
-  const axis = activeGrid(grid, skygrid ? manual : undefined)
+  const axis = activeGrid(knots ? { ...grid, bins: "100" } : grid, skygrid ? manual : undefined)
   // Hints describe the first header. Leave automatic values out of the
   // request so Rust can bind each chain independently, even across aliases.
   const [hints, setHints] = useState<Options>({})
@@ -314,7 +326,9 @@ function ReconstructionDialog({
     const options = append
       ? applyLayer(previous, draft, model, editIndex)
       : modelOptions(withGrid(draft, axis), [model], false).options
-    change(historyTarget(w, options))
+    if (knots) delete options.bins
+    if (skygrid && previous.model !== "skygrid") options["solid-interval"] = "true"
+    change(historyTarget(w, options, undefined, skygrid ? method : undefined))
     update({ modal: null, publication: false, error: "" })
   }
   function option(key: string) {
@@ -326,7 +340,7 @@ function ReconstructionDialog({
       className="model-modal analysis-dialog"
       heading={layer ? "Edit " + layerName(layer.model) : analysisLabels[command]}
       description={
-        sourceCaption(w) +
+        sourceCaption(w, skygrid ? method : w.compat) +
         (append ? " · " + temporalTitle(w) : skygrid ? " · Only use logs from a SkyGrid model." : "")
       }
       submit={append ? (layer ? "Update curve" : "Add curve") : "Reconstruct"}
@@ -335,6 +349,19 @@ function ReconstructionDialog({
     >
       <div className="model-editor reconstruction-editor">
         <div className="model-fields" data-skygrid={skygrid}>
+          {skygrid && (
+            <label className="stack">
+              Reconstruction method
+              <select
+                aria-label="Reconstruction method"
+                value={method}
+                onChange={(e) => setMethod(e.target.value === "tracer" ? "tracer" : "sophy")}
+              >
+                <option value="tracer">Tracer 1.7.2 · grid knots, log-scale summaries</option>
+                <option value="sophy">Sophy · equal bins, population-scale summaries</option>
+              </select>
+            </label>
+          )}
           {demographic && (
             <label className="stack">
               Demographic model
@@ -443,6 +470,7 @@ function ReconstructionDialog({
               <GridEditor
                 grid={grid}
                 set={setGrid}
+                knots={knots}
                 manual={skygrid ? manual : undefined}
                 setManual={skygrid ? setManual : undefined}
               />

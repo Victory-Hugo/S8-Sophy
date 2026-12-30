@@ -109,6 +109,7 @@ export function ModelDialog() {
     setDraft((prev) => (direct.includes(key) ? setField(prev, key, value) : bindRole(prev, key, value)))
   }
   function apply() {
+    if (options.model === "skygrid" && draft.model !== "skygrid") options["solid-interval"] = "true"
     change({ options: { ...w.options, demography: options } })
     close()
   }

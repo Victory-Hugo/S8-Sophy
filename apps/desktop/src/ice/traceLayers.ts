@@ -2,6 +2,7 @@ import { isRow, rows } from "@/lib/engine"
 
 import type { Paint } from "@/lib/palette"
 export interface Layer {
+  plotIndex?: number
   paint?: Paint
   cells?: [string, string][]
   kind: string
@@ -36,6 +37,7 @@ export function panelLayers(data: unknown, slots: number[]) {
     const caption = [prefix, source.column, source.group].filter((v) => v != null && v !== "").join(" · ")
     layers.push({
       ...source,
+      plotIndex: i + 1,
       chain,
       caption,
       samples: points.points,

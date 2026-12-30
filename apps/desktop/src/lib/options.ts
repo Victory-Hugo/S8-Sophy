@@ -54,6 +54,7 @@ export const choices: Record<string, string[]> = {
   pairing: ["strict", "intersect"],
   change: ["stepwise", "linear", "exponential"],
   center: ["mean", "median"],
+  "population-scale": ["log", "linear"],
   metric: ["ess", "rhat", "rhat_rank", "rhat_folded", "ess_bulk", "ess_tail", "ess_mean", "mcse_mean"],
   style: ["line", "points", "cross"],
   "group-by": ["trace", "file", "both"],
@@ -65,7 +66,7 @@ export const choices: Record<string, string[]> = {
 }
 
 const history = new Set(
-  "model overlay map root-height max-height age-of-youngest direction time-range bins trees pairing populations skyline-populations skyride-populations skygrid-populations groups cutoff change growth-rate density-column absolute-dates center solid-interval".split(
+  "model overlay map root-height max-height age-of-youngest direction time-range bins trees pairing populations skyline-populations skyride-populations skygrid-populations groups cutoff change growth-rate density-column absolute-dates center solid-interval hide-interval population-scale".split(
     " ",
   ),
 )
@@ -107,6 +108,10 @@ export function inputSpecs(catalog: Catalog, a: Action) {
         "pool-marginals",
         "plot-slots",
         "plot-columns",
+        "plot-layout",
+        "plot-layers",
+        "plot-x-ranges",
+        "plot-y-ranges",
       ].includes(s.name) &&
       !catalog.outputs.includes(s.name) &&
       !(

@@ -554,7 +554,15 @@ export const TracePlot = memo(function TracePlot({
   }, [!!width, !!height, overlay, scrollKey, element])
   useEffect(() => {
     if (!measure || width <= 0 || height <= 0) return
-    const timer = setTimeout(() => measure(budget), 35)
+    // A width-only refresh replaces the pinned Rust job. Starting it
+    // between pointerdown and click would disable the button mid-press.
+    // Opening Export removes the callback and cancels this timer. A drag
+    // off the button instead resumes normal measurement after release.
+    const resize = () => {
+      if (document.querySelector("[data-export-launcher]:active")) timer = setTimeout(resize, 35)
+      else measure(budget)
+    }
+    let timer = setTimeout(resize, 35)
     return () => clearTimeout(timer)
   }, [width > 0, height > 0, budget, measure])
   return (
