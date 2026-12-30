@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
-<rect x="1" y="1" width="62" height="62" rx="12" fill="#0d5459"/>
-<path d="M10 33h9M19 33V20h15m-15 13v12h14m0-8v16h13M33 37h13M34 12v16h12M34 12h12" stroke-width="3.2" stroke="#eefefa" stroke-linecap="round" fill="none"/>
-<g fill="#6ee6cf"><circle cx="49" cy="12" r="3.9"/><circle cx="49" cy="28" r="3.9"/></g>
-<g fill="#ffd176"><circle cx="49" cy="37" r="3.9"/><circle cx="49" cy="53" r="3.9"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 72 72">
+  <title>Sophy</title>
+  <rect width="72" height="72" rx="9" fill="#04141a"/>
+  <!-- The branch in ui/assets/sophy.svg, using the dark theme brand color. -->
+  <path transform="translate(11.7 13.1) scale(1.23)"
+        d="M3 35 34 4M10 28V14L18 6M18 20V13M10 28H24L35 17M18 20H25M26 12H34M17 35H27L35 27"
+        fill="none" stroke="#87e2dd" stroke-width="3.15" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

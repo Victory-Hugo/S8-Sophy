@@ -17,6 +17,17 @@ npm run tauri -- dev
 
 The Tauri development command starts Vite on `127.0.0.1:1420`. The frontend expects the Tauri RPC bridge and native dialog plugin. To build a release executable without an installer, run `npm run tauri -- build --no-bundle`. Packaged builds load the compiled `dist` assets locally.
 
+## Application icon
+
+`src-tauri/icons/icon.svg` uses the branch geometry from the supplied `src/ui/assets/sophy.svg` on a dark tile. Generate platform assets in a build directory so the mobile variants stay out of the desktop project.
+
+```sh
+npm run tauri -- icon src-tauri/icons/icon.svg --output src-tauri/target/app-icons
+cp src-tauri/target/app-icons/icon.{png,ico,icns} src-tauri/icons/
+```
+
+After rebuilding both desktop executables, run `python3 -B tools/desktop_icons.py` from the repository root with Pillow installed. This checks the six Windows resource sizes against the EXE, the RGBA data in the Linux binary and the macOS icon file. It does not launch a macOS app.
+
 ## Additional interaction tests
 
 Build the Sophy CLI first. The following example uses the binary in the repository's `bin` directory. Set `CHROMIUM` to a compatible local Chromium executable if the browser expected by Playwright is unavailable.

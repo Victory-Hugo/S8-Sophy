@@ -457,7 +457,7 @@ def assets(inv, toolchain):
     # The project license is supplied separately. First-party paths are
     # inventoried, not relabelled as third-party code.
     inv.local["LICENSE"] = {"sha256": sha((ROOT / "LICENSE").read_bytes())}
-    for ext in ("svg", "ico", "png"):
+    for ext in ("svg", "ico", "png", "icns"):
         path = DESKTOP / ("src-tauri/icons/icon." + ext)
         inv.local[rel(path)] = {"sha256": sha(path.read_bytes()), "name": "Sophy application icon",
                                 "source": "project" if ext == "svg" else "apps/desktop/src-tauri/icons/icon.svg"}
