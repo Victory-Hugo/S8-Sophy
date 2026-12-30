@@ -52,16 +52,16 @@ def main():
     assert {16, 24, 32, 48, 64, 256} <= set(sizes)
     del win
     with Image.open(icons / 'icon.png') as png:
-        assert png.size == (512, 512) and png.mode == 'RGBA'
+        assert png.size == (256, 256) and png.mode == 'RGBA'
         assert png.getpixel((0, 0))[3] == 0
-        assert png.getpixel((256, 16)) == (4, 20, 26, 255)
+        assert png.getpixel((128, 8)) == (4, 20, 26, 255)
         assert (135, 226, 221, 255) in {value for _, value in png.getcolors(65536)}
         assert png.tobytes() in args.linux.read_bytes()
     with Image.open(icons / 'icon.icns') as mac:
         assert mac.size == (1024, 1024) and mac.getpixel((0, 0))[3] == 0
         mac_sizes = sorted({w * scale for w, _, scale in mac.info['sizes']})
     print(json.dumps(dict(status='PASS', windows_sha256=sha(args.windows), linux_sha256=sha(args.linux),
-                          windows_embedded=sizes, linux_embedded=512, icns_resource_only=mac_sizes,
+                          windows_embedded=sizes, linux_embedded=256, icns_resource_only=mac_sizes,
                           assets={f.name: sha(f) for f in sorted(icons.glob('icon.*'))}), indent=2))
 
 

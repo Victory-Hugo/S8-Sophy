@@ -23,10 +23,11 @@ The Tauri development command starts Vite on `127.0.0.1:1420`. The frontend expe
 
 ```sh
 npm run tauri -- icon src-tauri/icons/icon.svg --output src-tauri/target/app-icons
-cp src-tauri/target/app-icons/icon.{png,ico,icns} src-tauri/icons/
+cp src-tauri/target/app-icons/icon.ico src-tauri/target/app-icons/icon.icns src-tauri/icons/
+cp src-tauri/target/app-icons/128x128@2x.png src-tauri/icons/icon.png
 ```
 
-After rebuilding both desktop executables, run `python3 -B tools/desktop_icons.py` from the repository root with Pillow installed. This checks the six Windows resource sizes against the EXE, the RGBA data in the Linux binary and the macOS icon file. It does not launch a macOS app.
+The 256-pixel PNG fits the GTK 3 X11 window icon property on hosts where the default 512-pixel PNG is omitted. After rebuilding both desktop executables, run `python3 -B tools/desktop_icons.py` from the repository root with Pillow installed. This checks the six Windows resource sizes against the EXE, the RGBA data in the Linux binary and the macOS icon file. It does not launch a macOS app.
 
 ## Additional interaction tests
 
