@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess as sp
 import tempfile
 
@@ -37,6 +38,17 @@ def project(app, path, save):
 
 def exercise(app, root, cli, record):
     app.wait('document.body.textContent.includes("Ready") && !document.querySelector("#sophy-launch")')
+    if shutil.which('xprop'):
+        # GTK may accept a PNG yet omit it from the X11 window property if
+        # it exceeds the server's request limit. Check the actual property.
+        raw = sp.check_output(['xprop', '-name', 'Sophy', '-len', '1048576', '-notype',
+                               '-f', '_NET_WM_ICON', '32c', '_NET_WM_ICON'], text=True)
+        assert raw.startswith('_NET_WM_ICON = '), 'native taskbar icon missing'
+        width, height, *pixels = map(int, raw.split('=', 1)[1].split(','))
+        assert width == height == 256 and len(pixels) == width * height
+        ink, cyan = pixels.count(0xff04141a), pixels.count(0xff87e2dd)
+        assert ink > len(pixels) // 2 and cyan > len(pixels) // 20
+        record['x11_icon'] = dict(size=width, ink=ink, cyan=cyan)
     app.do('/window/rect', dict(width=1260, height=790))
     log, trees, document = root/'history.log', root/'history.trees', root/'temporal.json'
     fixtures(log, trees)
