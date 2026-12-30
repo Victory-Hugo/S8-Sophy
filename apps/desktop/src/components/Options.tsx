@@ -17,6 +17,7 @@ import { change, update, useApp } from "@/lib/store"
 import { action } from "@/lib/workspace"
 import { choices, inputSpecs, quick, roles, setField, title } from "@/lib/options"
 import type { Options, Spec } from "@/lib/engine"
+import { isTemporalControl } from "@/lib/temporal"
 
 interface Control {
   label: string
@@ -206,7 +207,8 @@ export function OptionDialog() {
   const [draft, setDraft] = useState<Options>(w.options[a] ?? {})
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(false)
-  const specs = inputSpecs(catalog, a)
+  const temporal = w.screen === "Temporal"
+  const specs = inputSpecs(catalog, a).filter((s) => !temporal || !isTemporalControl(s.name))
   const search = query.trim().toLowerCase().replace(/^--/, "")
   const matches = specs.filter(
     (s) => (!active || draft[s.name]) && (s.name + " " + s.help).toLowerCase().includes(search),
@@ -223,7 +225,9 @@ export function OptionDialog() {
         <DialogHeader>
           <DialogTitle>{title(a)} options</DialogTitle>
           <DialogDescription>
-            Defaults and limits come from the active Rust engine. Use Export to choose output paths.
+            {temporal
+              ? "Use Time axis and Manage curves for the grid and individual trace bindings."
+              : "Defaults and limits come from the active Rust engine. Use Export to choose output paths."}
           </DialogDescription>
         </DialogHeader>
         <div className="row">
@@ -235,7 +239,7 @@ export function OptionDialog() {
             onChange={(e) => setQuery(e.target.value)}
           />
           <Button size="sm" variant="outline" aria-pressed={active} onClick={() => setActive(!active)}>
-            Active ({Object.keys(draft).length})
+            Active ({specs.filter((s) => draft[s.name]).length})
           </Button>
         </div>
         <div className="options-list">
@@ -260,7 +264,17 @@ export function OptionDialog() {
           {!matches.length && <div className="center hint">No matching options</div>}
         </div>
         <DialogFooter>
-          <Button variant="ghost" className="mr-auto" onClick={() => setDraft({})}>
+          <Button
+            variant="ghost"
+            className="mr-auto"
+            onClick={() =>
+              setDraft(
+                temporal
+                  ? Object.fromEntries(Object.entries(draft).filter(([key]) => isTemporalControl(key)))
+                  : {},
+              )
+            }
+          >
             Reset all
           </Button>
           <Button variant="outline" onClick={close}>

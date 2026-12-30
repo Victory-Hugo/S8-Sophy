@@ -131,8 +131,9 @@ export function quickSpecs(w: Workspace): string[] {
       return w.diagnosticPanel === "acf"
         ? ["lags", "runtime-seconds", "runtime-source"]
         : ["metric", "diagnostic-step", "runtime-seconds", "runtime-source"]
-    case "Demography":
     case "Temporal":
+      return ["center", "root-height", "max-height", "solid-interval"]
+    case "Demography":
       return [
         "model",
         "overlay",

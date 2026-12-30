@@ -1,5 +1,4 @@
 import type { Options } from "./engine"
-import { modelOptions, selectedModels } from "./history"
 import { action, setField, type Workspace } from "./workspace"
 
 // The three groups follow Tracer 1.7.2's AnalysisMenuFactory. These IDs are
@@ -49,7 +48,7 @@ export function modelFor(key: Reconstruction, previous: Options) {
     case "appendSkyline":
       return "skyline"
     case "appendDemographic":
-      return Object.keys(modelNames).find((id) => !selectedModels(previous).includes(id)) ?? "constant"
+      return "constant"
     case "demographic":
       return Object.prototype.hasOwnProperty.call(modelNames, previous.model) ? previous.model : "constant"
     default:
@@ -73,12 +72,6 @@ export function sourceOptions(w: Workspace) {
     if (active?.[key]) result[key] = active[key]
   }
   return result
-}
-
-export function reconstructionOptions(draft: Options, model: string, append: boolean) {
-  const names = append ? selectedModels(draft) : []
-  if (!names.includes(model)) names.push(model)
-  return modelOptions(draft, names, append).options
 }
 
 export function historyTarget(w: Workspace, options: Options, newTitle?: string): Partial<Workspace> {

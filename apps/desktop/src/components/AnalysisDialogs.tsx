@@ -1,23 +1,32 @@
 import { useState, type ReactNode } from "react"
-import { Clock3, Plus } from "lucide-react"
+import { ArrowUp, ArrowDown, Clock3, Pencil, Plus, Trash2, X } from "lucide-react"
 import {
   additions,
   addsCurve,
   analysisLabels,
-  emptyTemporal,
   gridError,
   gridFields,
   historyTarget,
   modelFor,
   modelNames,
-  reconstructionOptions,
   sourceOptions,
   temporalTitle,
   withGrid,
   type GridFields,
   type Reconstruction,
 } from "@/lib/analysis"
-import { bindRole, binding, historyFields, modelRoles, selectedModels } from "@/lib/history"
+import { bindRole, binding, historyFields, modelOptions, modelRoles } from "@/lib/history"
+import {
+  applyLayer,
+  layerCommand,
+  layerName,
+  layersOf,
+  layerTitles,
+  sharedOptions,
+  withLayers,
+} from "@/lib/temporal"
+import type { Options } from "@/lib/engine"
+import { IconButton } from "./Common"
 import { change, get, update, useApp, type Modal } from "@/lib/store"
 import { fileName, setField, type Workspace } from "@/lib/workspace"
 import { title } from "@/lib/options"
@@ -209,14 +218,37 @@ const labels: Record<string, string> = {
 }
 const series = ["skyline-populations", "skyride-populations", "skygrid-populations", "groups"]
 
-function ReconstructionDialog({ command }: { command: Reconstruction }) {
+const heights = {
+  lower: "Lower 95% HPD",
+  median: "Median",
+  mean: "Mean",
+  upper: "Upper 95% HPD",
+}
+
+function ReconstructionDialog({
+  command,
+  editIndex,
+  managed,
+}: {
+  command: Reconstruction
+  editIndex?: number
+  managed?: Options
+}) {
   const w = useApp((s) => s.w)
   const catalog = useApp((s) => s.catalog)!
   const append = addsCurve(command)
   const demographic = command === "demographic" || command === "appendDemographic"
-  const previous = append || w.screen === "Demography" ? w.options.demography : undefined
-  const [draft, setDraft] = useState(() => previous ?? sourceOptions(w))
-  const [model, setModel] = useState(() => modelFor(command, draft))
+  const previous =
+    managed ?? (append || w.screen === "Demography" ? w.options.demography : undefined) ?? sourceOptions(w)
+  const current = append ? layersOf(previous) : []
+  const layer = editIndex == null ? undefined : current[editIndex]
+  const [draft, setDraft] = useState<Options>(() =>
+    append ? { ...sharedOptions(previous), ...layer } : previous,
+  )
+  const [model, setModel] = useState(() => layer?.model ?? modelFor(command, draft))
+  const [fixed, setFixed] = useState(
+    () => !!draft["max-height"] && !Object.prototype.hasOwnProperty.call(heights, draft["max-height"]),
+  )
   const [grid, setGrid] = useState(() => gridFields(draft))
   const [target, setTarget] = useState("")
   const [asPrefix, setAsPrefix] = useState(true)
@@ -224,11 +256,13 @@ function ReconstructionDialog({ command }: { command: Reconstruction }) {
   const fields = historyFields([model])
   const params = [...roles, ...fields.filter((key) => key in labels), ...(!append ? ["root-height"] : [])]
   const active = params.includes(target) ? target : params[0]
-  const current = append ? selectedModels(draft) : []
-  const editing = current.includes(model)
   const paired = fields.includes("trees")
   const problem =
     (!append && gridError(grid, false)) ||
+    (!append &&
+      fixed &&
+      !(Number.isFinite(Number(draft["max-height"])) && Number(draft["max-height"]) > 0) &&
+      "Enter a positive fixed height.") ||
     (paired && !draft.trees?.trim() && "Choose a posterior tree file for each chain.") ||
     (model === "time-density" && !draft["density-column"]?.trim() && "Choose a time trace.") ||
     ""
@@ -243,7 +277,9 @@ function ReconstructionDialog({ command }: { command: Reconstruction }) {
     } else edit(active, value)
   }
   function apply() {
-    const options = reconstructionOptions(append ? draft : withGrid(draft, grid), model, append)
+    const options = append
+      ? applyLayer(previous, draft, model, editIndex)
+      : modelOptions(withGrid(draft, grid), [model], false).options
     change(historyTarget(w, options))
     update({ modal: null, publication: false, error: "" })
   }
@@ -254,9 +290,9 @@ function ReconstructionDialog({ command }: { command: Reconstruction }) {
   return (
     <Frame
       className="model-modal analysis-dialog"
-      heading={analysisLabels[command]}
+      heading={layer ? "Edit " + layerName(layer.model) : analysisLabels[command]}
       description={sourceCaption(w) + (append ? " · " + temporalTitle(w) : "")}
-      submit={append ? (editing ? "Update curve" : "Add curve") : "Reconstruct"}
+      submit={append ? (layer ? "Update curve" : "Add curve") : "Reconstruct"}
       apply={apply}
       problem={problem}
     >
@@ -284,7 +320,10 @@ function ReconstructionDialog({ command }: { command: Reconstruction }) {
           {paired && (
             <>
               {option("trees")}
-              <p className="hint">Choose one posterior tree file for each enabled log, in chain order.</p>
+              <p className="hint">
+                Choose one posterior tree file for each enabled log, in chain order.{" "}
+                {append && "All Skyline curves use the same paired trees."}
+              </p>
             </>
           )}
           {fields.includes("change") && option("change")}
@@ -324,7 +363,36 @@ function ReconstructionDialog({ command }: { command: Reconstruction }) {
           {!append ? (
             <>
               <h3 className="section-title">Time axis</h3>
-              {option("max-height")}
+              <label className="stack">
+                Maximum time from root height
+                <select
+                  aria-label="Maximum time from root height"
+                  value={fixed ? "fixed" : (draft["max-height"] ?? "")}
+                  onChange={(e) => {
+                    setFixed(e.target.value === "fixed")
+                    edit("max-height", e.target.value === "fixed" ? "" : e.target.value)
+                  }}
+                >
+                  <option value="">Automatic</option>
+                  {Object.entries(heights).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                  <option value="fixed">Fixed height…</option>
+                </select>
+              </label>
+              {fixed && (
+                <label className="stack">
+                  Fixed height
+                  <Input
+                    aria-label="Fixed height"
+                    type="number"
+                    value={draft["max-height"] ?? ""}
+                    onChange={(e) => edit("max-height", e.target.value)}
+                  />
+                </label>
+              )}
               <GridEditor grid={grid} set={setGrid} />
             </>
           ) : (
@@ -333,17 +401,81 @@ function ReconstructionDialog({ command }: { command: Reconstruction }) {
                 Shared grid · {draft["time-range"]} · {draft.bins} bins
               </p>
               {current.length > 0 && (
-                <p className="hint">
-                  Current curves · {current.join(", ")}.{" "}
-                  {editing
-                    ? "This model is already present. Applying updates its bindings."
-                    : "Bindings with the same role are shared across models."}
-                </p>
+                <p className="hint">Current curves · {layerTitles(current).join(", ")}</p>
               )}
             </>
           )}
         </div>
         <ColumnPicker active={labels[active] ?? active} choose={pick} />
+      </div>
+    </Frame>
+  )
+}
+
+function ManageCurves() {
+  const w = useApp((s) => s.w)
+  const options = w.options.demography!
+  const [layers, setLayers] = useState(() => layersOf(options))
+  const [index, setIndex] = useState<number>()
+  const result = withLayers(options, layers)
+  function move(i: number, by: number) {
+    const next = layers.slice()
+    next.splice(i + by, 0, ...next.splice(i, 1))
+    setLayers(next)
+  }
+  function apply() {
+    change(historyTarget(w, result))
+    update({ modal: null, error: "", publication: false })
+  }
+  if (index != null)
+    return (
+      <ReconstructionDialog command={layerCommand(layers[index].model)} editIndex={index} managed={result} />
+    )
+  const titles = layerTitles(layers)
+  return (
+    <Frame
+      className="wide-modal"
+      heading="Manage curves"
+      description={temporalTitle(w) + " · Edit a trace binding or change the order of the curves."}
+      submit="Apply changes"
+      apply={apply}
+    >
+      <div className="temporal-list">
+        {layers.map((layer, i) => (
+          <div className="row" key={titles[i]}>
+            <div className="spacer">
+              <strong>
+                {titles[i]} · {layerName(layer.model)}
+              </strong>
+              <div className="hint">
+                {Object.entries(layer)
+                  .filter(([k]) => k !== "model")
+                  .map(([k, v]) => (k === "map" ? v : title(k) + " = " + v))
+                  .join(" · ") || "Automatic"}
+              </div>
+            </div>
+            <IconButton label={"Edit curve " + (i + 1)} onClick={() => setIndex(i)}>
+              <Pencil />
+            </IconButton>
+            <IconButton label={"Move curve " + (i + 1) + " up"} disabled={!i} onClick={() => move(i, -1)}>
+              <ArrowUp />
+            </IconButton>
+            <IconButton
+              label={"Move curve " + (i + 1) + " down"}
+              disabled={i === layers.length - 1}
+              onClick={() => move(i, 1)}
+            >
+              <ArrowDown />
+            </IconButton>
+            <IconButton
+              label={"Remove curve " + (i + 1)}
+              onClick={() => setLayers(layers.filter((_, j) => j !== i))}
+            >
+              <Trash2 />
+            </IconButton>
+          </div>
+        ))}
+        {!layers.length && <p>Applying removes all curves. You can add new curves to the same time axis.</p>}
       </div>
     </Frame>
   )
@@ -358,6 +490,7 @@ function closeSession() {
 }
 
 export function AnalysisDialogs({ modal }: { modal: Modal }) {
+  if (modal === "manageTemporal") return <ManageCurves />
   if (modal === "closeTemporal")
     return (
       <Frame
@@ -376,18 +509,20 @@ export function AnalysisDialogs({ modal }: { modal: Modal }) {
 }
 
 export function TemporalActions() {
-  const w = useApp((s) => s.w)
   return (
     <>
       <button className="sp-btn" onClick={() => update({ modal: "editTemporal" })}>
         <Clock3 className="sp-icon" />
         Time axis
       </button>
-      {!emptyTemporal(w) && (
-        <button className="sp-btn" onClick={() => update({ modal: "models" })}>
-          Manage curves
-        </button>
-      )}
+      <button
+        className="sp-icon-btn"
+        title="Close Temporal Analysis"
+        aria-label="Close Temporal Analysis"
+        onClick={() => update({ modal: "closeTemporal" })}
+      >
+        <X className="sp-icon" />
+      </button>
     </>
   )
 }

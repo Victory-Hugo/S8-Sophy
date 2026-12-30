@@ -31,6 +31,7 @@ export type Modal =
   | AnalysisCommand
   | "editTemporal"
   | "closeTemporal"
+  | "manageTemporal"
   | null
 interface State {
   tools: ToolStates

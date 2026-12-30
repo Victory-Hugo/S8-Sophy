@@ -2,6 +2,7 @@ import { z } from "zod"
 import { actions, type Catalog } from "./engine"
 import type { ToolStates } from "./store"
 import { screens, type Workspace } from "./workspace"
+import { layersOf } from "./temporal"
 
 // Projects are user-provided documents, never scripts or automatic exports.
 // Keep their schema independent of view components and reject unknown commands.
@@ -94,6 +95,11 @@ export function openProject(
   return tools ? { w, layout, tools } : { w, layout }
 }
 function validateWorkspace(w: Workspace, catalog: Catalog) {
+  if (w.screen === "Temporal") {
+    const options = w.options.demography
+    if (options?.model !== "temporal") throw Error("Invalid temporal analysis")
+    layersOf(options)
+  }
   for (const action of actions) {
     const specs = catalog.actions[action]
     for (const [key, value] of Object.entries(w.options[action] ?? {})) {

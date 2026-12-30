@@ -72,13 +72,25 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
   const summary = (file,name,expr) => cliRows("trace",file,
     ["--workspace","--column",name,"--panel","trace","--preview-width","4",...(expr?["--filter",expr]:[])])[0]
   await nav("Traces")
+  // A user may prefer a narrow laptop display. Check the trigger, list and
+  // all ten real menu items in the smallest advertised client area.
+  const dimensions=await page.context().newCDPSession(page)
+  await dimensions.send("Emulation.setDeviceMetricsOverride",{width:800,height:550,deviceScaleFactor:1,mobile:false})
   await menu()
   const items = page.locator(".analysis-menu [role=menuitem]")
   const ids = await items.evaluateAll(nodes=>nodes.map(x=>x.dataset.analysis))
   assert.deepEqual(ids,["demographic","skyline","skyride","skygrid","lineages","createTemporal","appendDemographic","appendSkyline","appendDensity","conditional"])
   assert.equal(await page.locator(".analysis-menu [role=menuitem][data-disabled]").count(),10)
+  const visible=await items.evaluateAll(nodes=>nodes.every(el=>{
+    const rect=el.getBoundingClientRect()
+    return rect.bottom<=innerHeight && rect.left>=0 && rect.right<=innerWidth && rect.top>=0
+  }))
+  assert.ok(visible,"menu items exceed the minimum window size")
+  checks.minimum_window=true
   checks.order=ids
   await page.keyboard.press("Escape")
+  await dimensions.send("Emulation.clearDeviceMetricsOverride")
+  await dimensions.detach()
   await btn("Sophy home")
   await btn("Enter paths")
   await review([real])
@@ -168,6 +180,37 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
   await verify("fixture_temporal",history,names,["--model","temporal","--overlay",names.join(","),
     "--bins","21","--time-range","0..8","--trees",trees,"--density-column","transition"])
   await screenshot("temporal-result")
+  await choose("appendDensity")
+  assert.equal(await fields("Bind density-column").inputValue(),"")
+  await fields("Bind density-column").fill("transition2")
+  await btn("Add curve")
+  await readyRows([...names,"time-density #2"])
+  await choose("appendDemographic")
+  await fields("Bind n0").fill("ancestral")
+  await btn("Add curve")
+  const layers=[{model:"constant"},{model:"skyline"},{model:"time-density","density-column":"transition"},
+    {model:"time-density","density-column":"transition2"},{model:"constant",map:"n0=ancestral"}]
+  const repeat=[...names,"time-density #2","constant #2"]
+  const variant = list=>["--model","temporal","--overlay",JSON.stringify(list),"--bins","21",
+    "--time-range","0..8","--trees",trees]
+  await verify("repeated_models",history,repeat,variant(layers))
+  await btn("Manage curves")
+  await screenshot("manage-curves")
+  await btn("Edit curve 4")
+  assert.equal(await fields("Bind density-column").inputValue(),"transition2")
+  await fields("Bind density-column").fill("spikeTime")
+  await btn("Update curve")
+  layers[3]["density-column"]="spikeTime"
+  await verify("independent_edit",history,repeat,variant(layers))
+  await btn("Manage curves")
+  await btn("Move curve 5 up")
+  await btn("Remove curve 5")
+  await btn("Apply changes")
+  await verify("moved_curve",history,[...names,"constant #2"],variant([layers[0],layers[1],layers[2],layers[4]]))
+  await btn("Manage curves")
+  await btn("Remove curve 4")
+  await btn("Apply changes")
+  await readyRows(names)
   await nav("Traces")
   await trace()
   await choose("openTemporal")
@@ -191,4 +234,16 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
   await select("theta")
   await values(summary(cats,"theta","category=red|blue;integer=1..2"))
   checks.category_and_range=true
+  // Use a reload in the private profile only. Startup motion is opt-out
+  // both inside the app and via system reduced-motion preferences.
+  await page.evaluate(()=>{localStorage.setItem("sophy.ui.motion","off");localStorage.setItem("sophy.ui.theme","light")})
+  await page.reload()
+  await page.locator('.sp-app[data-theme=light][data-motion=off]').waitFor()
+  await page.locator('#sophy-launch').waitFor({state:'detached'})
+  await page.evaluate(()=>localStorage.setItem("sophy.ui.motion","on"))
+  await page.emulateMedia({reducedMotion:"reduce"})
+  await page.reload()
+  await page.locator(".sp-home").waitFor()
+  await page.locator('#sophy-launch').waitFor({state:'detached'})
+  checks.motion_preferences=true
 }

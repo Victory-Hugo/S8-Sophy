@@ -172,7 +172,7 @@ pub const SPECS: &[Spec] = &[
     Spec::new(
         "overlay",
         "MODELS",
-        "For --model temporal, shared-axis models including time-density",
+        "Shared time axis for --model temporal: comma-separated models or a JSON array of models with independent bindings",
     ),
     Spec::new(
         "map",

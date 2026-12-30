@@ -5,6 +5,7 @@ import { Button } from "./ui/button"
 import { change, update, useApp, useToolView } from "@/lib/store"
 import { plots } from "@/lib/options"
 import { action } from "@/lib/workspace"
+import { layerTitles, layersOf } from "@/lib/temporal"
 
 // Untrusted annotation text in a scientific figure must never enter the DOM
 // as markup. The browser treats an image source as a script-free document.
@@ -67,12 +68,16 @@ export function ViewSelect() {
     case "Temporal":
       return (
         <>
-          <Button size="xs" variant="outline" onClick={() => update({ modal: "models" })}>
-            <Waypoints /> Choose models
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => update({ modal: w.screen === "Temporal" ? "manageTemporal" : "models" })}
+          >
+            <Waypoints /> {w.screen === "Temporal" ? "Manage curves" : "Choose models"}
           </Button>
           <strong className="truncate">
             {w.screen === "Temporal"
-              ? w.options.demography?.overlay?.split(",").join(" · ")
+              ? layerTitles(layersOf(w.options.demography ?? {})).join(" · ")
               : w.options.demography?.model || "constant"}
           </strong>
         </>
