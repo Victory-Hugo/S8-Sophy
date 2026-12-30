@@ -9,7 +9,7 @@ Sophy 用于分析已经生成的 MCMC 日志和后验树。可以从桌面窗�
 | Linux 图形会话或 WSLg | `./bin/sophy-desktop` | `./bin/sophy --help` 和 `./bin/sophy tui` |
 | Windows x64 | 双击 `bin\sophy-desktop.exe` | 在 PowerShell 使用 `.\bin\sophy.exe --help` 或 `.\bin\sophy.exe tui` |
 | 远程 Linux 服务器 | 本机桌面打开 **Settings → Compute location** | 服务器只需对应版本的 `sophy` 和已有的 SSH 服务 |
-| macOS | 用本机工具链按[构建说明](build.md)编译 | 可单独构建终端版 |
+| macOS 12 及以上 | Apple 芯片选择 arm64，Intel 选择 x86_64，解压后打开 `Sophy.app` | `./bin/sophy --help` 和 `./bin/sophy tui` |
 
 在解压后的目录或项目根运行。Linux 终端版可单独复制到用户的可执行目录。Linux 桌面还需要图形会话、GTK 3、WebKitGTK 4.1 和字体。Windows GNU 版请把 `WebView2Loader.dll` 与桌面程序放在同一目录，并安装 WebView2 Runtime。运行本地分析不需要 Java、R、Python、Node.js 或原版分析工具。
 
