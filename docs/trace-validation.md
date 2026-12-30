@@ -28,6 +28,14 @@ python3 tools/trace_replay.py --trace reports/trace-ref --history reports/trace-
 
 常规数值核对限差为 `1e-10 × max(1, |参考值|)`，时序量和现代诊断采用相对误差 `1e-6`，零值采用绝对误差 `1e-10`。保留数、原始状态、标签和窗口个数精确比对。显示抽样的散点与原版采样索引比较，关闭显示抽样后逐个验证全部配对点。Java 的非有限结果在 JSON 中对应空值。各项失败写入差异表，整轮不通过时进程以非零值退出。
 
+## 桌面分面与 SkyGrid 的回归检查
+
+`tools/windows_plot.py` 通过 Windows WebView2 运行桌面程序，使用已有 77 列日志的本地副本，保留所有数值和原始状态，去掉 Tracer 无法在多链拼接处读取的注释。检查三参数的独立坐标、图例筛选、缩放、相对直方图、密度图、Trace 分行和 SkyGrid。路径中含空格，逐项核对自动填充的目录、实际写出的文件及输入文件哈希。按下导出按钮时改变轨迹容器宽度，验证延迟的预览刷新不会中断点击。
+
+原版窗口对照可用 `tools/trace_History.java` 的 `--skygrid` 入口，配合原版 Tracer JAR 和 `tools/trace_Tracer.java` 在独立显示器上运行。该入口记录原版保留范围、每格五列未舍入值、轴刻度范围和根高标记。开发验证工具 `tools/verify_plot.py` 对照同一个去注释日志的 SHA256，核验每个保留状态和各项摘要，再读取 SVG 和 PDF 的实际坐标、填充、描边和轴长。PDF 检查使用本机的 [PyMuPDF](https://pymupdf.readthedocs.io/) 1.28.2（AGPL-3.0 或商业许可），仅供开发验证，应用和交付包不含该依赖。SVG 顶点写入到 0.001 磅，PDF 路径复核容差为 0.001 磅。数值对照沿用 `trace_history.py` 的容差。
+
+原版 Tracer 1.7.2 的 `TemporalAnalysisPlotPanel` 在构造图层时传入均值、中位数，`AnalysisData` 的形参顺序为中位数、均值。兼容模式在 SkyGrid 的 Median 视图按原版画根高均值标记，在 Mean 视图画根高中位数标记。主曲线和根高统计表仍按各字段本义报告，Sophy 模式的根高标记按同名统计量绘制。
+
 ## 原始行为、复现与处理
 
 以下文件名相对于对应的合成对照目录。兼容模式保留统计口径，读写错误和无数据情况会明确上报。
@@ -44,7 +52,7 @@ python3 tools/trace_replay.py --trace reports/trace-ref --history reports/trace-
 | Tracer 常量根高 | 版本模式下分位数和 HPD 为零 | 用 `--max-height mean` 或正的固定值，科学模式按实际常量汇总 |
 | 参数化两时期与指数逻辑斯蒂 | `release/two-epoch.tsv` 体现 n2 被用作第二增长率、rate2 被用作切换时间。`release/exponential-logistic.tsv` 体现前一条样本增长率参与下一条的形状计算 | Tracer 模式记录告警并重现。Sophy 使用当前样本的正确参数和连续切换点 |
 | Bayesian Skyline | 指数分支包括增长率图均为空，线性分支缺最后一组。见 `release/skyline-exponential-rate.tsv` 和 `release/skyline-linear.tsv` | Tracer 记录警告与空格。Sophy 计算完整区间，指数按 log 规模插值，增长率为每段对数规模之差除以跨度 |
-| SkyGrid | 取首条原始截点，在 log 尺度求均值、中位数及 HPD 再取指数，末节点重复 | Tracer 保留原生网格。Sophy 使用逐样本截点，在规模尺度逐格汇总 |
+| SkyGrid | 取首条原始截点，在 log 尺度求均值、中位数及 HPD 再取指数。时间范围超过截点时可能重复末节点 | Tracer 保留原生网格。Sophy 使用逐样本截点，在规模尺度逐格汇总 |
 | 时间轴、密度和谱系 | 回溯轴手工下界被忽略，回溯密度值在原版全映射到最年轻样本时间，谱系数视全部叶为同一时间 | 兼容模式在结果中给出警告。Sophy 按选择的时间方向转换每个样本，并考虑每个叶的采样时间 |
 | 原版 Swing 绘图并发 | 旧图可见时工作线程追加图层偶发 `JChart.resetPlots` 并发修改异常 | 在追加期间暂时隐藏旧窗口，等待原版重新显示后再读图。检测事件线程异常，失败即记录。JDK 21 在 Linux 报出的 `APP_ABOUT` 平台适配警告另留原文 |
 

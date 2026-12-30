@@ -16,6 +16,7 @@ import javax.swing.*;
 
 class HistoryDriver extends TraceDriver {
     static File trees;
+    static boolean skygridOnly;
     static final String[] roles={"n0","proportion","rate","doubling","shape","spike","spikeTime","transition","logisticRate","n2","rate2","ancestral","duration","ancestralRate","rate3","transition2"};
     static final String[] models={"constant","exponential","exponential-doubling","logistic","logistic-doubling","expansion","expansion-doubling","constant-exponential","constant-logistic","constant-exponential-constant-size","constant-exponential-constant-rate","exponential-exponential","exponential-logistic","boom-bust","two-epoch","three-epoch"};
     static void combo(JComboBox<?> box,String name)throws Exception{
@@ -29,6 +30,22 @@ class HistoryDriver extends TraceDriver {
         edt(()->{
            List<?> layers=layers(view);
            Object layer=layers.get(layers.size()-1);
+           if(skygridOnly){
+               Object plot=field(view,"temporalAnalysisPlotPanel");
+               ((JCheckBox)field(plot,"solidIntervalCheckBox")).setSelected(true);
+               combo((JComboBox<?>)field(plot,"meanMedianComboBox"),"Median");
+               view.validate();
+               dr.app.gui.chart.JChart chart=(dr.app.gui.chart.JChart)field(plot,"demoChart");
+               java.awt.image.BufferedImage image=new java.awt.image.BufferedImage(
+                       view.getWidth(),view.getHeight(),java.awt.image.BufferedImage.TYPE_INT_RGB);
+               Graphics2D graphics=image.createGraphics();
+               try{view.printAll(graphics);}finally{graphics.dispose();}
+               javax.imageio.ImageIO.write(image,"png",output.resolve("skygrid.png").toFile());
+               log("axis","x","range",true,chart.getXAxis().getMinAxis(),chart.getXAxis().getMaxAxis());
+               log("axis","y",chart.getYAxis().getClass().getSimpleName(),true,chart.getYAxis().getMinAxis(),chart.getYAxis().getMaxAxis());
+               for(String metric:new String[]{"timeLower","timeMedian","timeMean","timeUpper"})
+                   log("root","mark",metric,true,field(layer,metric),"");
+           }
            Variate.D[] data=new Variate.D[5];int index=0;
            for(String f:new String[]{"xData","yDataMean","yDataMedian","yDataLower","yDataUpper"})data[index++]=(Variate.D)field(layer,f);
            log(key,"layer",field(layer,"title"),true,data[0].getCount(),view.getMinTime()+".."+view.getMaxTime());
@@ -93,7 +110,7 @@ class HistoryDriver extends TraceDriver {
     }
     static void analyse(String key,Action action,String member,boolean added,int id,int change,boolean growth)throws Exception{
         TemporalAnalysisFrame temporal=(TemporalAnalysisFrame)field(frame,"temporalAnalysisFrame");
-        int n=layers(temporal).size();
+        int n=added ? layers(temporal).size() : 0;
         Set<Frame> previous=new HashSet<>(Arrays.asList(Frame.getFrames()));
         if(!action.isEnabled())throw new IOException("action disabled for "+key);
         SwingUtilities.invokeLater(()->action.actionPerformed(new ActionEvent(frame,0,key)));
@@ -150,8 +167,19 @@ class HistoryDriver extends TraceDriver {
         audit=Files.newBufferedWriter(output.resolve("analysis.tsv"),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
         log("phase","kind","name","enabled","value","details");
         openFile(input);
-        waitUntil("loading",()->!files().isEmpty()&&ready(files().get(0)),15000);
+        waitUntil("loading",()->!files().isEmpty()&&ready(files().get(0)),skygridOnly?90000:15000);
         LogFileTraces t=edt(()->files().get(0));
+        if(skygridOnly){
+            log("selection","parameters","count",true,t.getTraceCount(),"");
+            log("selection","states","burnin",true,t.getBurnIn(),t.getBurninStateCount());
+            log("selection","samples","retained",true,t.getStateCount(),t.getStepSize());
+            log("selection","states","extent",true,t.getMaxState()-(t.getStateCount()-1L)*t.getStepSize(),t.getMaxState());
+            selected(0);
+            // A standalone SkyGrid window does not require an existing temporal analysis.
+            analyse("skygrid",frame.getSkyGridAction(),"skyGridDialog",false,-1,-1,false);
+            audit.close();
+            return;
+        }
         edt(()->{frame.setBurnIn(0,0);return null;});
         waitUntil("zero burn",()->ready(t)&&t.getBurnIn()==0,15000);
         selected(0);
@@ -190,6 +218,7 @@ class HistoryDriver extends TraceDriver {
     public static void main(String[] args){
         try{
             if(args.length!=3)throw new IllegalArgumentException("input.log input.trees outputFolder");
+            skygridOnly=args[1].equals("--skygrid");
             start();trees=new File(args[1]).getAbsoluteFile();output=Paths.get(args[2]).toAbsolutePath();
             run(new File(args[0]).getAbsoluteFile());System.exit(0);
         }catch(Throwable e){e.printStackTrace();System.exit(1);}

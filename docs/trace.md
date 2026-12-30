@@ -96,6 +96,16 @@ sophy trace run1.log --column rate --panel acf --lags 100 \
 
 散点图可选 `--style cross`、`--style points`、`--translucent`。`--sample-only` 或 `--sample N` 减少显示点，`--preview-width N` 设置终端预览点数，N 至少为 4。仅显示抽样不会影响统计量或精确数据表。要改变统计样本请用烧入、`--thin` 或条件筛选。`--x-range MIN..MAX`、`--y-range MIN..MAX` 指定可见范围。`--group-by trace|file|both` 决定颜色分组。`--legend` 取 `none`、`top`、`top-right`、`right`、`bottom-right`、`bottom`、`bottom-left`、`left`、`top-left`。
 
+分面与缩放只改变矢量图。用 `--plot-layout parameter` 按参数分面，同一参数的多链共享坐标。用 `--plot-layout layer` 单独绘制每层，或用 `--plot-layout overlay` 叠加相容图层。若量级不同，分面通常更便于比较。例如在同一份日志中比较三个频率参数，可执行
+
+```sh
+sophy trace --panel histogram --column frequencies1 --column frequencies2 \
+  --column frequencies3 --burnin-percent 10 --plot-layout parameter \
+  --legend top --pdf frequencies.pdf --svg frequencies.svg combine-chain.log
+```
+
+`--plot-layers 1,3` 只画第一、第三层，保留两层原有颜色。图层序号从 1 开始，顺序见结果的 `layers`。选定图层后，`--plot-x-ranges`、`--plot-y-ranges` 按画面从上到下给出各面的可见范围，如 `--plot-y-ranges 0..4000,0..3000`。每面需要一个范围。Trace 分面使用原始状态编号指定 X 轴范围。筛选图层和变更坐标不会改变 `--panel-data` 或统计表。
+
 两条链各选择一个参数时，`--panel joint` 自动配对。多链多列的联合图生成按链和列区分的交叉矩阵。只在原始状态相同且成对有限时纳入统计，散点表的 `index`、`peer_index` 对应两份文件的原始行号。每格记录有效配对数。Sophy 使用标准 Pearson 系数，Tracer 1.7.2 额外乘以 (n−1)/n，因此其非退化对角线也会略小于 1。
 
 Tracer 连续散点预览默认取两列较小的传统 ESS 向下取整并限制在 20 至 500 之间，最多使用实际配对数。`--full-points` 关闭此抽样。终端宽度仍限制显示点数，精确表始终保留全部配对点。
@@ -152,6 +162,12 @@ sophy demography demo.log --model temporal --time-range 0..8 --bins 23 \
 | `boom-bust` | n0, rate, spike, spike-time |
 | `two-epoch` | n0, rate, n2, rate2, transition。Sophy 用连续性确定第二期起始规模，忽略 n2 |
 | `three-epoch` | n0, rate, rate2, rate3, transition, transition2 |
+
+### 人口史图形
+
+使用 `sophy demography --model skygrid --compat tracer --burnin-percent 10 --center median --solid-interval --pdf skygrid.pdf combine-chain.log` 复现桌面 Analysis 菜单中新建的 Tracer 方式。命令行的默认兼容模式仍是 Sophy。Tracer 方式使用日志节点，在对数尺度汇总并取指数，原生 Sophy 使用等距网格和逐样本截点。模型、时间范围和截点共同决定节点数量。
+
+SkyGrid 对正值默认采用以 10 为底的纵轴。可用 `--population-scale linear` 或 `--population-scale log` 切换。非正值会使图形退回线性纵轴。用 `--center mean` 查看均值。默认分别绘制区间上下界，`--solid-interval` 填充二者之间的区域，`--hide-interval` 只保留中心线和根高标记。区间显示开关不改变输出表中的上下界。
 
 ### 时间与树配对
 
