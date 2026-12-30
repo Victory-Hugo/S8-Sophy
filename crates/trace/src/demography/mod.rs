@@ -10,6 +10,7 @@ use crate::{data::Frame, export};
 use anyhow::{Context as _, Result, bail, ensure};
 use grid::{Grid, Point, Root};
 use model::{Input, Parameters};
+pub use population::skygrid_hints;
 use population::{Mapping, Skygrid, Skyline};
 use serde::Serialize;
 use sophy_model::{Compat, Context, Format, Request};

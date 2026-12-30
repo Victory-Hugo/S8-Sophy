@@ -91,15 +91,20 @@ export function historyTarget(w: Workspace, options: Options, newTitle?: string)
 }
 
 export type GridFields = { bins: string; min: string; max: string; youngest: string; direction: string }
-export function gridFields(options: Options): GridFields {
+export function gridFields(options: Options, skygrid = false): GridFields {
   const [min, max] = options["time-range"]?.split("..") ?? []
   return {
     bins: options.bins || "100",
     min: min ?? "",
     max: max ?? "",
-    youngest: options["age-of-youngest"] ?? "",
+    youngest: options["age-of-youngest"] ?? (skygrid ? "0.0" : ""),
     direction: options.direction ?? "",
   }
+}
+// Preserve values while toggling the checkbox, but never validate or submit
+// an inactive range. Other reconstruction dialogs keep their optional limits.
+export function activeGrid(grid: GridFields, manual?: boolean): GridFields {
+  return manual === false ? { ...grid, min: "", max: "" } : grid
 }
 export function gridError(grid: GridFields, required: boolean) {
   if (!/^\d+$/.test(grid.bins) || Number(grid.bins) < 2 || Number(grid.bins) > 2000)

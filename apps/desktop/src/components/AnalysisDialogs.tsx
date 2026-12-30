@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react"
+import { useCallback, useState, type ReactNode } from "react"
 import { ArrowUp, ArrowDown, Clock3, Pencil, Plus, Trash2, X } from "lucide-react"
 import {
   additions,
+  activeGrid,
   addsCurve,
   analysisLabels,
   gridError,
@@ -105,19 +106,25 @@ function GridEditor({
   grid,
   set,
   required = false,
+  manual,
+  setManual,
 }: {
   grid: GridFields
   set: (next: GridFields) => void
   required?: boolean
+  manual?: boolean
+  setManual?: (manual: boolean) => void
 }) {
   function entry(key: keyof GridFields, name: string, placeholder: string) {
+    const disabled = manual === false && (key === "min" || key === "max")
     return (
       <label className="stack">
         {name}
         <Input
           aria-label={name}
+          disabled={disabled}
           placeholder={placeholder}
-          value={grid[key]}
+          value={disabled ? "" : grid[key]}
           onChange={(e) => set({ ...grid, [key]: e.target.value })}
         />
       </label>
@@ -148,8 +155,14 @@ function GridEditor({
           <option value="calendar">Calendar time</option>
         </select>
       </label>
-      {entry("min", "Minimum time", required ? "Required" : "Automatic")}
-      {entry("max", "Maximum time", required ? "Required" : "Automatic")}
+      {setManual && (
+        <label className="row col-span-full">
+          <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />
+          Use manual range for bins
+        </label>
+      )}
+      {entry("min", "Minimum time", required || manual ? "Required" : "Automatic")}
+      {entry("max", "Maximum time", required || manual ? "Required" : "Automatic")}
       {entry("youngest", "Age of youngest tip", "0")}
       <p className="hint self-end">
         Enter decimal time or YYYY-MM-DD. A positive youngest age selects calendar time in automatic mode.
@@ -237,19 +250,35 @@ function ReconstructionDialog({
   const w = useApp((s) => s.w)
   const catalog = useApp((s) => s.catalog)!
   const append = addsCurve(command)
+  const skygrid = command === "skygrid"
   const demographic = command === "demographic" || command === "appendDemographic"
   const previous =
     managed ?? (append || w.screen === "Demography" ? w.options.demography : undefined) ?? sourceOptions(w)
   const current = append ? layersOf(previous) : []
   const layer = editIndex == null ? undefined : current[editIndex]
-  const [draft, setDraft] = useState<Options>(() =>
-    append ? { ...sharedOptions(previous), ...layer } : previous,
-  )
+  const [draft, setDraft] = useState<Options>(() => {
+    if (append) return { ...sharedOptions(previous), ...layer }
+    // An unrelated curve's height or manual range isn't a SkyGrid preference.
+    if (skygrid && previous.model && previous.model !== "skygrid") return sourceOptions(w)
+    if (skygrid && previous.populations) {
+      const { populations, ...rest } = previous
+      return { "skygrid-populations": populations, ...rest }
+    }
+    return previous
+  })
   const [model, setModel] = useState(() => layer?.model ?? modelFor(command, draft))
   const [fixed, setFixed] = useState(
     () => !!draft["max-height"] && !Object.prototype.hasOwnProperty.call(heights, draft["max-height"]),
   )
-  const [grid, setGrid] = useState(() => gridFields(draft))
+  const [grid, setGrid] = useState(() => gridFields(draft, skygrid))
+  const [manual, setManual] = useState(() => !!draft["time-range"])
+  const axis = activeGrid(grid, skygrid ? manual : undefined)
+  // Hints describe the first header. Leave automatic values out of the
+  // request so Rust can bind each chain independently, even across aliases.
+  const [hints, setHints] = useState<Options>({})
+  const receiveHints = useCallback((next: Options) => {
+    setHints((previous) => ({ ...next, ...previous }))
+  }, [])
   const [target, setTarget] = useState("")
   const [asPrefix, setAsPrefix] = useState(true)
   const roles = modelRoles([model], w.compat)
@@ -258,7 +287,7 @@ function ReconstructionDialog({
   const active = params.includes(target) ? target : params[0]
   const paired = fields.includes("trees")
   const problem =
-    (!append && gridError(grid, false)) ||
+    (!append && gridError(axis, skygrid && manual)) ||
     (!append &&
       fixed &&
       !(Number.isFinite(Number(draft["max-height"])) && Number(draft["max-height"]) > 0) &&
@@ -267,7 +296,12 @@ function ReconstructionDialog({
     (model === "time-density" && !draft["density-column"]?.trim() && "Choose a time trace.") ||
     ""
   function edit(key: string, value: string) {
+    // Do not repopulate a cleared binding after a delayed or repeated query.
+    if (skygrid && params.includes(key)) setHints((prev) => ({ ...prev, [key]: "" }))
     setDraft((prev) => (roles.includes(key) ? bindRole(prev, key, value) : setField(prev, key, value)))
+  }
+  function boundValue(key: string) {
+    return roles.includes(key) ? binding(draft, key) : draft[key]
   }
   function pick(value: string) {
     if (asPrefix && series.includes(active)) {
@@ -279,7 +313,7 @@ function ReconstructionDialog({
   function apply() {
     const options = append
       ? applyLayer(previous, draft, model, editIndex)
-      : modelOptions(withGrid(draft, grid), [model], false).options
+      : modelOptions(withGrid(draft, axis), [model], false).options
     change(historyTarget(w, options))
     update({ modal: null, publication: false, error: "" })
   }
@@ -291,13 +325,16 @@ function ReconstructionDialog({
     <Frame
       className="model-modal analysis-dialog"
       heading={layer ? "Edit " + layerName(layer.model) : analysisLabels[command]}
-      description={sourceCaption(w) + (append ? " · " + temporalTitle(w) : "")}
+      description={
+        sourceCaption(w) +
+        (append ? " · " + temporalTitle(w) : skygrid ? " · Only use logs from a SkyGrid model." : "")
+      }
       submit={append ? (layer ? "Update curve" : "Add curve") : "Reconstruct"}
       apply={apply}
       problem={problem}
     >
       <div className="model-editor reconstruction-editor">
-        <div className="model-fields">
+        <div className="model-fields" data-skygrid={skygrid}>
           {demographic && (
             <label className="stack">
               Demographic model
@@ -330,7 +367,17 @@ function ReconstructionDialog({
           <h3 className="section-title">Trace bindings</h3>
           {params.map((key) => (
             <label className="stack" key={key} data-active={key === active}>
-              {labels[key] || title(key)}
+              <span>
+                {labels[key] || title(key)}
+                {!boundValue(key) && hints[key] && (
+                  <span
+                    className="binding-origin"
+                    title="Detected from the first log. Each chain is resolved independently."
+                  >
+                    Auto
+                  </span>
+                )}
+              </span>
               <Input
                 aria-label={"Bind " + key}
                 placeholder={
@@ -340,7 +387,7 @@ function ReconstructionDialog({
                       ? "Automatic · numbered prefix or column list"
                       : "Automatic"
                 }
-                value={roles.includes(key) ? binding(draft, key) : (draft[key] ?? "")}
+                value={boundValue(key) ?? hints[key] ?? ""}
                 onFocus={() => setTarget(key)}
                 onChange={(e) => edit(key, e.target.value)}
               />
@@ -367,13 +414,13 @@ function ReconstructionDialog({
                 Maximum time from root height
                 <select
                   aria-label="Maximum time from root height"
-                  value={fixed ? "fixed" : (draft["max-height"] ?? "")}
+                  value={fixed ? "fixed" : (draft["max-height"] ?? (skygrid ? "upper" : ""))}
                   onChange={(e) => {
                     setFixed(e.target.value === "fixed")
                     edit("max-height", e.target.value === "fixed" ? "" : e.target.value)
                   }}
                 >
-                  <option value="">Automatic</option>
+                  {!skygrid && <option value="">Automatic</option>}
                   {Object.entries(heights).map(([key, label]) => (
                     <option key={key} value={key}>
                       {label}
@@ -393,7 +440,12 @@ function ReconstructionDialog({
                   />
                 </label>
               )}
-              <GridEditor grid={grid} set={setGrid} />
+              <GridEditor
+                grid={grid}
+                set={setGrid}
+                manual={skygrid ? manual : undefined}
+                setManual={skygrid ? setManual : undefined}
+              />
             </>
           ) : (
             <>
@@ -406,7 +458,11 @@ function ReconstructionDialog({
             </>
           )}
         </div>
-        <ColumnPicker active={labels[active] ?? active} choose={pick} />
+        <ColumnPicker
+          active={labels[active] ?? active}
+          choose={pick}
+          onSkygridHints={skygrid ? receiveHints : undefined}
+        />
       </div>
     </Frame>
   )

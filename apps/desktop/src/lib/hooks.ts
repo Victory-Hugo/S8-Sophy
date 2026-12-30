@@ -272,6 +272,7 @@ export function useColumns(search: string, offset: number, autoSelect = true) {
     status,
     indexes: page?.indexes,
     names: page?.names ?? noNames,
+    skygrid: page?.skygrid,
     total: page?.total ?? 0,
     delphy: page?.delphy ?? false,
     pageSize,

@@ -145,23 +145,30 @@ fn suffixes(role: &str) -> &'static [&'static str] {
 }
 
 pub(super) fn resolve<'a>(role: &str, f: &'a Frame) -> Option<&'a str> {
-    for suffix in suffixes(role) {
-        if let Some(c) = f
-            .columns
+    resolve_name(
+        role,
+        f.columns
             .iter()
-            .find(|c| !c.categorical() && c.name.eq_ignore_ascii_case(suffix))
-        {
-            return Some(&c.name);
+            .filter(|c| !c.categorical())
+            .map(|c| c.name.as_str()),
+    )
+}
+
+pub(super) fn resolve_name<'a>(
+    role: &str,
+    names: impl Iterator<Item = &'a str> + Clone,
+) -> Option<&'a str> {
+    for suffix in suffixes(role) {
+        if let Some(name) = names.clone().find(|name| name.eq_ignore_ascii_case(suffix)) {
+            return Some(name);
         }
     }
     for suffix in suffixes(role) {
-        let end = suffix.to_ascii_lowercase();
-        if let Some(c) = f
-            .columns
-            .iter()
-            .find(|c| !c.categorical() && c.name.to_ascii_lowercase().ends_with(&end))
-        {
-            return Some(&c.name);
+        if let Some(name) = names.clone().find(|name| {
+            name.get(name.len().saturating_sub(suffix.len())..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
+        }) {
+            return Some(name);
         }
     }
     None

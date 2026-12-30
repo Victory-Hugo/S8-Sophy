@@ -3,7 +3,12 @@ import type { useColumns } from "@/lib/hooks"
 import { number } from "@/lib/format"
 import { Button } from "./ui/button"
 
-export function ColumnStatus({ query }: { query: ReturnType<typeof useColumns> }) {
+type ColumnActivity = Pick<
+  ReturnType<typeof useColumns>,
+  "status" | "loading" | "error" | "progress" | "elapsed" | "cancel" | "retry"
+>
+
+export function ColumnStatus({ query }: { query: ColumnActivity }) {
   const { status, loading, error, progress, elapsed } = query
   if (!loading && !error && status !== "cancelled") return null
   const stage = progress?.stage || "Reading log header"

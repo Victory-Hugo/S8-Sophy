@@ -89,6 +89,22 @@
 .reconstruction-editor .model-fields .stack[data-active="true"] {
   color: var(--brand);
 }
+.reconstruction-editor .binding-origin {
+  display: inline-block;
+  margin-left: 7px;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.reconstruction-editor .model-fields[data-skygrid="true"] > .stack {
+  display: grid;
+  grid-template-columns: minmax(105px, 36%) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.reconstruction-editor .model-fields[data-skygrid="true"] input:disabled {
+  background: var(--faint);
+}
 .time-grid-editor {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

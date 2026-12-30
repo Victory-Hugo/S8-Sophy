@@ -124,6 +124,15 @@ def main():
     checks=[]
     def verify(case,actual,expected):
         checks.append((case,actual,expected,actual==expected))
+    # The reference driver chooses column bindings only. Capture Tracer's
+    # actual initial settings independently of the reconstruction results.
+    skygrid = [e for e in events if e["phase"]=="skygrid.settings"]
+    verify("skygrid.default-height",[e["name"] for e in skygrid
+           if e["kind"]=="combo" and "Upper 95% HPD" in e["details"]],["Upper 95% HPD"])
+    verify("skygrid.manual-range",[e["value"] for e in skygrid
+           if e["kind"]=="button" and "manual range" in e["name"]],["false"])
+    verify("skygrid.range-and-youngest",[(e["name"],e["enabled"]) for e in skygrid
+           if e["kind"]=="text"],[("","false"),("","false"),("0.0","true")])
     for file in ("temporal-data.tsv","temporal-clipboard.tsv"):
         verify(file,digest(release_dir/file),digest(release_dir/"temporal.tsv"))
     verify("temporal-pdf",(release_dir/"temporal.pdf").read_bytes()[:5],b"%PDF-")

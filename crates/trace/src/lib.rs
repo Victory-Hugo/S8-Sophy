@@ -15,6 +15,7 @@ mod stats;
 mod workspace;
 use anyhow::{Result, ensure};
 pub use data::{first_input_path, paths as input_paths};
+pub use demography::skygrid_hints;
 pub use diagnostic::{Diagnostics, diagnostics};
 use sophy_model::*;
 pub use stats::{Lag, Marginal, Summary, bootstrap_indices, marginal, summarize};

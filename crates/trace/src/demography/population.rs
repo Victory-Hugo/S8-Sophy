@@ -14,15 +14,18 @@ use sophy_model::{Compat, Request};
 use std::collections::BTreeMap;
 
 pub(super) type Mapping = BTreeMap<String, String>;
+fn series_index(name: &str, prefix: &str) -> Option<usize> {
+    name.strip_prefix(prefix)?
+        .trim_start_matches(['.', '_', '['])
+        .trim_end_matches(']')
+        .parse()
+        .ok()
+}
+
 fn indexed<'a>(f: &'a Frame, prefix: &str) -> Result<Vec<&'a Column>> {
     let mut found = vec![];
     for c in &f.columns {
-        if let Some(tail) = c.name.strip_prefix(prefix)
-            && let Ok(i) = tail
-                .trim_start_matches(['.', '_', '['])
-                .trim_end_matches(']')
-                .parse::<usize>()
-        {
+        if let Some(i) = series_index(&c.name, prefix) {
             found.push((i, c));
         }
     }
@@ -284,6 +287,37 @@ impl<'a> Skyline<'a> {
     }
 }
 
+const GRID_SERIES: &[&str] = &[
+    "skygrid.logPopSize",
+    "skygrid.logPopSizes",
+    "logPopSize",
+    "logPopSizes",
+    "logPop",
+];
+const GRID_CUTOFF: &str = "skygrid.cutOff";
+
+/// Header-only hints for the first log. Never substitute them for per-chain
+/// binding: numeric types, consecutive indices and transforms need real data.
+pub fn skygrid_hints(names: &[String]) -> BTreeMap<&'static str, &str> {
+    let mut hints = BTreeMap::new();
+    for &prefix in GRID_SERIES {
+        let mut indexes = names.iter().filter_map(|s| series_index(s, prefix));
+        if indexes.next().is_some() {
+            if indexes.next().is_some() && !names.iter().any(|s| s == prefix) {
+                hints.insert("skygrid-populations", prefix);
+            }
+            break;
+        }
+    }
+    if names.iter().any(|s| s == GRID_CUTOFF) {
+        hints.insert("cutoff", GRID_CUTOFF);
+    }
+    if let Some(root) = super::model::resolve_name("root", names.iter().map(String::as_str)) {
+        hints.insert("root-height", root);
+    }
+    hints
+}
+
 pub(super) struct Skygrid<'a> {
     logs: Vec<&'a Column>,
     cutoff: Input<'a>,
@@ -295,13 +329,7 @@ impl<'a> Skygrid<'a> {
             f,
             r.opt("skygrid-populations")
                 .or_else(|| r.opt("populations")),
-            &[
-                "skygrid.logPopSize",
-                "skygrid.logPopSizes",
-                "logPopSize",
-                "logPopSizes",
-                "logPop",
-            ],
+            GRID_SERIES,
             "skygrid-populations",
             meta,
         )?;
@@ -309,7 +337,7 @@ impl<'a> Skygrid<'a> {
             logs.len() >= 2,
             "SkyGrid requires two or more log population columns"
         );
-        let spec = r.opt("cutoff").unwrap_or("skygrid.cutOff");
+        let spec = r.opt("cutoff").unwrap_or(GRID_CUTOFF);
         let cutoff = if let Ok(n) = spec.parse::<f64>() {
             Input::Value(n)
         } else {

@@ -217,9 +217,13 @@ fn columns(r: &Request, offset: usize, limit: usize, search: &str, scan: &Scan) 
         }
     }
     scan.update("filter columns", count, Some(count))?;
-    Ok(
-        json!({"names":names,"indexes":indexes,"total":total,"offset":offset,"delphy":decoder.is_delphy()}),
-    )
+    let mut page = json!({"names":names,"indexes":indexes,"total":total,"offset":offset,"delphy":decoder.is_delphy()});
+    if offset == 0 && pattern.is_empty() && matches!(r.action, Action::Trace | Action::Demography) {
+        // Use the whole header even if the requested page ends mid-series.
+        let parameters = decoder.names().get(1..).unwrap_or_default();
+        page["skygrid"] = json!(sophy_trace::skygrid_hints(parameters));
+    }
+    Ok(page)
 }
 
 struct Saved {

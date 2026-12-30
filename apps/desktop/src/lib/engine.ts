@@ -76,6 +76,7 @@ export interface Page {
 export interface Columns {
   indexes?: number[]
   names: string[]
+  skygrid?: Options
   total: number
   offset: number
   delphy: boolean

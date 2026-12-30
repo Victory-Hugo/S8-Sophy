@@ -54,6 +54,38 @@ def exercise(app, root, cli, record):
     fixtures(log, trees)
     add(app, [log])
     app.wait('document.querySelector("#trace[data-ready=true]")')
+    menu(app, 'skygrid')
+    app.wait('document.querySelectorAll(".binding-origin").length===3')
+    defaults = {
+        'Bind skygrid-populations': 'skygrid.logPopSize', 'Bind cutoff': 'skygrid.cutOff',
+        'Bind root-height': 'rootHeight', 'Maximum time from root height': 'upper',
+        'Number of bins': '100', 'Time direction': '', 'Age of youngest tip': '0.0',
+    }
+    for key, value in defaults.items():
+        assert app.eval('document.querySelector(arguments[0]).value', f'[aria-label="{key}"]') == value, key
+    manual = '.time-grid-editor input[type=checkbox]'
+    app.wait('document.querySelectorAll(".time-grid-editor input:disabled").length===2')
+    app.shot('skygrid-defaults')
+    app.click(manual)
+    app.wait('!document.querySelector(".time-grid-editor input:disabled")')
+    app.type('input[aria-label="Minimum time"]', '0')
+    app.type('input[aria-label="Maximum time"]', '8')
+    app.click(manual)
+    app.button('Reconstruct')
+    grid(app, 1)
+    app.click('button[aria-label="Inspect original result"]')
+    app.wait('document.querySelector(".source-code")')
+    actual, = json.loads(app.eval('document.querySelector(".source-code").textContent'))
+    expected, = json.loads(sp.check_output([str(cli), 'demography', '--model', 'skygrid',
+        '--burnin-percent', '10', '--max-height', 'upper', str(log)]))
+    for key in ('grid', 'root', 'mapping', 'points', 'retained', 'removed'):
+        assert actual[key] == expected[key], key
+    assert actual['grid']['max_height'] == actual['root']['hpd95'][1] != actual['root']['median']
+    record.update(skygrid_defaults=defaults, skygrid_upper_matches_cli=True,
+                  skygrid_points=len(actual['points']))
+    app.click('button[aria-label="Inspect original result"]')
+    app.click('nav [data-screen="Traces"]')
+    app.wait('document.querySelector("#trace[data-ready=true]")')
     menu(app, 'createTemporal')
     app.type('input[aria-label="Minimum time"]', '0')
     app.type('input[aria-label="Maximum time"]', '8')

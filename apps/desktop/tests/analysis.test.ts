@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  activeGrid,
   analysisLabels,
   emptyTemporal,
   gridError,
@@ -49,6 +50,26 @@ const catalog = {
 } as unknown as Catalog
 
 describe("Analysis menu and grid", () => {
+  it("uses the SkyGrid age and keeps an inactive range out of the request", () => {
+    expect(gridFields({}, true)).toEqual({ bins: "100", min: "", max: "", youngest: "0.0", direction: "" })
+    expect(gridFields({}).youngest).toBe("")
+    const saved = {
+      "age-of-youngest": "2025",
+      "time-range": "1900..2025",
+      bins: "77",
+      "max-height": "median",
+    }
+    const grid = gridFields(saved, true)
+    expect(withGrid(saved, activeGrid(grid, true))).toEqual(saved)
+    const automatic = activeGrid(grid, false)
+    expect(withGrid(saved, automatic)).toEqual({
+      "age-of-youngest": "2025",
+      bins: "77",
+      "max-height": "median",
+    })
+    expect(gridError(automatic, true)).toContain("both")
+    expect(activeGrid(grid, true)).toEqual(grid)
+  })
   it("exposes the ten menu choices and 16 demographic parameterizations", () => {
     expect(Object.keys(analysisLabels)).toHaveLength(10)
     expect(Object.keys(modelNames)).toHaveLength(16)

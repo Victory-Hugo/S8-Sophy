@@ -19,6 +19,43 @@ fn wait(session: &mut Session, id: &Value) -> Result<Value> {
 }
 
 #[test]
+fn skygrid_hints_use_the_full_first_header_without_reading_samples() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("grid.log");
+    let mut session = Session::new()?;
+    let mut request = json!({"op":"columns","task":{"action":"trace","inputs":[path]},"limit":1});
+    fs::write(
+        &path,
+        "state\tage(root)\tskygrid.logPopSize1\tskygrid.logPopSize2\tskygrid.cutOff\trootHeight\n",
+    )?;
+    let page = session.call(request.clone())?;
+    assert_eq!(page["names"], json!(["age(root)"]));
+    assert_eq!(
+        page["skygrid"],
+        json!({
+            "skygrid-populations":"skygrid.logPopSize","cutoff":"skygrid.cutOff","root-height":"rootHeight"
+        })
+    );
+    request["offset"] = json!(1);
+    assert!(session.call(request.clone())?.get("skygrid").is_none());
+    request["offset"] = json!(0);
+    request["task"]["action"] = json!("demography");
+    fs::write(
+        &path,
+        "state\tlogPopSizes[0]\tlogPopSizes[1]\tΔ.treeHeight\n",
+    )?;
+    assert_eq!(
+        session.call(request.clone())?["skygrid"],
+        json!({
+            "skygrid-populations":"logPopSizes","root-height":"Δ.treeHeight"
+        })
+    );
+    fs::write(&path, "state\tposterior\tage(root)\tlogPopSize1\n")?;
+    assert_eq!(session.call(request)?["skygrid"], json!({}));
+    Ok(())
+}
+
+#[test]
 fn paginated_columns_share_the_decoder_and_do_not_replace_analysis() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("a.log");

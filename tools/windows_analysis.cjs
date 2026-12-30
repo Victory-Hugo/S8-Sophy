@@ -48,13 +48,14 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
     assert.equal(value.length,ref.length)
     let points=0
     for(let i=0;i<value.length;i++){
-      for (const field of ["model","chain","unit","grid","mapping","retained","removed","first_state","last_state","points"]) {
+      for (const field of ["model","chain","unit","grid","mapping","root","retained","removed","first_state","last_state","points"]) {
         assert.deepEqual(value[i][field],ref[i][field],key+" / "+field)
       }
       points+=value[i].points.length
     }
     checks[key]={models,points,all_grid_fields_equal:true,
       sha256:createHash('sha256').update(JSON.stringify(value.map(s=>s.points))).digest('hex')}
+    return value
   }
   const col = name => page.locator('#parameterList .sp-param[data-column="'+name+'"]')
   const select = async name => {
@@ -123,8 +124,60 @@ module.exports = async ({page,dir,review,btn,nav,tab,screenshot,meta,cli,detail}
   await btn("Remove All Filters")
   await values(raw)
   checks.real_filter={before:raw.retained,after:filtered.retained,restored:true,summary_matches_cli:true}
+  const waitHints=()=>page.waitForFunction(()=>document.querySelectorAll(".binding-origin").length===3)
+  const manual=fields("Use manual range for bins")
+  const min=fields("Minimum time"),max=fields("Maximum time")
+  const height=fields("Maximum time from root height")
+  const reconstruct=dialog.getByRole("button",{name:"Reconstruct",exact:true})
+  const defaults={
+    "Bind skygrid-populations":"skygrid.logPopSize",
+    "Bind cutoff":"skygrid.cutOff",
+    "Bind root-height":"rootHeight",
+    "Maximum time from root height":"upper",
+    "Number of bins":"100","Time direction":"","Age of youngest tip":"0.0"
+  }
+  for(const theme of ["dark","light"]) {
+    await fields("Appearance").selectOption(theme)
+    await choose("skygrid")
+    await waitHints()
+    for(const [label,val] of Object.entries(defaults)) assert.equal(await fields(label).inputValue(),val,label)
+    assert.equal(await height.locator("option:checked").innerText(),"Upper 95% HPD")
+    assert.ok(!await manual.isChecked() && await min.isDisabled() && await max.isDisabled())
+    await screenshot("skygrid-defaults-"+theme)
+    if(theme==="dark") await btn("Cancel")
+  }
+  await btn("Reconstruct")
+  const [result]=await verify("real_skygrid_default",real,["skygrid"],["--model","skygrid"])
+  assert.equal(result.grid.max_height,result.root.hpd95[1])
+  assert.notEqual(result.grid.max_height,result.root.median)
+  assert.equal(result.grid.bins,100)
+  checks.skygrid_defaults={...defaults,manual:false,root_upper:true}
+  await screenshot("skygrid-default-result")
   await choose("skygrid")
+  await waitHints()
+  await manual.check()
+  assert.ok(await min.isEnabled() && await max.isEnabled() && await reconstruct.isDisabled())
+  await min.fill("0")
+  await max.fill("0")
+  assert.ok(await reconstruct.isDisabled())
+  await max.fill("8")
+  await height.selectOption("median")
+  await fields("Number of bins").fill("23")
+  await screenshot("skygrid-manual")
+  await btn("Reconstruct")
+  await verify("real_skygrid_manual",real,["skygrid"],["--model","skygrid","--time-range","0..8","--max-height","median","--bins","23"])
+  await choose("skygrid")
+  await waitHints()
+  assert.ok(await manual.isChecked() && await min.isEnabled() && await max.isEnabled())
+  assert.equal(await max.inputValue(),"8")
+  assert.equal(await height.inputValue(),"median")
+  await manual.uncheck()
+  assert.ok(await min.isDisabled() && await max.isDisabled())
+  await height.selectOption("upper")
   await fields("Number of bins").fill("25")
+  await manual.check()
+  assert.equal(await max.inputValue(),"8")
+  await manual.uncheck()
   await screenshot("skygrid-controls")
   await btn("Reconstruct")
   await verify("real_skygrid",real,["skygrid"],["--model","skygrid","--bins","25"])

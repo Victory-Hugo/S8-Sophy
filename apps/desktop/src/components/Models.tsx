@@ -27,11 +27,22 @@ import {
 } from "@/lib/history"
 import type { Options } from "@/lib/engine"
 
-export function ColumnPicker({ active, choose }: { active: string; choose: (name: string) => void }) {
+export function ColumnPicker({
+  active,
+  choose,
+  onSkygridHints,
+}: {
+  active: string
+  choose: (name: string) => void
+  onSkygridHints?: (hints: Options) => void
+}) {
   const [search, setSearch] = useState("")
   const [offset, setOffset] = useState(0)
   const query = useColumns(search, offset, false)
   const { names, total, pageSize, status } = query
+  useEffect(() => {
+    if (query.skygrid) onSkygridHints?.(query.skygrid)
+  }, [query.skygrid, onSkygridHints])
   useEffect(() => {
     if (status === "ready" && offset > 0 && offset >= total) setOffset(0)
   }, [status, offset, total])
