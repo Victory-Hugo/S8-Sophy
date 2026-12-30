@@ -23,6 +23,14 @@
 .sp-app .tool-nav button.sp-rail-item {
   transition: none;
 }
+@media (forced-colors: none) {
+  /* A quick click can leave :hover and aria-current active together for
+     one or more paints. Keep the selected rim stable as the pointer leaves. */
+  .sp-app .tool-nav button.sp-rail-item[aria-current="page"] {
+    background: var(--sp-action);
+    border-color: transparent;
+  }
+}
 .sp-app .tool-nav button.sp-rail-item:focus-visible {
   outline-offset: -2px;
 }
