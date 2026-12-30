@@ -478,8 +478,14 @@ def gui_checks(env):
     for name,n,screens in [('browser',24,40),('trace-browser',20,27)]:
         d=passed(E/name/'summary.json')
         require(d['engine']==linux and len(d['tests'])>=n and d['count']>=screens,name)
+        ref(E/name/'report.json',d['sha256'])
         require(len(list((E/name).glob('*.png')))==d['count'],name+' frames')
         browser[name]=dict(tests=d['tests'],screens=d['count'],max_reply_bytes=d['max_reply_bytes'])
+    lanes=passed(E/'trace-browser/report.json')['laneSizing']
+    require([v['viewport'] for v in lanes]==[1440,1250,1440] and lanes[0]==lanes[2] and
+            lanes[0]['svg']>lanes[1]['svg']>68 and lanes[0]['preview']>lanes[1]['preview']>0 and
+            all(v['focused'] and v['preview']==64*math.ceil((v['svg']-68)*v['dpr']/64)
+                for v in lanes),'32-chain resize resolution and keyboard focus')
     recovery=native['recovery']
     require(recovery['cancel_then_retry'] and recovery['keyboard_import_and_detail'] and
             recovery['keyboard_chain'] and recovery['relocation']['forgotten'] and

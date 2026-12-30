@@ -219,6 +219,35 @@ const draw = async () =>
 const burn = (percent) => page.selectOption("#burn", String(percent))
 const detail = () => page.locator("#detail").click()
 const attr = (selector, key) => page.locator(selector).first().getAttribute(key)
+// The first result uses a provisional width. Its replacement can arrive
+// between two key presses. Wait for the actual lane and the matching Rust
+// preview, not merely the next change of a job or width attribute.
+async function measuredLane(windowWidth, previous = null) {
+  const handle = await wait(
+    ({ viewport, previous }) => {
+      const plot = document.querySelector("#trace[data-ready=true] #traces")
+      const scroller = plot?.querySelector(".ice-trace-scroll")
+      const lane = scroller?.querySelector('[data-slot-id="1"] svg')
+      const svg = Number(lane?.getAttribute("width"))
+      if (!svg || innerWidth !== viewport || Math.abs(svg - scroller.clientWidth) > 1) return false
+      // This single-parameter fixture is below both drawing caps. The lane
+      // reserves 68 CSS pixels and requests the next whole 64-pixel bucket.
+      const dpr = devicePixelRatio
+      const pixels = (svg - 68) * dpr
+      const preview = Number(plot.dataset.previewWidth)
+      if (previous && (svg === previous.svg || preview === previous.preview)) return false
+      if (!(preview >= pixels && preview < pixels + 64 && preview % 64 === 0)) return false
+      return { viewport, svg, dpr, preview, focused: document.activeElement === lane }
+    },
+    { viewport: windowWidth, previous },
+  )
+  const frame = await handle.jsonValue()
+  await handle.dispose()
+  assert.ok(frame.focused, "resizing must preserve the focused chain")
+  await ready("x", 32)
+  assert.ok(latest.every((row) => row.workspace.width === frame.preview))
+  return frame
+}
 // Set the auto-sized inner columns before resizing their parent. While
 // unset, the side plot is a percentage of the remaining parameter width.
 const panels = ["side", "density", "params", "files"]
@@ -755,26 +784,29 @@ try {
       const readout = viewport.locator('[data-slot-id="1"] output')
       assert.equal(await readout.textContent(), "Burn-in · State 0 · 0")
       const size = page.viewportSize()
-      const before = await attr("#traces", "data-preview-width")
+      const before = await measuredLane(size.width)
+      const summaries = latest.map((row) => row.workspace.summary)
       await page.keyboard.press("End")
       assert.equal(await readout.textContent(), "State 95 · 16")
       await page.setViewportSize({ ...size, width: 1250 })
-      await wait((n) => {
-        const width = document.querySelector("#traces")?.dataset.previewWidth
-        return width && width !== n
-      }, before)
-      await ready("x", count)
+      const narrow = await measuredLane(1250, before)
+      assert.ok(narrow.svg < before.svg && narrow.preview < before.preview)
+      assert.deepEqual(
+        latest.map((row) => row.workspace.summary),
+        summaries,
+      )
       assert.equal(await readout.textContent(), "State 95 · 16")
       await page.keyboard.press("ArrowLeft")
       assert.equal(await readout.textContent(), "State 94 · 40")
       await page.keyboard.press("Home")
-      const narrow = await attr("#traces", "data-preview-width")
       await page.setViewportSize(size)
-      await wait((n) => {
-        const width = document.querySelector("#traces")?.dataset.previewWidth
-        return width && width !== n
-      }, narrow)
-      await ready("x", count)
+      const restored = await measuredLane(size.width, narrow)
+      assert.deepEqual(restored, before)
+      assert.deepEqual(
+        latest.map((row) => row.workspace.summary),
+        summaries,
+      )
+      check.laneSizing = [before, narrow, restored]
       assert.equal(await readout.textContent(), "Burn-in · State 0 · 0")
       assert.equal(await viewport.evaluate((el) => el.scrollTop), 0)
       await viewport.focus()
