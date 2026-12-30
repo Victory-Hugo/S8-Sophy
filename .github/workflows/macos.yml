@@ -1,12 +1,87 @@
 name: macOS release builds
 on:
   workflow_dispatch:
+    inputs:
+      source:
+        description: Source commit or release tag to package
+        type: string
+        required: true
+        default: v0.0.1
 
 permissions:
   contents: read
 
 jobs:
   build:
+    runs-on: macos-26
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build the Rust CLI and TUI
+        run: |
+          git rev-parse HEAD
+          rustc -Vv
+          rustup target add "$TARGET"
+          cargo build --locked --release --target "$TARGET" -p sophy
+          mkdir -p package/bin
+          cp "target/$TARGET/release/sophy" package/bin/
+          git rev-parse HEAD > package/REVISION
+          cp tests/fixtures/inputs/stats10.log package/
+      - name: Bundle Sophy.app
+        working-directory: apps/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm run tauri -- build --target "$TARGET" --bundles app --config '{"bundle":{"category":"Education","macOS":{"minimumSystemVersion":"12.0"}}}' -- --locked
+          git diff --exit-code -- package-lock.json src-tauri/Cargo.lock
+          ditto "src-tauri/target/$TARGET/release/bundle/macos/Sophy.app" ../../package/Sophy.app
+      - name: Check architecture and sign the application locally
+        working-directory: package
+        run: |
+          app=Sophy.app
+          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          for binary in bin/sophy "$exe"; do
+            test "$(lipo -archs "$binary")" = "$ARCH"
+            otool -L "$binary"
+          done
+          codesign --force --sign - --timestamp=none bin/sophy
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --strict --verbose=2 bin/sophy
+          codesign --verify --deep --strict --verbose=2 "$app"
+          COPYFILE_DISABLE=1 tar -czf "../macos-$ARCH.tar.gz" Sophy.app bin REVISION stats10.log
+          shasum -a 256 "../macos-$ARCH.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.arch }}
+          path: macos-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+
+  verify:
+    needs: build
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -16,72 +91,31 @@ jobs:
           - runner: macos-26-intel
             arch: x86_64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_STRIP: debuginfo
-      ARCH: ${{ matrix.arch }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          package-manager-cache: false
-      - name: Build the Rust CLI and TUI
+          name: macos-${{ matrix.arch }}
+      - name: Verify the package on its own architecture
         run: |
-          test "$(uname -m)" = "$ARCH"
-          rustc -Vv
-          cargo build --release --locked -p sophy
-          ./target/release/sophy --version
-          ./target/release/sophy analyse --column x --burnin-samples 0 tests/fixtures/inputs/stats10.log > "$RUNNER_TEMP/test.json"
-          python3 - "$RUNNER_TEMP/test.json" <<'PY'
-          import json, sys
-          row, = json.load(open(sys.argv[1]))
+          arch="$(uname -m)"
+          test "$arch" = "${{ matrix.arch }}"
+          shasum -a 256 "macos-$arch.tar.gz"
+          tar -xzf "macos-$arch.tar.gz"
+          cat REVISION
+          codesign --verify --strict --verbose=2 bin/sophy
+          codesign --verify --deep --strict --verbose=2 Sophy.app
+          ./bin/sophy --version
+          ./bin/sophy analyse --column x --burnin-samples 0 stats10.log > result.json
+          python3 - <<'PY'
+          import json
+          row, = json.load(open("result.json"))
           assert (row["count"], row["mean"], row["median"]) == (10, 14.5, 5.5)
           PY
-      - name: Bundle Sophy.app
-        working-directory: apps/desktop
-        run: |
-          npm ci --no-audit --no-fund
-          npm run tauri -- build --bundles app --config '{"bundle":{"macOS":{"minimumSystemVersion":"12.0"}}}' -- --locked
-          git diff --exit-code -- package-lock.json src-tauri/Cargo.lock
-      - name: Verify native binaries and launch the desktop
-        run: |
-          mkdir -p package/bin
-          cp target/release/sophy package/bin/
-          ditto apps/desktop/src-tauri/target/release/bundle/macos/Sophy.app package/Sophy.app
-          cd package
-          app=Sophy.app
-          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-          for binary in bin/sophy "$exe"; do
-            lipo -verify_arch "$ARCH" "$binary"
-            otool -L "$binary"
-          done
-          codesign --force --sign - --timestamp=none bin/sophy
-          codesign --force --sign - --timestamp=none "$app"
-          codesign --verify --strict --verbose=2 bin/sophy
-          codesign --verify --deep --strict --verbose=2 "$app"
+          exe="Sophy.app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' Sophy.app/Contents/Info.plist)"
           "$exe" >"$RUNNER_TEMP/desktop.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           sleep 6
           cat "$RUNNER_TEMP/desktop.log"
           kill -0 "$pid"
-          kill "$pid"
-          wait "$pid" || true
-          trap - EXIT
-          ./bin/sophy --version
-          printf '%s\n' "$GITHUB_SHA" > REVISION
-          COPYFILE_DISABLE=1 tar -czf "../macos-$ARCH.tar.gz" Sophy.app bin REVISION
-          shasum -a 256 "../macos-$ARCH.tar.gz"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-${{ matrix.arch }}
-          path: macos-${{ matrix.arch }}.tar.gz
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 5
