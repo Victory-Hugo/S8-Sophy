@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Exercise Temporal Analysis project persistence in an isolated Linux WebKit profile."""
+import argparse
+import json
+from pathlib import Path
+import subprocess as sp
+import tempfile
+
+from desktop_driver import Native
+from desktop_ice import add
+from pty_matrix import sha, write
+from trace_history import fixtures
+
+
+def menu(app, action):
+    app.click('button[aria-label="Analysis"]')
+    selector = f'[data-analysis="{action}"]'
+    app.wait(f'document.querySelector(\'{selector}\')')
+    app.click(selector)
+    app.wait('document.querySelector("[role=dialog]")')
+
+
+def grid(app, size):
+    app.wait(f"""!document.querySelector('[role=dialog]') &&
+        document.querySelectorAll("table[aria-label=History] tbody tr").length==={size} &&
+        document.querySelector('[data-testid=plot]') && !document.querySelector('[role=alert]')""")
+
+
+def project(app, path, save):
+    app.click('[aria-label="Project menu"]')
+    app.click(f'section.file-menu button:nth-of-type({3 if save else 2})')
+    app.wait('document.querySelector(\'[aria-label="Project path"]\')')
+    app.type('input[aria-label="Project path"]', path.resolve())
+    app.button('Save project' if save else 'Open project')
+    app.wait('!document.querySelector("[role=dialog]")')
+
+
+def exercise(app, root, cli, record):
+    app.wait('document.body.textContent.includes("Ready") && !document.querySelector("#sophy-launch")')
+    app.do('/window/rect', dict(width=1260, height=790))
+    log, trees, document = root/'history.log', root/'history.trees', root/'temporal.json'
+    fixtures(log, trees)
+    add(app, [log])
+    app.wait('document.querySelector("#trace[data-ready=true]")')
+    menu(app, 'createTemporal')
+    app.type('input[aria-label="Minimum time"]', '0')
+    app.type('input[aria-label="Maximum time"]', '8')
+    app.type('input[aria-label="Number of bins"]', '23')
+    app.button('Create analysis')
+    app.wait('document.querySelector(".temporal-start")')
+    layers = []
+    for i, col in enumerate(('transition', 'transition2')):
+        menu(app, 'appendDensity')
+        app.type('input[aria-label="Bind density-column"]', col)
+        app.button('Add curve')
+        grid(app, i + 1)
+        layers.append({'model': 'time-density', 'density-column': col})
+    project(app, document, True)
+    saved = json.loads(document.read_bytes())
+    workspace = saved['project']['workspace']
+    assert workspace['screen'] == 'Temporal'
+    assert json.loads(workspace['options']['demography']['overlay']) == layers
+    assert document.stat().st_size < 16384
+    app.click('[aria-label="Close Temporal Analysis"]')
+    app.button('Close analysis')
+    app.wait('document.querySelector("#trace[data-ready=true]")')
+    project(app, document, False)
+    grid(app, 2)
+    app.shot('restored')
+    app.click('button[aria-label="Inspect original result"]')
+    app.wait('document.querySelector(".source-code")')
+    restored = json.loads(app.eval('document.querySelector(".source-code").textContent'))
+    assert [v['model'] for v in restored] == ['time-density','time-density #2']
+    for value, layer in zip(restored, layers):
+        single, = json.loads(sp.check_output([str(cli), 'demography', '--model', 'time-density',
+            '--density-column', layer['density-column'], '--time-range','0..8', '--bins', '23',
+            '--burnin-percent', '10', str(log)]))
+        for k in ('grid', 'mapping', 'points', 'retained', 'removed'):
+            assert value[k] == single[k], k
+    assert restored[0]['points'] != restored[1]['points']
+    record.update(project_bytes=document.stat().st_size, independent_bindings=True,
+                  compared_points=sum(len(v['points']) for v in restored), equal_to_individual_cli=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--bin', required=True, type=Path)
+    p.add_argument('--out', required=True, type=Path)
+    args = p.parse_args()
+    assert __debug__
+    args.out.mkdir(parents=True)
+    Path('scratch').mkdir(exist_ok=True)
+    binary, cli = args.bin/'sophy-desktop', args.bin/'sophy'
+    result = dict(status='FAIL', desktop_sha256=sha(binary), cli_sha256=sha(cli))
+    try:
+        with Native(binary.resolve(), args.out) as app, tempfile.TemporaryDirectory(dir='scratch') as d:
+            try:
+                exercise(app, Path(d).resolve(), cli.resolve(), result)
+            except Exception:
+                app.shot('failure')
+                raise
+        result['status'] = 'PASS'
+    finally:
+        write(args.out/'summary.json', result)
+    print(result['status'], result['compared_points'], 'points after project reload')
+
+
+if __name__ == '__main__':
+    main()

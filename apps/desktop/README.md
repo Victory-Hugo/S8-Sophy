@@ -30,6 +30,16 @@ The browser harness serves the built assets through a local Playwright route and
 
 Each run creates a new `.local/browser-*` directory with test inputs, screenshots, output files and a JSON report. The report includes command and response checks, task IDs, request hashes, response sizes, selection frame times, and hashes of the browser screenshots and engine. Keep these results local. Platform-specific checks still need the actual desktop window for native dialogs, project files, SSH, startup, memory measurements and process shutdown.
 
+### Native startup and Tracer Analysis checks
+
+Run these short checks from the repository root with matching GUI and CLI executables in `bin/`. Use fresh output directories. Linux uses WebKitGTK with an isolated profile to save and reopen a two-curve project. The Windows checks run through WSL interop with Node for Windows and WebView2. The startup probe also requires MinGW, NumPy, Pillow and FFmpeg. It samples only the new Sophy window. The menu check requires the local read-only Delphy logs used by `tools/ui_performance.py` and generates small paired-tree and categorical fixtures separately.
+
+```sh
+bash tools/guard.sh 1850 bash tools/desktop-test.sh tools/desktop_analysis.py --bin bin --out reports/linux-analysis
+bash tools/guard.sh 1200 python3 -B tools/windows_startup.py --bin bin --out reports/windows-startup
+PYTHONPATH=.local/python bash tools/guard.sh 1400 /usr/bin/python3 -B tools/windows_analysis.py --bin bin --out reports/windows-analysis
+```
+
 ## Frontend boundaries
 
 - `src/lib/engine.ts` is the typed IPC boundary. `store.ts` tracks active job IDs, reads one bounded page at a time and drains outstanding requests before a host change. `hooks.ts` coalesces rapid workspace edits.

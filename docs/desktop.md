@@ -84,6 +84,8 @@
 
 ## 外观与布局
 
+启动时，窗口在首屏准备好后显示，Sophy 标志轻微放大并淡出。下方光带只表示正在加载。若前端启动异常，约 5 秒后可点击 **Reload Sophy** 重试。
+
 顶部 **Appearance** 默认选择 **System**，运行时跟随操作系统外观。**Light** 和 **Dark** 固定主题。打开 **View settings**，关闭 **Translucent panels** 可使用实色背景，打开 **Reduce motion** 可关闭过渡动画。
 
 鼠标按住工具或标签会立即出现按压状态。快速点击后仍会显示一次短暂的缩放和高亮，Tracer 当前页下方会展开指示线。用键盘激活按钮也有相同反馈。参数列表只改变选区高亮，拖动时保持行位置不变。
@@ -140,6 +142,31 @@
 **Report** 选择完整报告、短报告或每个文件一行。短报告可附加标准误、95% HPD 和 ESS。完整报告可用 **Combined** 附加拼接链估计，或用 **Independent** 分开分析列集不同的文件。Combined 输出使用长表 TSV 或 JSON。
 
 ## 人口史
+
+### 从 Tracer 打开 Analysis
+
+导入日志后，在 **Tracer** 顶栏点击项目名和兼容模式右侧的 **Analysis**。没有启用日志时，菜单项会显示为灰色。默认使用 Sophy 的计算口径。要沿用原版的口径，请先在右上角 **Toggle properties → Method** 中选择 **Tracer 1.7.2**。新分析使用发起时的日志顺序、启用状态、逐链 Burn-in、抽稀和后验筛选条件。
+
+| Analysis 菜单项 | 操作 |
+|---|---|
+| Demographic Reconstruction | 从 16 种参数模型中选取模型，绑定种群大小等参数，点击 **Reconstruct** |
+| Bayesian Skyline Reconstruction | 指定树文件、种群大小和分组大小列 |
+| GMRF Skyride Reconstruction | 指定树文件，选择对数种群大小列 |
+| SkyGrid Reconstruction | 选择对数种群大小序列和网格高度 |
+| Lineages Through Time | 指定树文件，设置时间轴，重建谱系数量 |
+| Create Temporal Analysis | 填写标题、网格数、起止时间，点击 **Create analysis** |
+| Add Demographic Reconstruction | 在当前时间轴添加一条参数模型曲线 |
+| Add Bayesian Skyline Reconstruction | 在同一时间轴添加一条 Skyline 曲线 |
+| Add Time Density | 选择一个时间参数，叠加其后验密度 |
+| Find Conditional Posterior Distributions | 选择列，填写数值范围或勾选分类值，点击 **Apply Filter Changes** |
+
+重建和时间分析都支持手动输入列名，也可以点选日志列。对于带数字后缀的序列，请核对列名前缀。每个使用树的分析都需要按启用的日志顺序指定一一配对的后验树文件。
+
+**时间分析** 同时保留一个共享时间轴。创建前，三个 **Add** 项为灰色。可以重复添加同一模型并使用不同的列。在 **Manage curves** 编辑、移动或删除单条曲线。所有曲线共享输入、时间轴和样本筛选，所有 Skyline 曲线共享配对树。用 **Time axis** 修改范围。切回 Tracer 后，通过 **Analysis → Open · 标题** 返回。要更换日志组，请先保存当前时间分析，再用 **Close Temporal Analysis** 关闭并新建。保存项目时请停留在时间分析页，以便下次直接恢复该页和列绑定。
+
+**条件后验** 对同一个分类条件中勾选的值取并集，对不同条件取交集。数值上下界包含端点。若要预览某个分类变量的取值，先在 Tracer 中选中它。应用后，**Analysis** 旁的圆点表示筛选生效。重新打开最后一项，点击 **Remove All Filters** 可恢复原有的 Burn-in 后样本。筛选不会改写日志文件。
+
+### 从 Demography 选择多个模型
 
 在 **Demography** 打开 **Choose models**。左侧按勾选次序排列模型。中间点击某个角色输入框，右侧点击日志列名完成映射。也可手工填写列名、`exp(C)`、`log(C)`、`neg(C)` 或 `const:200`。可选映射留空时由引擎匹配。勾选 **Temporal overlay on a shared time grid** 可将多个模型置于相同时间网格。选择 **time-density** 时指定观测列。在 **History table** 查看模型记录或逐时间格均值、中位数、上下界和有效数。
 

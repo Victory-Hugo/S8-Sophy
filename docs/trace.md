@@ -124,7 +124,11 @@ sophy demography demo.log --model temporal --overlay constant,exponential,time-d
   --density-column transition --age-of-youngest 2026-01-01 \
   --time-range 2018..2026 --max-height 8 --center median --solid-interval \
   --panel-data overlay.tsv --pdf overlay.pdf
+sophy demography demo.log --model temporal --time-range 0..8 --bins 23 \
+  --overlay '[{"model":"time-density","density-column":"transition"},{"model":"time-density","density-column":"transition2"}]'
 ```
+
+最后一条命令对应桌面端两次 **Add Time Density**。需要重复同一模型或分别指定列时，给 `--overlay` 传入 JSON 数组，每个对象表示一条曲线。重复的名称按顺序加上 ` #2`、` #3` 等后缀。参数模型用 `map`，如 `{"model":"constant","map":"n0=n0"}`。Skyline 可指定 `groups`、`skyline-populations`、`change` 和 `growth-rate`。时间密度必须指定 `density-column`，可选 `absolute-dates`。字段值均为字符串，包括 `"true"` 和 `"false"`。数组中的曲线共享原始日志、筛选、时间网格和配对树，逐曲线的字段不应再作为全局选项提供。同一模型只用一次且共用映射时，仍可使用逗号分隔的简写。
 
 `--model` 默认 `constant`，也可用逗号分隔多个模型。`--model temporal --overlay ...` 固定为同一时间轴，多链采用第一条链的网格。默认 100 个网格点，`--bins` 范围为 2 至 2000。每个后验样本单独求轨迹，逐格汇总 `count`、`mean`、`median`、`lower`、`upper`。没有样本贡献的格子保留空值。`--center mean` 可将默认中位线换成均值，`--solid-interval` 填充上下界之间的区域。
 
