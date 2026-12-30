@@ -217,3 +217,58 @@ fn state_identity_before_selection_and_restart() -> anyhow::Result<()> {
     assert!(run(&r).is_err());
     Ok(())
 }
+
+#[test]
+fn skygrid_axes_are_identical_in_vector_and_preview_and_never_transform_summaries()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("grid.log");
+    let mut text = String::from(
+        "state\trootHeight\tskygrid.cutOff\tskygrid.logPopSize1\tskygrid.logPopSize2\tskygrid.logPopSize3\n",
+    );
+    for i in 0..40 {
+        let delta = i as f64 / 200.;
+        text.push_str(&format!(
+            "{i}\t{}\t4\t{}\t{}\t{}\n",
+            5. + delta,
+            6. + delta,
+            15. + delta,
+            9. + delta
+        ));
+    }
+    write(&log, text)?;
+    let mut r = request(&log, "skygrid");
+    r.compat = Compat::Tracer;
+    r.options.remove("max-height");
+    set(&mut r, "preview-width", "100");
+    set(&mut r, "solid-interval", "true");
+    let f = dir.path().join("grid.svg");
+    set(&mut r, "svg", f.to_str().unwrap());
+    let v = run(&r)?;
+    let trace = &v[0];
+    let layer = &trace["preview"][0];
+    assert_eq!(layer["axis"]["log"], true);
+    assert_eq!(layer["axis"]["x"], serde_json::json!([0., 4.]));
+    assert_eq!(layer["axis"]["y"], serde_json::json!([10., 10000000.]));
+    assert_eq!(layer["root_lines"][1][1], "Mean");
+    let svg = std::fs::read_to_string(f)?;
+    assert!(svg.contains("population (log10)") && svg.contains("class=\"credible-band\""));
+    assert!(!svg.contains("NaN"));
+    set(&mut r, "population-scale", "linear");
+    set(&mut r, "center", "mean");
+    set(&mut r, "hide-interval", "true");
+    let f = dir.path().join("linear.svg");
+    set(&mut r, "svg", f.to_str().unwrap());
+    let linear = run(&r)?;
+    assert_eq!(linear[0]["points"], trace["points"]);
+    assert_eq!(linear[0]["root"], trace["root"]);
+    assert_eq!(linear[0]["preview"][0]["axis"]["log"], false);
+    assert_eq!(linear[0]["preview"][0]["root_lines"][1][1], "Median");
+    let svg = std::fs::read_to_string(f)?;
+    assert!(!svg.contains("credible-band") && !svg.contains("log10"));
+    set(&mut r, "population-scale", "log");
+    set(&mut r, "y-range", "0..10");
+    r.options.remove("svg");
+    assert_eq!(run(&r)?[0]["preview"][0]["axis"]["log"], false);
+    Ok(())
+}

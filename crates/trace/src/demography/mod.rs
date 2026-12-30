@@ -218,8 +218,14 @@ impl Selection<'_> {
             "skygrid" => {
                 let model = Skygrid::bind(r, f, &mut meta)?;
                 if grid.tracer {
-                    warnings.push("Tracer exponentiates summaries on the log scale using the first raw cutoff and repeats the final knot");
-                    model.tracer(grid, rows, budget)?
+                    if model.varying_cutoff(rows) {
+                        warnings.push("SkyGrid cutoff varies. Tracer uses the first raw cutoff for all samples.");
+                    }
+                    let points = model.tracer(grid, rows, budget)?;
+                    if points.windows(2).any(|pair| pair[0].time == pair[1].time) {
+                        warnings.push("Tracer repeats the final knot when extending the curve beyond the SkyGrid cutoff");
+                    }
+                    points
                 } else {
                     skygrid = Some(model);
                     vec![]
@@ -519,10 +525,26 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
                     .collect();
                 let mut l = Layer::new(h.chain, &h.model, "demography", dots);
                 l.unit = h.unit.into();
-                l.root = h
-                    .root
-                    .as_ref()
-                    .map(|v| [v.hpd95[0], v.median, v.mean, v.hpd95[1]].map(|z| h.grid.time(z)));
+                l.root = h.root.as_ref().map(|v| {
+                    let mut marks =
+                        [v.hpd95[0], v.median, v.mean, v.hpd95[1]].map(|z| h.grid.time(z));
+                    if h.grid.tracer && h.model == "skygrid" {
+                        // SkyGridDialog omits marks at the far time boundary
+                        // and only draws a centre when both centres qualify.
+                        for t in &mut marks {
+                            if *t <= 0.
+                                || (h.grid.calendar && *t <= h.grid.min)
+                                || (!h.grid.calendar && *t >= h.grid.max)
+                            {
+                                *t = f64::NAN;
+                            }
+                        }
+                        if !marks[1].is_finite() || !marks[2].is_finite() {
+                            marks[1..=2].fill(f64::NAN);
+                        }
+                    }
+                    marks
+                });
                 l
             })
             .collect::<Vec<_>>();

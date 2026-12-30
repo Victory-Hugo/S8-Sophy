@@ -705,3 +705,120 @@ fn numeric_integer_density_uses_the_estimates_curve_without_changing_type_or_sta
     assert!(q.iter().all(|k| p.contains(k)));
     Ok(())
 }
+
+#[test]
+fn numeric_facets_share_only_like_parameters_and_preserve_ink() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for kind in ["histogram", "density"] {
+        let mut r = command(dir.path(), &["alpha", "beta"])?;
+        set(&mut r, "panel", kind);
+        set(&mut r, "plot-columns", "1/3");
+        set(&mut r, "legend", "top");
+        let (full, one) = exported_svg(&mut r, dir.path(), kind)?;
+        assert_eq!(square_panes(&one), 1);
+        set(&mut r, "plot-layout", "parameter");
+        let (split, two) = exported_svg(&mut r, dir.path(), &format!("{kind}-split"))?;
+        assert_eq!(square_panes(&two), 2);
+        assert_eq!(full, split);
+        assert!(two.contains(">alpha</text>") && two.contains(">beta</text>"));
+        set(&mut r, "plot-x-ranges", "70..100,140..200");
+        let (zoomed, zoom) = exported_svg(&mut r, dir.path(), &format!("{kind}-zoom"))?;
+        assert_eq!(zoomed, full);
+        assert!(zoom.contains(">100</text>") && zoom.contains(">200</text>"));
+        set(&mut r, "plot-layers", "2");
+        set(&mut r, "plot-x-ranges", "140..200");
+        set(&mut r, "legend", "none");
+        let (last, image) = exported_svg(&mut r, dir.path(), &format!("{kind}-one"))?;
+        assert_eq!(last, full);
+        assert_eq!(square_panes(&image), 1);
+        assert!(!image.contains("alpha"));
+        let color = full[0]["preview"][1]["paint"]["color"].as_str().unwrap();
+        assert!(image.contains(&format!("stroke=\"{color}\"")));
+        let out = dir.path().join("invalid.svg");
+        set(&mut r, "svg", out.to_str().unwrap());
+        for bad in ["0", "2,2", "3", "word"] {
+            set(&mut r, "plot-layers", bad);
+            assert!(run(&r).is_err());
+            assert!(!out.exists());
+        }
+    }
+    let mut r = command(dir.path(), &["alpha", "beta"])?;
+    let second = dir.path().join("other.log");
+    std::fs::copy(&r.inputs[0], &second)?;
+    r.inputs.push(second);
+    set(&mut r, "panel", "trace");
+    set(&mut r, "plot-layout", "parameter");
+    let (_, overlay) = exported_svg(&mut r, dir.path(), "parameters")?;
+    assert_eq!(square_panes(&overlay), 2);
+    set(&mut r, "plot-layout", "layer");
+    set(&mut r, "x-range", "9007199254780993..9007199254800993");
+    // Without display-burnin the origin is the first retained sample.
+    let (_, trimmed) = exported_svg(&mut r, dir.path(), "retained")?;
+    assert_eq!(
+        trimmed
+            .matches(">Original state - 9007199254780993</text>")
+            .count(),
+        4
+    );
+    assert_eq!(trimmed.matches(">20000</text>").count(), 4);
+    set(&mut r, "display-burnin", "true");
+    let (_, lanes) = exported_svg(&mut r, dir.path(), "lanes")?;
+    assert_eq!(
+        lanes
+            .matches(">Original state - 9007199254740993</text>")
+            .count(),
+        4
+    );
+    assert_eq!(square_panes(&lanes), 4);
+    assert!(lanes.contains(">40000</text>") && lanes.contains(">60000</text>"));
+    assert!(!lanes.contains("No finite observations"));
+    Ok(())
+}
+
+#[test]
+fn facet_order_and_category_identity_across_chains() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut r = command(dir.path(), &["alpha", "beta"])?;
+    let next = dir.path().join("second.log");
+    let other = read_to_string(&r.inputs[0])?
+        .replace("rust red", "amber")
+        .replace("pale blue", "rust red");
+    write(&next, other)?;
+    r.inputs.push(next);
+    set(&mut r, "plot-slots", "2,5");
+    set(&mut r, "panel", "trace");
+    set(&mut r, "legend", "none");
+    set(&mut r, "plot-layout", "layer");
+    let (_, lanes) = exported_svg(&mut r, dir.path(), "chains")?;
+    let mut rest = lanes.as_str();
+    for name in [
+        "Chain 2 · alpha",
+        "Chain 5 · alpha",
+        "Chain 2 · beta",
+        "Chain 5 · beta",
+    ] {
+        rest = rest.split_once(name).unwrap().1;
+    }
+    r.columns = vec!["cat".into()];
+    set(&mut r, "panel", "bar");
+    set(&mut r, "plot-layout", "overlay");
+    let (_, aligned) = exported_svg(&mut r, dir.path(), "categories")?;
+    assert_eq!(square_panes(&aligned), 1);
+    for name in ["pale blue", "dark blue", "rust red", "amber"] {
+        assert_eq!(aligned.matches(&format!(">{name}</text>")).count(), 1);
+    }
+    let bars = aligned
+        .split("clip-path=")
+        .nth(1)
+        .unwrap()
+        .split("<rect x=\"")
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(bars.len(), 6);
+    assert_eq!(
+        bars[..3].iter().filter(|x| bars[3..].contains(x)).count(),
+        2
+    );
+    Ok(())
+}

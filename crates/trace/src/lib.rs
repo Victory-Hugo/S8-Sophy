@@ -291,6 +291,26 @@ pub const SPECS: &[Spec] = &[
     Spec::new("x-range", "MIN..MAX", "Visible horizontal bounds"),
     Spec::new("y-range", "MIN..MAX", "Visible vertical bounds"),
     Spec::new(
+        "plot-layout",
+        "LAYOUT",
+        "Group compatible layers together (overlay), by parameter (parameter), or individually (layer)",
+    ),
+    Spec::new(
+        "plot-layers",
+        "N,...",
+        "Show these one-based layer numbers in vector figures without filtering statistical results",
+    ),
+    Spec::new(
+        "plot-x-ranges",
+        "MIN..MAX,...",
+        "Visible horizontal ranges in vector pane order, one per pane",
+    ),
+    Spec::new(
+        "plot-y-ranges",
+        "MIN..MAX,...",
+        "Visible vertical ranges in vector pane order, one per pane",
+    ),
+    Spec::new(
         "style",
         "MARK",
         "Line or points on traces, cross or points on scatter plots",
@@ -373,6 +393,16 @@ pub const SPECS: &[Spec] = &[
         "solid-interval",
         "",
         "Fill the credible interval for demographic layers",
+    ),
+    Spec::new(
+        "hide-interval",
+        "",
+        "Hide demographic intervals without changing their estimates",
+    ),
+    Spec::new(
+        "population-scale",
+        "SCALE",
+        "Population axis (linear or log). SkyGrid defaults to base-10 log for positive values",
     ),
     Spec::new(
         "lags",
@@ -499,6 +529,8 @@ pub fn validate_options(r: &Request) -> Result<()> {
             ],
         ),
         ("center", &["median", "mean"]),
+        ("population-scale", &["linear", "log"]),
+        ("plot-layout", &["overlay", "parameter", "layer"]),
     ] {
         ensure!(r.opt(k).is_none_or(|v| allowed.contains(&v)), "invalid {k}");
     }

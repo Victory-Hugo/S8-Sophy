@@ -360,6 +360,13 @@ impl<'a> Skygrid<'a> {
             first,
         })
     }
+    pub fn varying_cutoff(&self, rows: &[usize]) -> bool {
+        rows.iter().any(|&row| {
+            self.cutoff
+                .at(row)
+                .map_or(true, |value| value != self.first)
+        })
+    }
     pub fn at(&self, height: f64, row: usize) -> Result<f64> {
         let cutoff = self.cutoff.at(row)?;
         ensure!(cutoff > 0., "nonpositive SkyGrid cutoff");

@@ -1,6 +1,7 @@
 //! Numerical layers shared by exact TSV export, vector graphics and previews.
 //! Raw trace and joint rows borrow the input to avoid another posterior copy.
 mod build;
+mod layout;
 mod pdf;
 mod render;
 
@@ -309,7 +310,17 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
     }
     let mut previews = vec![];
     let (paints, _) = render::palette(r, layers)?;
-    for (layer, paint) in layers.iter().zip(paints).take(count) {
+    let mut axes = vec![None; layers.len()];
+    if layers.first().is_some_and(|l| l.kind == "demography") {
+        let groups = render::groups(r, layers, 0..layers.len());
+        for group in groups {
+            let axis = layout::history(r, layers, &group, r.opt("x-range"), r.opt("y-range"))?;
+            for index in group {
+                axes[index] = Some(axis);
+            }
+        }
+    }
+    for (index, (layer, paint)) in layers.iter().zip(paints).take(count).enumerate() {
         // A correlation cell carries a coefficient, not the point's y coordinate.
         // Missing coefficients (constant or disjoint series) stay null. Keep
         // all cells of every 16-column screen including multi-chain views.
@@ -334,7 +345,12 @@ pub(crate) fn preview(r: &Request, layers: &[Layer<'_>]) -> Result<Value> {
             sampled(layer.data.iter(), layer.data.len(), limit)
         };
         let cells = render::cell_colors(layer, points.iter().map(|p| Some(p[1])));
-        previews.push(json!({"label":layer.label,"points":points,"paint":paint,"cells":cells}));
+        let mut preview = json!({"label":layer.label,"points":points,"paint":paint,"cells":cells});
+        if let Some(axis) = axes[index] {
+            preview["axis"] = json!(axis);
+            preview["root_lines"] = json!(layout::root_lines(r, layer));
+        }
+        previews.push(preview);
     }
     Ok(Value::Array(previews))
 }

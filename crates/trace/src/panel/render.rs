@@ -1,6 +1,6 @@
 //! Headless vector graphics. All dimensions are in points. Text remains
 //! selectable in PDF and is checked against the available fonts before export.
-use super::{Context, Layer, Request};
+use super::{Context, Layer, Request, layout};
 use anyhow::{Context as _, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -255,6 +255,21 @@ fn ticks(lo: f64, hi: f64, automatic: bool) -> Vec<(f64, String)> {
     }
     values.into_iter().zip(labels).collect()
 }
+fn log_ticks(lo: f64, hi: f64) -> Vec<(f64, String)> {
+    let first = lo.log10().ceil() as i32;
+    let last = hi.log10().floor() as i32;
+    let step = ((last - first + 1).max(1) as usize).div_ceil(10);
+    let mut result: Vec<_> = (first..=last)
+        .step_by(step)
+        .map(|n| 10f64.powi(n))
+        .filter(|x| *x >= lo && *x <= hi)
+        .map(|x| (x, number(x)))
+        .collect();
+    if result.len() < 2 {
+        result = vec![(lo, number(lo)), (hi, number(hi))];
+    }
+    result
+}
 fn title_case(name: &str) -> String {
     match name {
         "acf" => "Autocorrelation".into(),
@@ -286,21 +301,28 @@ struct View {
     hi: f64,
     bottom: f64,
     upper: f64,
+    log: bool,
 }
 impl View {
     fn x(self, x: f64) -> f64 {
         self.left + (x - self.lo) / (self.hi - self.lo) * self.w
     }
     fn y(self, y: f64) -> f64 {
-        self.top + (self.upper - y) / (self.upper - self.bottom) * self.h
+        let scaled = if self.log {
+            (self.upper.log10() - y.log10()) / (self.upper.log10() - self.bottom.log10())
+        } else {
+            (self.upper - y) / (self.upper - self.bottom)
+        };
+        self.top + scaled * self.h
     }
     // Intersect the visible parameter intervals on the two axes. A segment
     // can cross the viewport even when both of its endpoints are outside.
     fn intersects(self, a: (f64, f64), b: (f64, f64)) -> bool {
         let (mut start, mut end) = (0f64, 1f64);
+        let f = |x: f64| if self.log { x.log10() } else { x };
         for (p, q, lo, hi) in [
             (a.0, b.0, self.lo, self.hi),
-            (a.1, b.1, self.bottom, self.upper),
+            (f(a.1), f(b.1), f(self.bottom), f(self.upper)),
         ] {
             if p == q {
                 if p < lo || p > hi {
@@ -335,7 +357,7 @@ impl View {
             };
             let (low, high) = match l.kind {
                 "bar" | "histogram" | "acf" => (d.y.min(0.), d.y.max(0.)),
-                "demography" => (
+                "demography" if !r.flag("hide-interval") => (
                     d.lower.unwrap_or(d.y).min(d.y),
                     d.upper.unwrap_or(d.y).max(d.y),
                 ),
@@ -361,7 +383,12 @@ impl View {
         false
     }
 }
-fn range(spec: Option<&str>, mut lo: f64, mut hi: f64, margin: f64) -> Result<(f64, f64)> {
+pub(super) fn range(
+    spec: Option<&str>,
+    mut lo: f64,
+    mut hi: f64,
+    margin: f64,
+) -> Result<(f64, f64)> {
     if let Some(value) = spec {
         let (a, b) = value
             .split_once("..")
@@ -393,14 +420,24 @@ fn family(layer: &Layer<'_>) -> &'static str {
         v => v,
     }
 }
-fn groups<'a>(layers: &'a [Layer<'a>]) -> Vec<Vec<usize>> {
+pub(super) fn groups(
+    r: &Request,
+    layers: &[Layer<'_>],
+    visible: impl IntoIterator<Item = usize>,
+) -> Vec<Vec<usize>> {
     let mut panels = Vec::<Vec<usize>>::new();
-    for (i, l) in layers.iter().enumerate() {
+    for i in visible {
+        let l = &layers[i];
         let same = |other: &Layer<'_>| {
-            family(l) == family(other)
+            r.opt("plot-layout") != Some("layer")
+                && (r.opt("plot-layout") != Some("parameter") || l.parameter == other.parameter)
+                && family(l) == family(other)
                 && l.unit == other.unit
                 && !matches!(l.kind, "bubble" | "correlation")
-                && l.x_labels == other.x_labels
+                && (l.x_labels == other.x_labels
+                    || (r.opt("plot-layout") == Some("overlay")
+                        && l.kind == "bar"
+                        && l.parameter == other.parameter))
                 && l.y_labels == other.y_labels
         };
         if let Some(indices) = panels.iter_mut().find(|indices| same(&layers[indices[0]])) {
@@ -408,6 +445,16 @@ fn groups<'a>(layers: &'a [Layer<'a>]) -> Vec<Vec<usize>> {
         } else {
             panels.push(vec![i]);
         }
+    }
+    if r.opt("plot-layout") == Some("layer") && layers.first().is_some_and(|l| l.kind == "trace") {
+        // The interactive trace grid lists the chains of one parameter
+        // together. Input frames themselves are stored in chain order.
+        let mut order = BTreeMap::new();
+        for l in layers {
+            let next = order.len();
+            order.entry(&l.parameter).or_insert(next);
+        }
+        panels.sort_by_key(|panel| order[&layers[panel[0]].parameter]);
     }
     panels
 }
@@ -592,19 +639,42 @@ impl<'a> Pane<'a> {
         r: &Request,
         layers: &'a [Layer<'a>],
         indices: Vec<usize>,
+        x_range: Option<&str>,
+        y_range: Option<&str>,
         widths: &Widths,
     ) -> Result<Self> {
         let first = &layers[indices[0]];
         let set = family(first);
         let unit = first.unit.as_str();
         let mut x = first.x_labels.clone();
+        if set == "bar" && r.opt("plot-layout") == Some("overlay") {
+            // Match alignedFrequencies even when a hidden file contributes
+            // the only observation of a level, or files disagree on order.
+            let mut seen = BTreeSet::new();
+            x = layers
+                .iter()
+                .filter(|l| l.kind == "bar" && l.parameter == first.parameter)
+                .flat_map(|l| &l.x_labels)
+                .filter(|label| seen.insert(label.as_str()))
+                .cloned()
+                .collect();
+        }
         let y = first.y_labels.clone();
         let mut xlo = f64::INFINITY;
         let mut xhi = f64::NEG_INFINITY;
         let mut ylo = f64::INFINITY;
         let mut yhi = f64::NEG_INFINITY;
 
+        let history = if set == "demography" {
+            Some(layout::history(r, layers, &indices, x_range, y_range)?)
+        } else {
+            None
+        };
+        let log = history.is_some_and(|axes| axes.log);
         for &index in &indices {
+            if history.is_some() {
+                break;
+            }
             let l = &layers[index];
             if set == "distribution" {
                 let b = l.bounds.unwrap();
@@ -639,22 +709,33 @@ impl<'a> Pane<'a> {
             ylo = ylo.min(0.);
             yhi = yhi.max(0.);
         }
-        let (lo, hi) = if !x.is_empty() {
+        let (lo, hi) = if let Some(axes) = history {
+            axes.x.into()
+        } else if !x.is_empty() {
             (-0.5, x.len() as f64 - 0.5)
-        } else {
-            range(r.opt("x-range"), xlo, xhi, 0.02)?
-        };
-        let (bottom, upper) = if !y.is_empty() {
-            (-0.5, y.len() as f64 - 0.5)
-        } else if r.opt("y-range").is_none()
-            && matches!(set, "bar" | "density")
-            && ylo == 0.
-            && yhi > 0.
+        } else if let super::Data::Trace { origin, .. } = first.data
+            && origin != 0
+            && r.opt("plot-layout").is_some()
+            && let Some((a, b)) = x_range.and_then(|v| v.split_once(".."))
         {
+            // The Tracer brush returns decimal state identifiers. Subtract
+            // the origin as integers before projecting large states to f64.
+            let lo = super::state_delta(a.parse()?, origin);
+            let hi = super::state_delta(b.parse()?, origin);
+            ensure!(lo < hi, "invalid trace state range");
+            (lo, hi)
+        } else {
+            range(x_range, xlo, xhi, 0.02)?
+        };
+        let (bottom, upper) = if let Some(axes) = history {
+            axes.y.into()
+        } else if !y.is_empty() {
+            (-0.5, y.len() as f64 - 0.5)
+        } else if y_range.is_none() && matches!(set, "bar" | "density") && ylo == 0. && yhi > 0. {
             // Frequencies/densities have a natural baseline at the x axis.
             range(None, 0., yhi * 1.06, 0.)?
         } else {
-            range(r.opt("y-range"), ylo, yhi, 0.06)?
+            range(y_range, ylo, yhi, 0.06)?
         };
         let labels = first
             .parameter
@@ -673,7 +754,11 @@ impl<'a> Pane<'a> {
                     } else {
                         format!("Original state - {origin}")
                     },
-                    "Value".into(),
+                    match r.opt("plot-layout") {
+                        Some("layer") => first.label.clone(),
+                        Some("parameter") => first.parameter.clone(),
+                        _ => "Value".into(),
+                    },
                 )
             }
             "diagnostics" => (
@@ -682,7 +767,9 @@ impl<'a> Pane<'a> {
             ),
             "acf" => ("Lag in retained draws".into(), "Correlation".into()),
             "density" => (
-                if unit.is_empty() {
+                if r.opt("plot-layout") == Some("parameter") {
+                    first.parameter.clone()
+                } else if unit.is_empty() {
                     "Value".into()
                 } else {
                     unit.into()
@@ -701,19 +788,38 @@ impl<'a> Pane<'a> {
                     unit.into()
                 },
             ),
-            "demography" => ("Time".into(), unit.into()),
+            "demography" => (
+                "Time".into(),
+                if log {
+                    format!("{unit} (log10)")
+                } else {
+                    unit.into()
+                },
+            ),
             "correlation" => ("Pearson correlation".into(), "".into()),
             "bar" => (first.parameter.clone(), "Probability".into()),
             "scatter" | "bubble" => (labels.0.into(), labels.1.into()),
             _ => ("".into(), "".into()),
         };
         let xticks = if x.is_empty() {
-            ticks(lo, hi, r.opt("x-range").is_none())
+            // The desktop supplies the actual viewport, even at full zoom.
+            // Keep the data limits exact and label the axis in readable steps.
+            ticks(
+                lo,
+                hi,
+                x_range.is_none() || r.opt("plot-x-ranges").is_some(),
+            )
         } else {
             vec![]
         };
-        let yticks = if y.is_empty() {
-            ticks(bottom, upper, r.opt("y-range").is_none())
+        let yticks = if log {
+            log_ticks(bottom, upper)
+        } else if y.is_empty() {
+            ticks(
+                bottom,
+                upper,
+                y_range.is_none() || r.opt("plot-y-ranges").is_some(),
+            )
         } else {
             vec![]
         };
@@ -756,6 +862,7 @@ impl<'a> Pane<'a> {
             hi,
             bottom,
             upper,
+            log,
         };
 
         Ok(Self {
@@ -958,7 +1065,11 @@ fn paths(
 }
 
 fn credible(out: &mut String, v: View, l: &Layer<'_>, r: &Request, color: &str) {
-    let points: Vec<_> = l.data.iter().collect();
+    let points: Vec<_> = if r.flag("hide-interval") {
+        vec![]
+    } else {
+        l.data.iter().collect()
+    };
     for band in points.split(|p| p.lower.is_none() || p.upper.is_none()) {
         if band.is_empty() {
             continue;
@@ -986,23 +1097,21 @@ fn credible(out: &mut String, v: View, l: &Layer<'_>, r: &Request, color: &str) 
         if r.flag("solid-interval") {
             write!(
                 out,
-                r#"<path d="{path}Z" fill="{color}" fill-opacity=".15"/>"#
+                r#"<path class="credible-band" d="{path}Z" fill="{color}" fill-opacity="{}"/>"#,
+                layout::BAND_ALPHA
             )
             .unwrap();
         } else {
             write!(out,r#"<path d="{path}" stroke="{color}" stroke-opacity=".52" stroke-dasharray="5 3" stroke-width="1" fill="none"/>"#).unwrap();
         }
     }
-    if let Some(root) = l.root {
-        let median = r.opt("center") != Some("mean");
-        for (i, t) in root.into_iter().enumerate() {
-            if (i == 1 && !median) || (i == 2 && median) || t < v.lo || t > v.hi {
-                continue;
-            }
-            let x = v.x(t);
-            let style = if i == 1 || i == 2 { "6 3" } else { "1 4" };
-            write!(out,r#"<path d="M{x:.3} {}v{}" stroke="{color}" stroke-dasharray="{style}" stroke-width="1.2" opacity=".65"/>"#,v.top,v.h).unwrap();
+    for (t, label) in layout::root_lines(r, l) {
+        if t < v.lo || t > v.hi {
+            continue;
         }
+        let x = v.x(t);
+        let width = if layout::major_root(label) { 1.8 } else { 1. };
+        write!(out,r#"<path class="root-guide" d="M{x:.3} {}v{}" stroke="{color}" stroke-dasharray="1 3" stroke-width="{width}" opacity=".85"><title>Root {label} · {t}</title></path>"#,v.top,v.h).unwrap();
     }
 }
 fn interval(out: &mut String, v: View, l: &Layer<'_>, index: usize, color: &str) {
@@ -1088,13 +1197,21 @@ pub(super) fn cell_colors(
 
 fn marks(
     out: &mut String,
-    v: View,
+    pane: &Pane<'_>,
     l: &Layer<'_>,
     r: &Request,
     ctx: &Context,
     (offset, count): (usize, usize),
     color: &str,
 ) -> Result<()> {
+    let v = pane.view;
+    let labels = (l.kind == "bar" && pane.x != l.x_labels).then(|| {
+        pane.x
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s, i))
+            .collect::<BTreeMap<_, _>>()
+    });
     let size = (v.x(0.5) - v.x(-0.5)).min((v.y(-0.5) - v.y(0.5)).abs());
     let max_weight = if l.kind == "bubble" {
         l.data.iter().filter_map(|d| d.weight).fold(0., f64::max)
@@ -1117,7 +1234,11 @@ fn marks(
         if !d.x.is_finite() || !d.y.is_finite() {
             continue;
         }
-        let x = v.x(d.x);
+        let x = v.x(if let Some(ref labels) = labels {
+            labels[&l.x_labels[i]] as f64
+        } else {
+            d.x
+        });
         let y = v.y(d.y);
         match l.kind {
             "bubble" => {
@@ -1190,8 +1311,20 @@ fn marks(
                 out.push_str("</g>");
             }
             "bar" | "histogram" => {
+                // The interactive density view overlays complete bins at
+                // their own centres. Retain grouped bars in the CLI's
+                // original automatic mode unless a display layout was sent.
+                let (offset, count) = if r.opt("plot-layout").is_some() {
+                    (0, 1)
+                } else {
+                    (offset, count)
+                };
                 let span = if l.kind == "bar" {
-                    0.78
+                    if r.opt("plot-layout").is_some() {
+                        0.86
+                    } else {
+                        0.78
+                    }
                 } else {
                     l.width.unwrap_or(1.)
                 };
@@ -1249,9 +1382,17 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
     }
     let options = fonts(r, &all)?;
     let widths = Widths::new(&options, &all);
-    let mut panes = groups(layers)
+    let selected = layout::selection(r, layers.len())?;
+    let groups = groups(r, layers, selected.iter().copied());
+    let ranges = layout::ranges(r, groups.len(), false)?;
+    let yranges = layout::ranges(r, groups.len(), true)?;
+    let mut panes = groups
         .into_iter()
-        .map(|indices| Pane::plan(r, layers, indices, &widths))
+        .zip(ranges)
+        .zip(yranges)
+        .map(|((indices, x_range), y_range)| {
+            Pane::plan(r, layers, indices, x_range, y_range, &widths)
+        })
         .collect::<Result<Vec<_>>>()?;
     let (paints, n) = palette(r, layers)?;
     let warning = n > 11;
@@ -1262,19 +1403,25 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
         } else {
             "right"
         });
-    let legend_w = if legend == "none" {
+    let item_width = if legend == "none" {
         0.
     } else {
-        layers
+        selected
             .iter()
-            .map(|l| widths.text(&l.label, 12.))
+            .map(|&i| widths.text(&layers[i].label, 12.))
             .fold(56., f64::max)
             + 72.
     };
+    let columns = if legend.starts_with("top") || legend.starts_with("bottom") {
+        ((648. / item_width).floor() as usize).clamp(1, selected.len())
+    } else {
+        1
+    };
+    let legend_w = item_width * columns as f64;
     let legend_h = if legend == "none" {
         0.
     } else {
-        22. * layers.len() as f64 + 16.
+        22. * selected.len().div_ceil(columns) as f64 + 16.
     };
     let top = if warning { 84. } else { 60. };
     let chart_x = if legend == "left" { legend_w } else { 0. };
@@ -1333,11 +1480,27 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
             (width - legend_w) / 2.
         };
         let at = if legend.starts_with("bottom") { y } else { top };
-        for (i, (l, paint)) in layers.iter().zip(&paints).enumerate() {
+        for (i, &index) in selected.iter().enumerate() {
+            let l = &layers[index];
+            let paint = &paints[index];
             let color = &paint.color;
-            let u = at + 14. + i as f64 * 22.;
-            write!(svg,r#"<path d="M{left} {u}h24" stroke="{color}" stroke-width="3" stroke-dasharray="{}"/>"#,paint.dash).unwrap();
-            text(&mut svg, left + 33., u + 4., "start", 12., &l.label);
+            let u = at + 14. + (i / columns) as f64 * 22.;
+            let left = left + (i % columns) as f64 * item_width;
+            if matches!(l.kind, "bar" | "histogram") {
+                write!(svg,r#"<rect x="{left}" y="{}" width="24" height="10" fill="{color}" fill-opacity="{}" stroke="{color}" stroke-width="{}"/>"#,u-5.,STYLE.bar_fill,STYLE.bar_edge).unwrap();
+            } else {
+                write!(svg,r#"<path d="M{left} {u}h24" stroke="{color}" stroke-width="3" stroke-dasharray="{}"/>"#,paint.dash).unwrap();
+            }
+            let label = if r.opt("plot-layout").is_some()
+                && (l.chain == 0 || r.inputs.len() == 1)
+                && matches!(l.kind, "bar" | "histogram" | "kde")
+                && l.group.is_none()
+            {
+                &l.parameter
+            } else {
+                &l.label
+            };
+            text(&mut svg, left + 33., u + 4., "start", 12., label);
         }
     }
     for (page, pane) in panes.iter().enumerate() {
@@ -1391,7 +1554,7 @@ pub(super) fn write(r: &Request, ctx: &Context, panel: &str, layers: &[Layer<'_>
                     paths(&mut svg, v, l, color, pattern, ctx)?
                 }
                 "kde" | "diagnostics" => paths(&mut svg, v, l, color, pattern, ctx)?,
-                _ => marks(&mut svg, v, l, r, ctx, (k, pane.indices.len()), color)?,
+                _ => marks(&mut svg, pane, l, r, ctx, (k, pane.indices.len()), color)?,
             }
         }
         if !visible {

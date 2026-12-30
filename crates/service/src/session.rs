@@ -576,7 +576,8 @@ impl Session {
                     "display a trace snapshot before export"
                 );
                 ensure!(
-                    output.is_some() || !extras.is_empty(),
+                    output.is_some()
+                        || extras.keys().any(|key| AUX_OUTPUTS.contains(&key.as_str())),
                     "choose an output first"
                 );
                 let mut task = self.task.clone();
@@ -589,10 +590,15 @@ impl Session {
                     task.options.remove("workspace-range");
                 }
                 task.output = output;
+                // A trace snapshot pins all inputs and statistical options.
+                // The current lane arrangement and zoom are presentation
+                // settings and can change without invalidating the snapshot.
+                let figure = extras.contains_key("svg") || extras.contains_key("pdf");
                 for (key, value) in extras {
                     ensure!(
-                        AUX_OUTPUTS.contains(&key.as_str()),
-                        "only output paths can change during export"
+                        AUX_OUTPUTS.contains(&key.as_str())
+                            || (figure && matches!(key.as_str(), "plot-layout" | "x-range")),
+                        "only output paths and trace figure layout can change during export"
                     );
                     task.options.insert(key, value);
                 }
