@@ -67,7 +67,11 @@ class Native:
         info=self.http('/session',{'capabilities':{'alwaysMatch':{
             'webkitgtk:browserOptions':{'binary':str(self.exe),'args':self.args}}}})
         self.sid=info['sessionId']
-        self.wait('document.querySelector("nav") && document.querySelector("button")')
+        # React can mount controls while the native window is still hidden.
+        # Include the reveal and transition in startup_s. A stuck splash or
+        # hidden window must fail here, before WebDriver issues any clicks.
+        self.wait('document.visibilityState === "visible" && !document.getElementById("sophy-launch") && '
+                  'document.querySelector("nav") && document.querySelector("button")')
         self.startup_s=time.perf_counter()-self.t0
         return self
 

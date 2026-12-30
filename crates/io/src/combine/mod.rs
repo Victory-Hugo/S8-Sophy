@@ -23,23 +23,15 @@ pub fn validate_options(r: &Request) -> Result<()> {
 struct Stamp {
     length: u64,
     modified: Option<SystemTime>,
-    #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    inode: u64,
+    identity: sophy_model::InputIdentity,
 }
 fn stamp(p: &Path) -> Result<Stamp> {
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt;
-    let m = p.metadata()?;
+    let (m, identity) = sophy_model::input_metadata(p)?;
     ensure!(m.is_file(), "expected a regular file");
     Ok(Stamp {
         length: m.len(),
         modified: m.modified().ok(),
-        #[cfg(unix)]
-        dev: m.dev(),
-        #[cfg(unix)]
-        inode: m.ino(),
+        identity,
     })
 }
 

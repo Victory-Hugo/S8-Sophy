@@ -80,14 +80,10 @@ pub fn validate(r: &Request) -> Result<()> {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct Stamp(monitor::feed::Identity, u64, Option<SystemTime>);
+struct Stamp(InputIdentity, u64, Option<SystemTime>);
 fn stamp(p: &Path) -> Result<Stamp> {
-    let meta = p.metadata()?;
-    Ok(Stamp(
-        monitor::feed::identity(&meta),
-        meta.len(),
-        meta.modified().ok(),
-    ))
+    let (meta, id) = input_metadata(p)?;
+    Ok(Stamp(id, meta.len(), meta.modified().ok()))
 }
 fn track(r: &Request) -> Result<Vec<(PathBuf, Stamp)>> {
     // The combiner checks the *expanded* file list between passes and on close.

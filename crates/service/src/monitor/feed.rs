@@ -2,9 +2,9 @@
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sophy_model::Context;
+use sophy_model::{Context, InputIdentity, input_metadata, opened_metadata};
 use std::{
-    fs::{File, Metadata},
+    fs::File,
     io::{ErrorKind, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -27,26 +27,9 @@ pub struct Boundary {
     pub sha256: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Identity(u64, u64);
-#[cfg(unix)]
-pub(crate) fn identity(m: &Metadata) -> Identity {
-    use std::os::unix::fs::MetadataExt;
-    Identity(m.dev(), m.ino())
-}
-#[cfg(not(unix))]
-pub(crate) fn identity(m: &Metadata) -> Identity {
-    let birth = m
-        .created()
-        .ok()
-        .and_then(|x| x.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .unwrap_or_default();
-    Identity(birth.as_secs(), birth.subsec_nanos().into())
-}
-
 pub struct Feed {
     path: PathBuf,
-    id: Option<Identity>,
+    id: Option<InputIdentity>,
     pub read: u64,
     mtime: Option<SystemTime>,
     digest: Sha256,
@@ -83,7 +66,7 @@ impl Feed {
         budget: u64,
         mut consume: impl FnMut(&[u8]) -> Result<u64>,
     ) -> Result<bool> {
-        let meta = match self.path.metadata() {
+        let (meta, id) = match input_metadata(&self.path) {
             Err(e) if e.kind() == ErrorKind::NotFound && self.id.is_some() => {
                 bail!("restart: observed file disappeared")
             }
@@ -91,18 +74,14 @@ impl Feed {
             x => x?,
         };
         ensure!(meta.is_file(), "monitor requires regular files");
-        let id = identity(&meta);
         if self.id.is_some_and(|old| old != id) {
             bail!("restart: file replaced")
         }
         // Open even an idle file to detect revoked access. No idle content is
         // read. Use the handle's size and time in case the writer just appended.
         let mut file = File::open(&self.path)?;
-        let meta = file.metadata()?;
-        ensure!(
-            identity(&meta) == id,
-            "restart: identity changed while opening"
-        );
+        let (meta, opened) = opened_metadata(&file)?;
+        ensure!(opened == id, "restart: identity changed while opening");
         let len = self.stop.as_ref().map_or(meta.len(), |x| x.bytes);
         ensure!(
             len <= meta.len() && len >= self.read,

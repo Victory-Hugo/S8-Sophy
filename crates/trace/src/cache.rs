@@ -18,23 +18,27 @@ use std::{
 struct Source {
     size: u64,
     modified: SystemTime,
+    identity: sophy_model::InputIdentity,
+    #[cfg(not(windows))]
     created: Option<SystemTime>,
     #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
+    changed: (i64, i64),
 }
 fn sources(r: &Request) -> Result<Vec<Source>> {
     data::paths(r)?
         .into_iter()
         .map(|p| {
-            let m = p.metadata()?;
+            let (m, identity) = sophy_model::input_metadata(&p)?;
             Ok(Source {
                 size: m.len(),
                 modified: m.modified()?,
+                identity,
+                #[cfg(not(windows))]
                 created: m.created().ok(),
                 #[cfg(unix)]
-                identity: {
+                changed: {
                     use std::os::unix::fs::MetadataExt;
-                    (m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
+                    (m.ctime(), m.ctime_nsec())
                 },
             })
         })

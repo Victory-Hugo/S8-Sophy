@@ -2,6 +2,7 @@
 """Short Windows Tracer Analysis check. Keep original data off the desktop client."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess as sp
 import tempfile
@@ -22,7 +23,13 @@ def main():
         root = Path(folder)
         files, _, info = prepare(root, 'raw', 740)
         assert len(files) == 7
-        fixtures(root/'history.log', root/'history.trees')
+        trees = root/'history.trees'
+        fixtures(root/'history.log', trees)
+        # Exercise a first read via the Windows WSL share. When the access
+        # time precedes mtime, WSL can revise its synthetic creation timestamp
+        # during that read. Only the temporary fixture is touched here.
+        written = trees.stat().st_mtime_ns
+        os.utime(trees, ns=(written - 4_000_000_000, written))
         make_gui(root/'categories.log')
         sp.run(['bash', 'tools/windows-test.sh', args.bin, args.out, '--analysis', root], check=True)
     result = json.loads((args.out/'summary.json').read_bytes())
