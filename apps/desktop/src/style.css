@@ -693,6 +693,12 @@ footer {
 }
 /* Dialogs and input forms */
 [data-slot="dialog-content"] {
+  /* WebView2 anchors the native picker before ancestor translations.
+     Centre in layout to keep menus aligned inside a scrollable dialog. */
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  translate: none;
   font-size: 13px;
   max-height: calc(100dvh - 30px);
   overflow: auto;
