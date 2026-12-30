@@ -259,6 +259,9 @@ const CanvasPlot = memo(function CanvasPlot({
   const frame = usePanelScroll("distribution-scales", split)
   const columns = useMemo(() => (split ? [...new Set(layers.map((l) => l.column))] : []), [split, layers])
   const layout = useRef({ count: 1, legend })
+  // Partial repaints can erase clipped custom columns under a moving tooltip.
+  // Keep dirty rectangles for curves and scatter plots, including large grids.
+  const useDirtyRect = !layers.some((layer) => layer.kind === "histogram" || layer.kind === "bar")
   useLayoutEffect(() => {
     if (!split) return
     // ECharts cancels the browser's scroll inside each grid before checking
@@ -278,7 +281,7 @@ const CanvasPlot = memo(function CanvasPlot({
   }, [split])
   useLayoutEffect(() => {
     const box = node.current!
-    const instance = init(box, undefined, { renderer: "canvas", useDirtyRect: true })
+    const instance = init(box, undefined, { renderer: "canvas", useDirtyRect })
     chart.current = instance
     const resize = new ResizeObserver(([entry]) => {
       const width = Math.round(entry.contentRect.width),
@@ -295,7 +298,7 @@ const CanvasPlot = memo(function CanvasPlot({
       instance.dispose()
       chart.current = undefined
     }
-  }, [])
+  }, [useDirtyRect])
   useLayoutEffect(() => {
     const instance = chart.current!
     const type = layers[0].kind === "bubble" || layers[0].kind === "scatter" ? "joint" : "marginal"

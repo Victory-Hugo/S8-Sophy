@@ -948,6 +948,39 @@ try {
     assert.deepEqual(await table(), selectedFields)
     step("separate density axes scroll over curves, Ctrl+wheel zooms, shared axes zoom and reset persist")
   }
+  {
+    await openLogs([await log("columns.log", generate(0, 4000))])
+    await ready("rootHeight")
+    await page.locator('[data-tracer-tab="marginal"]').click()
+    await page.locator('select[aria-label="Display"]').selectOption("histogram")
+    await page.locator('select[aria-label="Bins"]').selectOption("100")
+    const canvas = page.locator(".tracer-canvas canvas").first()
+    const capture = async (column) => {
+      await page.mouse.move(4, 4)
+      await wait(
+        (name) =>
+          document.querySelector(".tracer-canvas")?.getAttribute("aria-label")?.includes(name) &&
+          document.querySelector(".sp-board")?.getAttribute("aria-busy") === "false",
+        column,
+      )
+      await page.waitForTimeout(350)
+      return hash(await canvas.evaluate((el) => el.toDataURL()))
+    }
+    const initial = await capture("rootHeight")
+    const select = (i) => page.locator(`#parameterList .sp-param[data-index="${i}"]`).click()
+    await select(1)
+    assert.notEqual(await capture("clockRate"), initial)
+    await select(0)
+    const restored = await capture("rootHeight")
+    const box = await canvas.boundingBox()
+    for (const x of [0.4, 0.55, 0.7, 0.48, 0.56]) {
+      await page.mouse.move(box.x + box.width * x, box.y + box.height * 0.54)
+      await draw()
+    }
+    assert.equal(await capture("rootHeight"), restored, "hover must restore every histogram pixel")
+    assert.equal(restored, initial, "parameter switch must restore the full histogram")
+    step("histogram is intact after parameter switches and tooltip sweeps")
+  }
   assert.deepEqual(check.faults, [])
   check.status = "PASS"
 } catch (e) {
