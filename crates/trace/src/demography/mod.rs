@@ -2,6 +2,7 @@
 //! Only one bin's posterior is sorted at a time.
 mod grid;
 mod model;
+mod overlay;
 mod population;
 mod tree;
 
@@ -76,6 +77,7 @@ fn tsv(histories: &[History], w: &mut dyn Write) -> Result<()> {
 
 fn density(
     r: &Request,
+    ctx: &Context,
     f: &Frame,
     grid: Grid,
     rows: &[usize],
@@ -87,7 +89,10 @@ fn density(
     let input = Input::bind(col, f)?;
     meta.insert("density-column".into(), col.into());
     let mut counts = vec![0; grid.bins];
-    for &row in rows {
+    for (j, &row) in rows.iter().enumerate() {
+        if j.is_multiple_of(16384) {
+            ctx.check()?;
+        }
         let x = input.at(row)?;
         let t = if grid.tracer && !grid.calendar {
             grid.youngest
@@ -139,7 +144,7 @@ struct Selection<'a> {
 }
 
 impl Selection<'_> {
-    fn reconstruct(&self, name: &str) -> Result<History> {
+    fn reconstruct(&self, name: &str, settings: &Request) -> Result<History> {
         let Self {
             r,
             ctx,
@@ -180,7 +185,7 @@ impl Selection<'_> {
                     warnings
                         .push("Tracer maps every backward density observation to the youngest age");
                 }
-                density(r, f, grid, rows, &mut meta)?
+                density(settings, ctx, f, grid, rows, &mut meta)?
             }
             "lineages" => {
                 unit = "lineages";
@@ -191,11 +196,13 @@ impl Selection<'_> {
             }
             "skyline" | "skyride" => {
                 let skyride = name == "skyride";
-                skyline = Some(Skyline::bind(r, f, events, skyride, &mut meta, budget)?);
+                skyline = Some(Skyline::bind(
+                    settings, f, events, skyride, &mut meta, budget,
+                )?);
                 if !skyride {
-                    let change = r.opt("change").unwrap_or("stepwise");
+                    let change = settings.opt("change").unwrap_or("stepwise");
                     meta.insert("change".into(), change.into());
-                    if r.flag("growth-rate") {
+                    if settings.flag("growth-rate") {
                         unit = "1/time"
                     }
                     if grid.tracer && change == "exponential" {
@@ -218,13 +225,16 @@ impl Selection<'_> {
                 }
             }
             _ => {
-                let params = Parameters::bind(r, name, f, &mut meta)?;
+                let params = Parameters::bind(settings, name, f, &mut meta)?;
                 ensure!(
                     rows.len() as u64 * size_of::<model::Curve>() as u64 <= budget,
                     "trajectory workspace exceeds memory limit"
                 );
                 curves.reserve_exact(rows.len());
-                for &i in rows {
+                for (j, &i) in rows.iter().enumerate() {
+                    if j.is_multiple_of(16384) {
+                        ctx.check()?;
+                    }
                     curves.push(params.draw(i, rows[0])?);
                 }
                 if grid.tracer && name == "two-epoch" {
@@ -315,7 +325,10 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
         "demography supports sophy and tracer profiles"
     );
     let model = r.opt("model").unwrap_or("constant");
-    let names: Vec<_> = if model == "temporal" {
+    let mut budget = r
+        .memory_limit
+        .saturating_sub(frames.iter().map(Frame::memory).sum::<u64>());
+    let listing = if model == "temporal" {
         r.opt("overlay")
             .context("temporal analysis requires --overlay MODEL,...")?
     } else {
@@ -324,9 +337,16 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
             "--overlay requires --model temporal"
         );
         model
-    }
-    .split(',')
-    .collect();
+    };
+    let curves = if model == "temporal" && listing.trim_start().starts_with('[') {
+        Some(overlay::parse(listing, r, ctx, &mut budget)?)
+    } else {
+        None
+    };
+    let names: Vec<_> = match &curves {
+        Some(items) => items.iter().map(|curve| curve.name.as_str()).collect(),
+        None => listing.split(',').collect(),
+    };
     for (i, &name) in names.iter().enumerate() {
         ensure!(
             model::MODELS.contains(&name)
@@ -336,7 +356,10 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
                 ),
             "unknown demographic model {name}"
         );
-        ensure!(!names[..i].contains(&name), "duplicate model {name}");
+        ensure!(
+            curves.is_some() || !names[..i].contains(&name),
+            "duplicate model {name}"
+        );
     }
     ensure!(
         names.contains(&"skyline")
@@ -365,9 +388,6 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
     } else if !trees.is_empty() || r.opt("pairing").is_some() {
         bail!("tree pairing is only for skyline, skyride or lineages");
     }
-    let mut budget = r
-        .memory_limit
-        .saturating_sub(frames.iter().map(Frame::memory).sum::<u64>());
     let mut histories = vec![];
     let mut shared = None;
     for f in frames {
@@ -386,9 +406,11 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
             .iter()
             .map(|e| size_of::<Events>() + (e.tips.capacity() + e.joins.capacity()) * 8)
             .sum::<usize>();
-        let remaining = budget
-            .checked_sub((event_bytes + rows.len() * 24) as u64)
-            .context("demographic workspaces exceed memory limit")?;
+        let workspace = (event_bytes + rows.len() * 24) as u64;
+        ensure!(
+            workspace <= budget,
+            "demographic workspaces exceed memory limit"
+        );
         let heights: Vec<f64> = events.iter().map(|e| *e.joins.last().unwrap()).collect();
         let root = Root::summary(r, f, &rows, &heights)?;
         let grid = if let Some(g) = shared {
@@ -399,8 +421,27 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
         if model == "temporal" {
             shared = Some(grid);
         }
-        for name in &names {
-            let history = Selection {
+        for (index, name) in names.iter().enumerate() {
+            ctx.check()?;
+            let curve = curves.as_ref().map(|items| &items[index]);
+            let settings = curve.map_or(r, |item| &item.settings);
+            // Hold space for every retained output, but only one live
+            // trajectory calculation. Shared tree events stay resident for
+            // the remaining curves of this chain.
+            let mut remaining = budget
+                .checked_sub(workspace)
+                .context("demographic workspaces exceed memory limit")?;
+            if curve.is_some() {
+                let bins = grid.bins + if *name == "time-density" { 2 } else { 0 };
+                let required = size_of::<History>()
+                    + bins * size_of::<Point>()
+                    + grid.bins * size_of::<(f64, f64)>()
+                    + r.opt("filter").map_or(0, str::len);
+                remaining = remaining
+                    .checked_sub(required as u64)
+                    .context("temporal output exceeds memory limit")?;
+            }
+            let result = Selection {
                 r,
                 ctx,
                 f,
@@ -411,8 +452,29 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
                 root: root.clone(),
                 budget: remaining,
             }
-            .reconstruct(name)?;
-            let bytes = (history.points.capacity() * size_of::<Point>()) as u64;
+            .reconstruct(name, settings);
+            let history = if let Some(item) = curve {
+                let mut h = result
+                    .with_context(|| format!("chain {}, curve {} ({name})", f.chain, index + 1))?;
+                if item.number > 1 {
+                    h.model = format!("{name} #{}", item.number);
+                }
+                h
+            } else {
+                result?
+            };
+            let mut bytes = (history.points.capacity() * size_of::<Point>()) as u64;
+            if curve.is_some() {
+                bytes += (size_of::<History>()
+                    + history.model.capacity()
+                    + history.filter.as_ref().map_or(0, String::capacity)
+                    + history.root.as_ref().map_or(0, |v| v.column.capacity())
+                    + history
+                        .mapping
+                        .iter()
+                        .map(|(k, v)| k.capacity() + v.capacity() + 128)
+                        .sum::<usize>()) as u64;
+            }
             budget = budget
                 .checked_sub(bytes)
                 .context("demographic output exceeds memory limit")?;
@@ -426,6 +488,18 @@ pub(super) fn run(r: &Request, ctx: &Context, frames: &[Frame], w: &mut dyn Writ
             .any(|key| r.opt(key).is_some())
     {
         use crate::panel::{Datum, Layer};
+        if curves.is_some() {
+            let bytes = histories
+                .iter()
+                .map(|h| {
+                    size_of::<Layer>() as u128 + h.points.len() as u128 * size_of::<Datum>() as u128
+                })
+                .sum::<u128>();
+            ensure!(
+                bytes <= budget as u128,
+                "temporal plot exceeds memory limit"
+            );
+        }
         let mean = r.opt("center") == Some("mean");
         let layers = histories
             .iter()
