@@ -11,7 +11,7 @@ import {
 } from "react"
 import { useApp } from "@/lib/store"
 import { jumpPanelEdge, lanePositions, usePanelScroll, useTracerUI } from "./TraceLayout"
-import { useTraceBrush } from "./TraceZoom"
+import { useTraceBrush } from "./TraceZoomControls"
 import { drawingBudget } from "./traceZoom"
 import { chainColor, chainDash, extent, stateAxis, valueAxis, type Tick } from "./traceAxis"
 import { chainTitle, exact, essLabel, type Chain, type Snapshot } from "./traceModel"
